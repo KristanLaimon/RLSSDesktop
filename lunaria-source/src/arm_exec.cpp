@@ -11274,6 +11274,8 @@ static void wake_latency_report_and_reset() {
   g_wake_lat_by_name.clear();
 }
 
+static inline bool gl_tid_marked(uint32_t tid);
+
 static void thread_mark_ready_ex(uint32_t tid, bool urgent)
 {
   if (!tid) return;
@@ -11290,6 +11292,10 @@ static void thread_mark_ready_ex(uint32_t tid, bool urgent)
     start_queue_publish();
   }
   luna_run_queue_push(&g_ready_queue, (uint8_t)tid, urgent);
+  // The render thread can only run on the pump. Its wake must reach that
+  // pump even when no input or Java callback will interrupt the idle wait.
+  if (t->is_arm64 && gl_tid_marked(tid))
+    dvm_pump_wake();
   a64par::sched_poke();
   sched_pass_notify();
 }
@@ -32005,8 +32011,6 @@ static void sched_wait_for_change(uint64_t gen, uint64_t max_wait_ns)
   }
   arm_lock_relock(armd);
 }
-
-static inline bool gl_tid_marked(uint32_t tid);
 
 static void sched_idle_wait(void)
 {

@@ -12,6 +12,8 @@ El lanzador activa `LUNARIA_TIMER_1MS=1`. La espera de los hilos admite interrup
 
 Para medir el ritmo de fotogramas se puede activar `LUNARIA_TRACE_SWAP=1`. Cada línea muestra la media, el percentil 95 y el máximo de hasta 50 intervalos entre presentaciones consecutivas. Los FPS medios corresponden a 1000 dividido entre la media en milisegundos.
 
+Cuando el hilo de renderizado ARM64 tiene trabajo, ahora despierta el bucle gráfico de inmediato. Después de cargar la arena, una prueba de 3300 fotogramas dio 59,5 FPS de media. La media de los percentiles 95 de cada tanda bajó de unos 22 ms a 19,7 ms. Aún pueden aparecer cuadros más largos y tirones al cambiar de escena.
+
 ## Lanzador Go y mando
 
 Compila con `go build -o Sideswipe.exe ./cmd/sideswipe` y abre `Sideswipe.exe` desde la raíz del proyecto. El lanzador abre su interfaz en el navegador local y permite buscar mandos, seleccionar uno o usar detección automática. El gráfico del mando viene de WinControllerNativeMapper. Los controles se entregan como eventos de mando de Android y Sideswipe decide qué acción corresponde a cada botón.

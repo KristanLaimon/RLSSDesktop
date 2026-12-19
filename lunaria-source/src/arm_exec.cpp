@@ -19324,12 +19324,18 @@ static bool host_window_scales() {
 static bool g_fit_render_window;
 static constexpr int game_aspect_width = 16;
 static constexpr int game_aspect_height = 9;
+#ifdef _WIN32
+static EGLSurface g_fit_present_surface = EGL_NO_SURFACE;
+using FitBlit = void (*)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint,
+                         GLbitfield, GLenum);
+static FitBlit g_fit_blit;
+#endif
 
 static EGLNativeWindowType game_native_window()
 {
 #ifdef _WIN32
   const char *mode = LUNARIA_ENV("LUNARIA_RESIZE_MODE");
-  if (mode && luna_streq(mode, "fit")) {
+  if (g_guest_egl_swap_count && mode && luna_streq(mode, "fit")) {
     if (void *surface = luna_os_fit_render_window(g_glfw, game_aspect_width,
                                                   game_aspect_height, nullptr, nullptr)) {
       if (!g_fit_render_window) {
@@ -19346,17 +19352,93 @@ static EGLNativeWindowType game_native_window()
 
 static EGLSurface game_window_surface(EGLConfig config, const EGLint *attrs)
 {
-  EGLSurface surface = eglCreateWindowSurface(g_egl_dpy, config, game_native_window(), attrs);
 #ifdef _WIN32
-  if (surface == EGL_NO_SURFACE && g_fit_render_window) {
-    g_fit_render_window = false;
-    luna_os_drop_fit_render_window(g_glfw);
-    glfwSetWindowAspectRatio(g_glfw, GLFW_DONT_CARE, GLFW_DONT_CARE);
-    return eglCreateWindowSurface(g_egl_dpy, config,
-              (EGLNativeWindowType)luna_os_native_window(g_glfw), attrs);
+  if (g_fit_present_surface != EGL_NO_SURFACE) {
+    const EGLint size[] = {EGL_WIDTH, g_fb_w, EGL_HEIGHT, g_fb_h, EGL_NONE};
+    return eglCreatePbufferSurface(g_egl_dpy, config, size);
   }
 #endif
-  return surface;
+  return eglCreateWindowSurface(g_egl_dpy, config,
+                 (EGLNativeWindowType)luna_os_native_window(g_glfw), attrs);
+}
+
+#ifdef _WIN32
+static bool on_glfw_thread();
+
+static void fit_window_after_first_present()
+{
+  const char *mode = LUNARIA_ENV("LUNARIA_RESIZE_MODE");
+  if (!mode || !luna_streq(mode, "fit") || g_fit_render_window ||
+      !on_glfw_thread() || luna_comp_active())
+    return;
+  const EGLContext context = eglGetCurrentContext();
+  const EGLSurface previous = g_egl_surf;
+  g_fit_blit = (FitBlit)eglGetProcAddress("glBlitFramebuffer");
+  EGLint id = 0, count = 0;
+  EGLConfig config;
+  if (!g_fit_blit || context == EGL_NO_CONTEXT ||
+      !eglQuerySurface(g_egl_dpy, previous, EGL_CONFIG_ID, &id))
+    return;
+  const EGLint attrs[] = {EGL_CONFIG_ID, id, EGL_NONE};
+  if (!eglChooseConfig(g_egl_dpy, attrs, &config, 1, &count) || !count) return;
+  const EGLint size[] = {EGL_WIDTH, g_fb_w, EGL_HEIGHT, g_fb_h, EGL_NONE};
+  const EGLSurface source = eglCreatePbufferSurface(g_egl_dpy, config, size);
+  if (source == EGL_NO_SURFACE) return;
+  const EGLNativeWindowType native = game_native_window();
+  const EGLSurface surface = g_fit_render_window
+    ? eglCreateWindowSurface(g_egl_dpy, config, native, nullptr) : EGL_NO_SURFACE;
+  if (surface != EGL_NO_SURFACE && eglMakeCurrent(g_egl_dpy, surface, source, context)) {
+    eglSwapInterval(g_egl_dpy, g_guest_swap_interval);
+    if (eglMakeCurrent(g_egl_dpy, source, source, context)) {
+      g_egl_surf = source;
+      g_fit_present_surface = surface;
+      egl_note_bound(g_egl_bound_handle, source);
+      eglDestroySurface(g_egl_dpy, previous);
+      fprintf(stderr, "[egl] GPU-scaled 16:9 window surface activated\n");
+      return;
+    }
+    eglMakeCurrent(g_egl_dpy, previous, previous, context);
+  }
+  if (surface != EGL_NO_SURFACE) eglDestroySurface(g_egl_dpy, surface);
+  eglDestroySurface(g_egl_dpy, source);
+  g_fit_render_window = false;
+  luna_os_drop_fit_render_window(g_glfw);
+  glfwSetWindowAspectRatio(g_glfw, GLFW_DONT_CARE, GLFW_DONT_CARE);
+}
+#endif
+
+static EGLBoolean present_game_window()
+{
+#ifdef _WIN32
+  if (g_fit_present_surface != EGL_NO_SURFACE) {
+    EGLint width = 0, height = 0;
+    if (!eglQuerySurface(g_egl_dpy, g_fit_present_surface, EGL_WIDTH, &width) ||
+        !eglQuerySurface(g_egl_dpy, g_fit_present_surface, EGL_HEIGHT, &height))
+      return EGL_FALSE;
+    if (width <= 0 || height <= 0) return EGL_TRUE;
+
+    /* ANGLE supports distinct read and draw surfaces. Blit directly between
+     * their default framebuffers, with no CPU readback or texture copy. */
+    const EGLContext context = eglGetCurrentContext();
+    if (!eglMakeCurrent(g_egl_dpy, g_fit_present_surface, g_egl_surf, context))
+      return EGL_FALSE;
+    constexpr GLenum read_fbo = 0x8CA8, draw_fbo = 0x8CA9;
+    GLint previous_read, previous_draw;
+    pfn_glGetIntegerv(0x8CAA /*GL_READ_FRAMEBUFFER_BINDING*/, &previous_read);
+    pfn_glGetIntegerv(0x8CA6 /*GL_DRAW_FRAMEBUFFER_BINDING*/, &previous_draw);
+    const bool scissor = pfn_glIsEnabled(GL_SCISSOR_TEST) != GL_FALSE;
+    if (scissor) pfn_glDisable(GL_SCISSOR_TEST);
+    pfn_glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    g_fit_blit(0, 0, g_fb_w, g_fb_h, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    pfn_glBindFramebuffer(read_fbo, (GLuint)previous_read);
+    pfn_glBindFramebuffer(draw_fbo, (GLuint)previous_draw);
+    if (scissor) pfn_glEnable(GL_SCISSOR_TEST);
+    const EGLBoolean shown = eglSwapBuffers(g_egl_dpy, g_fit_present_surface);
+    const EGLBoolean restored = eglMakeCurrent(g_egl_dpy, g_egl_surf, g_egl_surf, context);
+    return shown && restored ? EGL_TRUE : EGL_FALSE;
+  }
+#endif
+  return eglSwapBuffers(g_egl_dpy, g_egl_surf);
 }
 
 static void window_to_surface(double *x, double *y) {
@@ -19465,9 +19547,10 @@ static void glfw_fb_size_cb(GLFWwindow *window, int w, int h) {
   luna_os_native_window(window);
 #endif
 #ifdef _WIN32
-  if (g_fit_render_window &&
-      !luna_os_fit_render_window(window, game_aspect_width, game_aspect_height, &w, &h))
+  if (g_fit_render_window) {
+    (void)luna_os_fit_render_window(window, game_aspect_width, game_aspect_height, nullptr, nullptr);
     return;
+  }
 #endif
   /* Scaling the host window does not resize the emulated Android display. */
   if (host_window_scales()) {
@@ -44996,12 +45079,19 @@ aaudio_write_retry:
         luna_overlay_present(g_fb_w, g_fb_h);
         luna_qfkey_capture_gl(g_fb_w, g_fb_h);
         maybe_dump_screenshot(g_guest_egl_swap_count - 1, true);
-        ok = eglSwapBuffers(g_egl_dpy, g_egl_surf);
+        ok = present_game_window();
         gl_restore_texture_units();
       }
       arm_lock_relock(swap_depth);
     }
-    if (ok) egl_on_swap_complete();
+    if (ok) {
+      egl_on_swap_complete();
+#ifdef _WIN32
+      /* Keep ANGLE on GLFW's top-level window during the multi-threaded
+       * boot card. Switch only after the guest owns presentation. */
+      if (g_guest_egl_swap_count == 1) fit_window_after_first_present();
+#endif
+    }
     if (trace_swap) {
       static uint64_t last_draw = 0, last_clear = 0, sn = 0;
       /* How long the present call itself held the thread, and the time from one
@@ -73222,6 +73312,9 @@ static bool jit_ui_present_frame(void)
    * fonts and rendering that invisible UI from a guest SVC stalls guest
    * execution and delays sleep/signal delivery for no presentation. */
   if (!g_glfw) return false;
+  /* A Win32 child surface can synchronously message its owner during an
+   * ANGLE swap. Keep boot-card presentation on the window pump in fit mode. */
+  if (g_fit_render_window && !on_glfw_thread()) return false;
   /* The compositor draws the card on its own thread and schedule. */
   if (luna_comp_active())
     return false;
@@ -73346,7 +73439,7 @@ static bool guest_window_present_frame(void)
   }
   arm_exec_egl_invalidate_current();
   luna_overlay_present(g_fb_w, g_fb_h);
-  eglSwapBuffers(dpy, surf);
+  (void)present_game_window();
   ++g_host_egl_swap_count;
   drew_ns = now;
 

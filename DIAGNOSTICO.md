@@ -22,7 +22,7 @@ En Linux compila con `go build -o Sideswipe ./cmd/sideswipe` y pasa `-lunaria /r
 
 El objetivo de FPS admite valores de 30 a 180. El lanzador pasa la frecuencia seleccionada a Lunaria al abrir el juego. El display virtual, Choreographer y EGL comunican el mismo intervalo a Android. A 180 Hz, Sideswipe registró un periodo de 5,56 ms, aunque el renderizado medido siguió alrededor de 60 FPS. La resolución y el número de motores de traducción también se aplican al abrir el juego.
 
-En Windows, la resolución elegida fija el tamaño inicial. La ventana se puede redimensionar y maximizar con los controles de Windows. El área de juego se ajusta a 16:9 y se centra si queda espacio libre. Lunaria comunica el nuevo tamaño de la superficie a Android y ajusta las coordenadas del puntero.
+En Windows, la resolución elegida fija el tamaño inicial de renderizado. La ventana se puede redimensionar y maximizar con los controles de Windows. Lunaria escala el fotograma completo con la GPU hasta el área 16:9 más grande que quepa y ajusta las coordenadas del puntero a la resolución del juego.
 
 ## Acceso a Epic
 

@@ -21,6 +21,7 @@
  */
 
 #include "dvm/dvm_internal.h"
+#include "luna_gamepad.h"
 #include "dvm/dvm_media.h"
 #include "dvm/framework.h"
 #include "lunaria_file.h"
@@ -79778,6 +79779,13 @@ static const struct rt_method rt_orientation_sensor[]= {
   M("onAccuracyChanged","(Landroid/hardware/Sensor;I)V",nop_void),M_END
 };
 
+static atomic_bool gamepad_connected;
+
+void dvm_set_gamepad(bool connected)
+{
+  atomic_store(&gamepad_connected, connected);
+}
+
 static bool input_getInputDeviceIds(struct dvm *vm, dvm_ref self,
                                     const union dvm_value *args, int nargs,
                                     union dvm_value *out)
@@ -79785,16 +79793,63 @@ static bool input_getInputDeviceIds(struct dvm *vm, dvm_ref self,
   (void)self;
   (void)args;
   (void)nargs;
-  /* A headless Lunaria instance has no Android input devices.  Android's
-   * InputManager contract returns an empty int[] in that state, never null. */
-  RETL(dvm_new_array(vm, 'I', "I", 0));
+  bool connected = atomic_load(&gamepad_connected);
+  dvm_ref ids = dvm_new_array(vm, 'I', "I", connected ? 1 : 0);
+  if (connected && ids) {
+    int32_t *values = dvm_array_data(vm, ids);
+    if (values) values[0] = LUNA_PAD_ID;
+  }
+  RETL(ids);
 }
+
+static bool input_device(struct dvm *vm, dvm_ref self, const union dvm_value *args,
+                         int nargs, union dvm_value *out)
+{
+  (void)self;
+  if (!nargs || args[0].i != LUNA_PAD_ID || !atomic_load(&gamepad_connected)) RETL(0);
+  struct dvm_class *cls = dvm_find_class(vm, "android/view/InputDevice");
+  RETL(cls ? dvm_new_object(vm, cls) : 0);
+}
+
+static bool pad_id(struct dvm *vm, dvm_ref self, const union dvm_value *args,
+                   int nargs, union dvm_value *out)
+{
+  (void)vm; (void)self; (void)args; (void)nargs;
+  RETI(LUNA_PAD_ID);
+}
+
+static bool pad_sources(struct dvm *vm, dvm_ref self, const union dvm_value *args,
+                        int nargs, union dvm_value *out)
+{
+  (void)vm; (void)self;
+  if (nargs) RETI((args[0].i & LUNA_PAD_SOURCES) == args[0].i);
+  RETI(LUNA_PAD_SOURCES);
+}
+
+static bool pad_name(struct dvm *vm, dvm_ref self, const union dvm_value *args,
+                     int nargs, union dvm_value *out)
+{
+  (void)self; (void)args; (void)nargs;
+  RETL(dvm_new_string(vm, "Lunaria Gamepad"));
+}
+
+static const struct rt_method rt_gamepad[] = {
+  SM("getDeviceIds", "()[I", input_getInputDeviceIds),
+  SM("getDevice", "(I)Landroid/view/InputDevice;", input_device),
+  M("getId", "()I", pad_id),
+  M("getName", "()Ljava/lang/String;", pad_name),
+  M("getDescriptor", "()Ljava/lang/String;", pad_name),
+  M("getSources", "()I", pad_sources),
+  M("supportsSource", "(I)Z", pad_sources),
+  M("getProductId", "()I", ret_zero),
+  M("getVendorId", "()I", ret_zero),
+  M("isVirtual", "()Z", ret_false),
+  M_END,
+};
 
 static const struct rt_method rt_input_manager[] = {
   M("getInputDeviceIds", "()[I", input_getInputDeviceIds),
-  /* The device set here is fixed for the life of the process — nothing is
-     plugged in or removed — so a listener would never have anything to be
-     told, and registering one is nothing to do. */
+  M("getInputDevice", "(I)Landroid/view/InputDevice;", input_device),
   M("registerInputDeviceListener",
   "(Landroid/hardware/input/InputManager$InputDeviceListener;"
   "Landroid/os/Handler;)V",
@@ -104329,6 +104384,7 @@ static const struct rt_class rt_classes[] = {
   },
   { "Landroid/location/LocationManager;", "Ljava/lang/Object;", rt_location_manager, NULL, NULL },
   { "Landroid/location/Criteria;", "Ljava/lang/Object;", rt_location_criteria, rt_location_criteria_fields, NULL },
+  { "Landroid/view/InputDevice;", "Ljava/lang/Object;", rt_gamepad, NULL, NULL },
   { "Landroid/hardware/input/InputManager;", "Ljava/lang/Object;",
     rt_input_manager, NULL, NULL
   },

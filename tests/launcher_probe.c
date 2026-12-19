@@ -9,7 +9,7 @@ int main(int argc, char **argv)
   const char *names[] = {"SSL_CERT_FILE", "LUNARIA_GUEST_LIBC", "LUNARIA_A64_FASTMEM",
                          "LUNARIA_SIDESWIPE_ASTC", "LUNARIA_COMPOSITOR", "LUNARIA_LOCALE",
                          "LUNARIA_TIMEZONE", "LUNARIA_SHOW_FPS", "LUNARIA_EPIC_BROWSER",
-                         "LUNARIA_EPIC_RETURN"};
+                         "LUNARIA_EPIC_RETURN", "LUNARIA_TIMER_1MS"};
   printf("cwd=%s\napk=%s\n", cwd, argv[1]);
   for (unsigned i = 0; i < sizeof names / sizeof names[0]; ++i) {
     const char *value = getenv(names[i]);

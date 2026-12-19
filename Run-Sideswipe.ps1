@@ -3,7 +3,7 @@ param([switch]$HideFps)
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 $runtimeDir = Join-Path $projectRoot 'lunaria/lunaria-2026-12-12-windows-x86_64'
-$runtimeExe = Join-Path $runtimeDir 'lunaria-sideswipe-current.exe'
+$runtimeExe = Join-Path $runtimeDir 'lunaria-sideswipe.exe'
 $epicReturn = Join-Path $runtimeDir 'lunaria-epic-return.exe'
 $gameApk = Join-Path $projectRoot 'RL_Sideswipe.apk'
 $toolchainBin = Join-Path $projectRoot 'msys64/ucrt64/bin'
@@ -20,6 +20,7 @@ $settings = @{
     SSL_CERT_FILE = $certificateBundle
     LUNARIA_GUEST_LIBC = '0'
     LUNARIA_A64_FASTMEM = '1'
+    LUNARIA_TIMER_1MS = '1'
     LUNARIA_SIDESWIPE_ASTC = '1'
     LUNARIA_COMPOSITOR = '0'
     LUNARIA_LOCALE = 'es-MX'

@@ -1720,18 +1720,6 @@ static bool hook_call_external_inner(void *user, struct dvm *vm, const char *cla
     return out->l != 0;
   }
 
-  /* InputDevice.getDeviceIds() is never null on Android — it is an int[] of
-   * the currently attached devices.  Returning null made
-   * AndroidThunkJava_IsGamepadAttached NPE on the array length once per frame.
-   * Lunaria models no InputDevice at all (touch is injected directly), so the
-   * truthful answer is an empty list rather than a fabricated device. */
-  if (!strcmp(class_name, "android/view/InputDevice") &&
-      !strcmp(method, "getDeviceIds")) {
-    memset(out, 0, sizeof *out);
-    out->l = dvm_new_array(vm, 'I', "I", 0);
-    return true;
-  }
-
   /* DisplayManager.register/unregisterDisplayListener.  The emulator presents
    * a single display whose one mode (see getSupportedModes below) never
    * changes, and a display that never appears, disappears or reconfigures

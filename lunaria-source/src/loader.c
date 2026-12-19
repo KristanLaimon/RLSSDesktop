@@ -35,6 +35,7 @@
 #ifdef _WIN32
 #include "lunaria_vpn.h"
 #include <pthread.h>
+#include <mmsystem.h>
 #endif
 /* The bionic-compatible dlfcn entry points (src/linker/dlfcn.c). */
 void dl_parse_library_path(const char *path, char *delim);
@@ -2964,6 +2965,7 @@ raw_start(void *entry, int argc, const char *argv[])
 
 void luna_archive_show_failure(void);
 int luna_apk_prepare(int *argc, const char ***argv);
+int arm_exec_list_gamepads(void);
 
 #ifndef _WIN32
 /* A heap check that fails inside libc ("realloc(): invalid next size") aborts with
@@ -2993,6 +2995,8 @@ main(int argc, const char *argv[])
   /* Keep loader milestones in chronological order when stdout and stderr are
    * redirected to one startup log.  Fully buffered stdout otherwise leaves
    * "loading module" and dependency messages at the end of the file. */
+  if (argc == 2 && !strcmp(argv[1], "--list-gamepads"))
+    return arm_exec_list_gamepads();
   setvbuf(stdout, NULL, _IOLBF, 0);
   luna_os_tune_allocator();
   {
@@ -3453,9 +3457,28 @@ main(int argc, const char *argv[])
 }
 
 #ifdef _WIN32
+/* Hybrid GPU driver hints. The operating system still chooses the adapter. */
+__declspec(dllexport) DWORD NvOptimusEnablement = 1;
+__declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 1;
+
+static void release_game_timer(void)
+{
+  timeEndPeriod(1);
+}
+
 /* Decode Windows arguments losslessly, including drag-and-drop Unicode paths. */
 int wmain(int argc, wchar_t *wide_argv[])
 {
+  const char *timer = getenv("LUNARIA_TIMER_1MS");
+  if (timer && !strcmp(timer, "1") && timeBeginPeriod(1) == TIMERR_NOERROR) {
+    if (atexit(release_game_timer) != 0) release_game_timer();
+#ifdef PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION
+    /* Keep the same clock while Epic's browser covers the game. */
+    PROCESS_POWER_THROTTLING_STATE state = {PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+      PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, 0};
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof state);
+#endif
+  }
   const char *vpn = getenv("LUNARIA_HOST_VPN");
   luna_vpn_init(vpn && luna_streq(vpn, "1"));
   char **argv = calloc((size_t)argc + 1, sizeof *argv);

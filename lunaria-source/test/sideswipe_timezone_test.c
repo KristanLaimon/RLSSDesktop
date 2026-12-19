@@ -46,5 +46,9 @@ int main(void)
   assert(luna_os_setenv("TZ", "Asia/Tokyo", 1) == 0);
   assert(luna_os_time_break(INT64_C(1710054000), 1, &date, &seconds) == 0);
   assert(seconds == 9 * 3600 && date.tm_hour == 16);
+  /* Runtime rules must also change on a year boundary in the same zone. */
+  assert(offset("America/New_York", INT64_C(1142121600000)) == -5 * 3600);
+  assert(offset("America/New_York", INT64_C(1173657600000)) == -4 * 3600);
+  assert(offset("America/New_York", INT64_C(1142121600000)) == -5 * 3600);
   puts("Timezone offsets and zone switching passed");
 }

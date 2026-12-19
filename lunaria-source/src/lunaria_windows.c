@@ -752,7 +752,10 @@ static size_t windows_resident_bytes(void *addr, size_t len)
 
 size_t luna_os_process_resident_bytes(void)
 {
-  return 0;
+  PROCESS_MEMORY_COUNTERS usage = {0};
+  usage.cb = sizeof usage;
+  return GetProcessMemoryInfo(GetCurrentProcess(), &usage, sizeof usage)
+         ? usage.WorkingSetSize : 0;
 }
 
 size_t luna_os_resident_bytes(const struct luna_resident_range *ranges, size_t count)
@@ -4716,8 +4719,8 @@ static int luna_zone_uncached(const char *zone, DYNAMIC_TIME_ZONE_INFORMATION *t
   return -1;
 }
 
-/* Only a table scan reuses year-specific rules. Ordinary conversions ask
- * Windows for the current rules even when the zone key is already known. */
+/* Table scans reuse one year at a time. Runtime timestamps alternate
+ * between local time and UTC, so keep both rules briefly per thread. */
 static _Thread_local struct {
   unsigned depth;
   int year_valid;
@@ -4764,6 +4767,19 @@ static int luna_zone(const char *zone, DYNAMIC_TIME_ZONE_INFORMATION *tz)
 static BOOL luna_zone_year(WORD year, DYNAMIC_TIME_ZONE_INFORMATION *zone, TIME_ZONE_INFORMATION *out)
 {
   if (zone->TimeZoneKeyName[0]) {
+    struct runtime_rule {
+      WORD year;
+      ULONGLONG expires;
+      DYNAMIC_TIME_ZONE_INFORMATION zone;
+      TIME_ZONE_INFORMATION info;
+    };
+    static _Thread_local struct runtime_rule utc, local;
+    struct runtime_rule *rule = !wcscmp(zone->TimeZoneKeyName, L"UTC") ? &utc : &local;
+    if (!luna_zone_scan.depth && rule->year == year && GetTickCount64() < rule->expires &&
+        !memcmp(&rule->zone, zone, sizeof *zone)) {
+      *out = rule->info;
+      return TRUE;
+    }
     if (luna_zone_scan.depth && luna_zone_scan.year_valid &&
         luna_zone_scan.year == year &&
         !memcmp(&luna_zone_scan.year_zone, zone, sizeof *zone)) {
@@ -4776,6 +4792,11 @@ static BOOL luna_zone_year(WORD year, DYNAMIC_TIME_ZONE_INFORMATION *zone, TIME_
       luna_zone_scan.year_zone = *zone;
       luna_zone_scan.year_info = *out;
       luna_zone_scan.year_valid = 1;
+    } else if (result) {
+      rule->year = year;
+      rule->zone = *zone;
+      rule->info = *out;
+      rule->expires = GetTickCount64() + 60000;
     }
     return result;
   }

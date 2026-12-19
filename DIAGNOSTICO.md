@@ -1,4 +1,36 @@
-# RL Sideswipe en Lunaria: prueba inicial
+# RL Sideswipe en Windows
+
+Desde la raíz del proyecto ejecuta `./Run-Sideswipe.ps1`. La compilación local llega al menú en español de México y muestra los FPS arriba a la izquierda. Con `./Run-Sideswipe.ps1 -HideFps` se oculta el contador.
+
+## Rendimiento en Windows
+
+El lanzador solicita la GPU de alto rendimiento en equipos híbridos. Windows y el controlador eligen el adaptador. En este equipo se verificó actividad de Lunaria en la RTX 3050. La CPU traduce el código ARM64 a x86-64 y la GPU procesa los gráficos mediante ANGLE.
+
+Lunaria reutiliza la instalación del paquete en `cache/packages`. Cada proceso mantiene su propia caché de código traducido en RAM. Dynarmic ahora amplía la memoria en bloques de 1 MiB. En dos arranques aislados, el tiempo acumulado de compilación observado antes del primer fotograma pasó de 24,1 s a 6,6 s para unas 370 000 traducciones. Este dato excluye el resto de la carga.
+
+El lanzador activa `LUNARIA_TIMER_1MS=1`. La espera de los hilos admite interrupciones cuando llega un plazo anterior. En el menú de acceso el retraso medio de los despertares bajó de unos 5,6 ms a 0,3 ms. Para medir los FPS reales se puede activar `LUNARIA_TRACE_SWAP=1` y dividir 1000 entre los milisegundos de `between swaps`. Cada muestra promedia 50 fotogramas.
+
+## Lanzador Go y mando
+
+Compila con `go build -o Sideswipe.exe ./cmd/sideswipe` y abre `Sideswipe.exe` desde la raíz del proyecto. El lanzador abre su interfaz en el navegador local y permite buscar mandos, seleccionar uno o usar detección automática. El gráfico del mando viene de WinControllerNativeMapper. Los controles se entregan como eventos de mando de Android y Sideswipe decide qué acción corresponde a cada botón.
+
+En Linux compila con `go build -o Sideswipe ./cmd/sideswipe` y pasa `-lunaria /ruta/al/ejecutable` si el runtime Linux está fuera de `lunaria/linux-x86_64`. Usa el APK de la raíz. El lanzador puede compilarse para ambos sistemas. El runtime y las bibliotecas de gráficos deben corresponder al sistema anfitrión.
+
+El objetivo de FPS de la interfaz admite valores de 30 a 180 durante la sesión. El límite que aplica el juego se cambia en sus ajustes de vídeo. Se comprobó que sobrescribe el valor de `GameUserSettings.ini` al iniciar sesión. La resolución y el número de motores de traducción se aplican al abrir el juego.
+
+## Acceso a Epic
+
+Pulsa **Iniciar sesión con Epic Games** y completa el acceso en la nueva pestaña. Si Windows pide permiso para abrir `lunaria-epic-return.exe`, acepta una vez. Deja el juego abierto. Cada reintento necesita su propia pestaña.
+
+El lanzador activa `LUNARIA_EPIC_BROWSER` y `LUNARIA_EPIC_RETURN`. La integración usa el protocolo declarado por el APK, lo registra temporalmente en el perfil de Windows y entrega la respuesta a `EOSAuthHandlerActivity`. No sustituye asociaciones existentes. La asociación se retira al recibir la respuesta, al cerrar normalmente o al vencer el plazo de diez minutos con el juego activo. No compartas la URL ni los códigos del navegador.
+
+En la prueba del 19 de diciembre de 2026, el navegador devolvió el control al juego. El registro mostró `LoggedIn` y la carga de `Map_MainMenu`. El jugador confirmó el acceso.
+
+La compilación con `build-lunaria.sh` genera dos archivos en `lunaria-source`. Con el juego cerrado, copia `lunaria.exe` como `lunaria-sideswipe.exe` y `lunaria-epic-return.exe` con su nombre original en `lunaria/lunaria-2026-12-12-windows-x86_64`. Las pruebas locales se ejecutan con `./tests/test-launcher.ps1` y `./tests/test-runtime.ps1`.
+
+## Historial de las primeras pruebas
+
+Las instrucciones y errores que siguen corresponden a compilaciones anteriores.
 
 El APK local es `com.Psyonix.RL2D`, versión 1.12.5 (504379), ARM64 y Unreal Engine 4; incluye `assets/main.obb.png`. Se probó con la distribución Windows de Lunaria 2026-12-12 y ANGLE D3D11 sobre NVIDIA.
 

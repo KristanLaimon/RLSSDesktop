@@ -2126,7 +2126,11 @@ bound:
                        getenv("LUNARIA_OVERLAY_TAP") != NULL,
                        __ATOMIC_RELEASE);
     }
+    /* Android bitmap decoding sets a thread-local override on the pump.
+     * Keep the GL texture orientation local to the overlay draw. */
+    stbi_set_flip_vertically_on_load_thread(1);
     overlay_render_windows(w, h);
+    stbi_set_flip_vertically_on_load_thread(0);
     overlay_maybe_dump_boot(w, h, status_only);
     overlay_report_gl_errors("render");
     if (prof) {

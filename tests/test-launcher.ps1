@@ -4,7 +4,7 @@ $fixture = Join-Path $workspace ('.launcher-test-' + [Guid]::NewGuid().ToString(
 $runtime = Join-Path $fixture 'lunaria/lunaria-2026-12-12-windows-x86_64'
 $toolchain = Join-Path $fixture 'msys64/ucrt64/bin'
 $ssl = Join-Path $fixture 'msys64/ucrt64/etc/ssl'
-$probe = Join-Path $runtime 'lunaria-sideswipe-current.exe'
+$probe = Join-Path $runtime 'lunaria-sideswipe.exe'
 $gcc = Join-Path $workspace 'msys64/ucrt64/bin/gcc.exe'
 $previousPath = $env:PATH
 
@@ -12,7 +12,8 @@ try {
     New-Item -ItemType Directory -Path $runtime, $toolchain, $ssl | Out-Null
     Copy-Item -LiteralPath (Join-Path $workspace 'Run-Sideswipe.ps1') -Destination $fixture
     New-Item -ItemType File -Path (Join-Path $fixture 'RL_Sideswipe.apk'), (Join-Path $ssl 'cert.pem') | Out-Null
-    New-Item -ItemType File -Path (Join-Path $runtime 'lunaria-epic-return.exe') | Out-Null
+    $returnHandler = Join-Path $runtime 'lunaria-epic-return.exe'
+    New-Item -ItemType File -Path $returnHandler | Out-Null
     $env:PATH = "$(Split-Path $gcc);$env:PATH"
     & $gcc (Join-Path $PSScriptRoot 'launcher_probe.c') -o $probe
     if ($LASTEXITCODE -ne 0) { throw 'No se pudo compilar la prueba del lanzador.' }
@@ -24,7 +25,8 @@ try {
         "SSL_CERT_FILE=$(Join-Path $ssl 'cert.pem')", 'LUNARIA_GUEST_LIBC=0',
         'LUNARIA_A64_FASTMEM=1', 'LUNARIA_SIDESWIPE_ASTC=1', 'LUNARIA_COMPOSITOR=0',
         'LUNARIA_LOCALE=es-MX', 'LUNARIA_TIMEZONE=America/Chihuahua',
-        'LUNARIA_SHOW_FPS=1', 'LUNARIA_EPIC_BROWSER=1', 'LUNARIA_EPIC_RETURN=1'
+        'LUNARIA_SHOW_FPS=1', 'LUNARIA_EPIC_BROWSER=1', 'LUNARIA_EPIC_RETURN=1',
+        'LUNARIA_TIMER_1MS=1'
     )
     foreach ($line in $expected) {
         if ($line -notin $output) { throw "Falta la salida esperada: $line" }
@@ -50,19 +52,22 @@ exit 0
     Set-Content -LiteralPath $callerProbePath -Value $callerProbe -Encoding UTF8
     & powershell.exe -NoProfile -File $callerProbePath
     if ($LASTEXITCODE -ne 0) { throw 'El lanzador no restauró el entorno o el directorio del proceso llamador.' }
-    Remove-Item -LiteralPath (Join-Path $ssl 'cert.pem')
-    $previousErrorPreference = $ErrorActionPreference
-    try {
-        $ErrorActionPreference = 'Continue'
-        $failure = & powershell.exe -NoProfile -File (Join-Path $fixture 'Run-Sideswipe.ps1') 2>&1
-        $failureCode = $LASTEXITCODE
-    } finally {
-        $ErrorActionPreference = $previousErrorPreference
+    foreach ($missingPath in @($returnHandler, (Join-Path $ssl 'cert.pem'))) {
+        Remove-Item -LiteralPath $missingPath
+        $previousErrorPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            $failure = & powershell.exe -NoProfile -File (Join-Path $fixture 'Run-Sideswipe.ps1') 2>&1
+            $failureCode = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $previousErrorPreference
+        }
+        if ($failureCode -eq 0 -or ($failure | Where-Object { "$_" -like 'cwd=*' })) {
+            throw "El lanzador no detectó que faltaba $missingPath"
+        }
+        New-Item -ItemType File -Path $missingPath | Out-Null
     }
-    if ($failureCode -eq 0 -or ($failure | Where-Object { "$_" -like 'cwd=*' })) {
-        throw 'El lanzador no rechazó la ausencia del certificado antes de iniciar el proceso.'
-    }
-    Write-Output 'Launcher paths, environment restoration, exit status and missing certificate passed without network or APK execution'
+    Write-Output 'Launcher environment, exit status, missing Epic handler and missing certificate passed'
 } finally {
     $env:PATH = $previousPath
     if (Test-Path -LiteralPath $fixture) {

@@ -22,7 +22,7 @@ try {
     $hostObject = Join-Path $output 'lunaria_windows.o'
     Invoke-RuntimeTestCommand gcc.exe ($flags + @('-c', 'lunaria-source/src/lunaria_windows.c', '-o', $hostObject))
     foreach ($name in @('file_identity', 'random_fd', 'socket_options', 'poll', 'timezone',
-                         'rlimit', 'audio_clock', 'browser')) {
+                         'rlimit', 'audio_clock', 'browser', 'resident', 'gamepad')) {
         $source = "lunaria-source/test/sideswipe_${name}_test"
         $exe = Join-Path $output "$name.exe"
         if (Test-Path -LiteralPath "$source.cpp") {

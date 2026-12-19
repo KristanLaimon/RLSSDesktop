@@ -273,13 +273,21 @@ size_t BlockOfCode::SpaceRemaining() const {
 void BlockOfCode::EnsureMemoryCommitted([[maybe_unused]] size_t codesize) {
 #ifdef _WIN32
     if (committed_size < size_ + codesize) {
-        // Emission may advance past the unused tail of a cache segment.
-        committed_size = std::min<size_t>(maxSize_, size_ + codesize);
+        // Grow in page-aligned chunks. Recommitting the entire prefix for
+        // every translated block makes compilation slower as the cache fills.
+        constexpr size_t chunk = 1024 * 1024;
+        const size_t required = size_ + codesize;
+        const size_t next = std::min<size_t>(maxSize_, (required + chunk - 1) / chunk * chunk);
 #    ifdef DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT
-        VirtualAlloc(top_, committed_size, MEM_COMMIT, PAGE_READWRITE);
+        constexpr DWORD protection = PAGE_READWRITE;
 #    else
-        VirtualAlloc(top_, committed_size, MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+        constexpr DWORD protection = PAGE_EXECUTE_READWRITE;
 #    endif
+        if (next > committed_size) {
+            if (!VirtualAlloc(top_ + committed_size, next - committed_size, MEM_COMMIT, protection))
+                throw std::bad_alloc{};
+            committed_size = next;
+        }
     }
 #endif
 }

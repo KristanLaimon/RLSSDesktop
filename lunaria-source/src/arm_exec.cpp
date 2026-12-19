@@ -471,6 +471,7 @@ extern "C" void dynarmic_a64_set_progress_hook(void (*fn)(uint64_t compiles,
 #define GLFW_EXPOSE_NATIVE_X11
 #endif
 #include <GLFW/glfw3native.h>
+#include "luna_gamepad.h"
 
 #include "dynarmic/interface/A32/a32.h"
 #include "dynarmic/interface/A32/config.h"
@@ -19164,6 +19165,8 @@ struct NdkInputEvent {
   float    y_precision = 1.f;
   int32_t  edge_flags = 0;
   luna_touch_event touch = {};
+  int pad_source = 0;
+  std::array<float, 24> axes{};
 };
 static std::deque<NdkInputEvent> g_ndk_input_q;
 static NdkInputEvent g_ndk_input_cur = {};
@@ -19880,8 +19883,89 @@ static bool on_glfw_thread() {
 /* GLFW's event pump belongs to the thread that owns the host window. Guest
  * JNI/render threads may reach the same scheduling and present paths, but
  * must leave event delivery to that owner (AppKit requires the main thread). */
+extern "C" int arm_exec_list_gamepads(void) {
+  if (!glfwInit()) return 1;
+  for (int id = GLFW_JOYSTICK_1; id <= GLFW_JOYSTICK_LAST; ++id) {
+    if (!glfwJoystickPresent(id)) continue;
+    const char *raw = glfwGetJoystickName(id);
+    std::string name = raw ? raw : "Gamepad";
+    for (char& c : name) if ((unsigned char)c < 32) c = ' ';
+    printf("%d\t%d\t%s\n", id, glfwJoystickIsGamepad(id), name.c_str());
+  }
+  glfwTerminate();
+  return 0;
+}
+
+static void poll_gamepad() {
+  static const int preferred = [] {
+    const char *value = getenv("LUNARIA_GAMEPAD_SLOT");
+    if (!value || !*value) return -1;
+    char *end;
+    const long slot = strtol(value, &end, 10);
+    return *end || slot < GLFW_JOYSTICK_1 || slot > GLFW_JOYSTICK_LAST ? -1 : (int)slot;
+  }();
+  static int active = -1;
+  static uint64_t next_poll;
+  static LunaPadState previous;
+  static int64_t pressed[15]{};
+  const uint64_t now = host_mono_ns();
+  if (now < next_poll) return;
+  GLFWgamepadstate raw{};
+  const int before = active;
+  if (active < 0) {
+    if (preferred >= 0) {
+      if (glfwGetGamepadState(preferred, &raw)) active = preferred;
+    } else {
+      for (int id = GLFW_JOYSTICK_1; id <= GLFW_JOYSTICK_LAST; ++id) {
+        if (glfwGetGamepadState(id, &raw)) { active = id; break; }
+      }
+    }
+  } else if (!glfwGetGamepadState(active, &raw)) {
+    active = -1;
+  }
+  next_poll = now + (active < 0 ? 500000000ull : 4000000ull);
+  if (active != before) {
+    dvm_set_gamepad(active >= 0);
+    fprintf(stderr, "[gamepad] %s\n", active >= 0 ? "connected" : "disconnected");
+  }
+  // Losing focus or unplugging releases held buttons and recenters sticks.
+  const LunaPadState pad = active >= 0 && glfwGetWindowAttrib(g_glfw, GLFW_FOCUSED) &&
+                           !luna_overlay_menu_showing() ? LunaPadState::read(raw) : LunaPadState{};
+  if (pad.buttons == previous.buttons && pad.axes == previous.axes) return;
+  ArmLockGuard guard;
+  if (g_ndk_input_pipe[0] < 0 || g_ndk_input_q.size() > 240) return;
+  auto enqueue = [](const NdkInputEvent& event) {
+    g_ndk_input_q.push_back(event);
+    const char byte = 1;
+    (void)luna_fd_write(g_ndk_input_pipe[1], &byte, 1);
+  };
+  NdkInputEvent event{};
+  event.event_ns = now;
+  if (pad.axes != previous.axes) {
+    event.action = 2;
+    event.pad_source = LUNA_PAD_STICK;
+    event.axes = pad.axes;
+    event.touch.x = event.x = pad.axes[0];
+    event.touch.y = event.y = pad.axes[1];
+    enqueue(event);
+  }
+  for (size_t i = 0; i < pad.buttons.size(); ++i) {
+    if (pad.buttons[i] == previous.buttons[i]) continue;
+    event.type = NDK_INPUT_TYPE_KEY;
+    event.pad_source = LUNA_PAD_KEYS;
+    event.action = pad.buttons[i] ? 0 : 1;
+    event.keycode = LunaPadState::keys[i];
+    if (pad.buttons[i]) pressed[i] = now;
+    event.down_ns = pressed[i];
+    enqueue(event);
+  }
+  previous = pad;
+}
+
 static void poll_glfw_events() {
-  if (on_glfw_thread()) glfwPollEvents();
+  if (!on_glfw_thread()) return;
+  glfwPollEvents();
+  poll_gamepad();
 }
 
 extern "C" void arm_exec_pause_poll(void) {
@@ -31988,7 +32072,49 @@ static void a64_lock_boost_drop(void) {
  * later without an engine having waited for it. The hot path stays one
  * relaxed CAS; this thread only ever reads that value. */
 static std::mutex              g_sleep_timer_mx;
+#ifdef _WIN32
+// A single host thread services all guest sleep deadlines. Keep its wait
+// interruptible when another engine publishes an earlier deadline.
+class GuestTimerWait {
+  std::condition_variable fallback;
+  HANDLE changed = nullptr, timer = nullptr;
+public:
+  GuestTimerWait() {
+    const char *enabled = getenv("LUNARIA_TIMER_1MS");
+    if (!enabled || strcmp(enabled, "1")) return;
+    changed = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (changed)
+      timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                     TIMER_MODIFY_STATE | SYNCHRONIZE);
+  }
+  ~GuestTimerWait() {
+    if (timer) CloseHandle(timer);
+    if (changed) CloseHandle(changed);
+  }
+  void notify_one() {
+    if (timer) SetEvent(changed);
+    fallback.notify_one();
+  }
+  template <typename Predicate>
+  void wait_for(std::unique_lock<std::mutex>& lock, std::chrono::nanoseconds duration,
+                Predicate ready) {
+    if (ready()) return;
+    LARGE_INTEGER due;
+    due.QuadPart = -(duration.count() + 99) / 100;
+    if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
+      HANDLE handles[] = {changed, timer};
+      lock.unlock();
+      const DWORD result = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+      lock.lock();
+      if (result != WAIT_FAILED) return; // Recompute deadlines under the lock.
+    }
+    fallback.wait_for(lock, duration, ready);
+  }
+};
+static GuestTimerWait g_sleep_timer_cv;
+#else
 static std::condition_variable g_sleep_timer_cv;
+#endif
 static std::atomic<bool>       g_sleep_timer_stop{false};
 static std::thread             g_sleep_timer_host_thread;
 /* Virtual Linux tracing state. Host ptrace must never be used for a guest:
@@ -32378,7 +32504,7 @@ static void sleep_timer_shutdown(void)
     std::lock_guard<std::mutex> lk(g_sleep_timer_mx);
     g_sleep_timer_stop.store(true, std::memory_order_release);
   }
-  g_sleep_timer_cv.notify_all();
+  g_sleep_timer_cv.notify_one();
   if (g_sleep_timer_host_thread.joinable())
     g_sleep_timer_host_thread.join();
 }
@@ -64343,6 +64469,10 @@ mbsrtowcs_done:
     }
     g_ndk_input_cur = g_ndk_input_q.front();
     g_ndk_input_q.pop_front();
+    if (g_ndk_input_cur.pad_source && g_ndk_input_cur.type == NDK_INPUT_TYPE_KEY &&
+        LUNARIA_ENV("LUNARIA_TRACE_GAMEPAD"))
+      fprintf(stderr, "[gamepad] Android read key %d action %d\n",
+              g_ndk_input_cur.keycode, g_ndk_input_cur.action);
     char drain;
     if (g_ndk_input_pipe[0] >= 0)
       (void)!luna_fd_read(g_ndk_input_pipe[0], &drain, 1);
@@ -64385,10 +64515,12 @@ mbsrtowcs_done:
     ret32((uint32_t)g_ndk_input_cur.type);
     break;
   case SVC_AINPUTEV_SOURCE:
+    if (g_ndk_input_cur.pad_source) { ret32(g_ndk_input_cur.pad_source); break; }
     ret32(g_ndk_input_cur.type == NDK_INPUT_TYPE_KEY ? 0x101u /* KEYBOARD */
           : 0x1002u /* TOUCHSCREEN */);
     break;
   case SVC_AINPUTEV_DEVICEID:
+    if (g_ndk_input_cur.pad_source) { ret32(LUNA_PAD_ID); break; }
     ret32(0u);
     break;
   case SVC_AMOTION_ACTION:
@@ -64478,7 +64610,9 @@ mbsrtowcs_done:
     const int32_t axis = (int32_t)arg32(1);
     const size_t pointer = (size_t)arg32(2);
     float v = 0.0f;
-    if (pointer < (size_t)luna_event_count(&g_ndk_input_cur.touch)) {
+    if (g_ndk_input_cur.pad_source) {
+      if (!pointer && (size_t)axis < g_ndk_input_cur.axes.size()) v = g_ndk_input_cur.axes[axis];
+    } else if (pointer < (size_t)luna_event_count(&g_ndk_input_cur.touch)) {
       if (axis == 0 /* AXIS_X */)      v = luna_event_x(&g_ndk_input_cur.touch, (int)pointer);
       else if (axis == 1 /* AXIS_Y */) v = luna_event_y(&g_ndk_input_cur.touch, (int)pointer);
       else if (axis == 2 /* AXIS_PRESSURE */)

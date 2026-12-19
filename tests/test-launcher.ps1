@@ -23,7 +23,7 @@ try {
     $expected = @(
         "cwd=$runtime", "apk=$(Join-Path $fixture 'RL_Sideswipe.apk')",
         "SSL_CERT_FILE=$(Join-Path $ssl 'cert.pem')", 'LUNARIA_GUEST_LIBC=0',
-        'LUNARIA_A64_FASTMEM=1', 'LUNARIA_SIDESWIPE_ASTC=1', 'LUNARIA_COMPOSITOR=0',
+        'LUNARIA_A64_FASTMEM=1', 'LUNARIA_SIDESWIPE_ASTC=1', 'LUNARIA_COMPOSITOR=0', 'LUNARIA_RESIZE_MODE=fit',
         'LUNARIA_LOCALE=es-MX', 'LUNARIA_TIMEZONE=America/Chihuahua',
         'LUNARIA_SHOW_FPS=1', 'LUNARIA_EPIC_BROWSER=1', 'LUNARIA_EPIC_RETURN=1',
         'LUNARIA_TIMER_1MS=1'

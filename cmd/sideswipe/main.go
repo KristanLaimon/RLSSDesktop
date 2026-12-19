@@ -72,7 +72,8 @@ func (l *launcher) command(ctx context.Context, args ...string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
 		toolchain := filepath.Join(l.root, "msys64", "ucrt64")
 		cmd.Env = append(cmd.Env, "PATH="+filepath.Join(toolchain, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
-			"SSL_CERT_FILE="+filepath.Join(toolchain, "etc", "ssl", "cert.pem"), "LUNARIA_EPIC_RETURN=1")
+			"SSL_CERT_FILE="+filepath.Join(toolchain, "etc", "ssl", "cert.pem"), "LUNARIA_EPIC_RETURN=1",
+			"LUNARIA_RESIZE_MODE=fit")
 	}
 	return cmd
 }

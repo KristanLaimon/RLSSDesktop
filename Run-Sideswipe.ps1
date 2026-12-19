@@ -23,6 +23,7 @@ $settings = @{
     LUNARIA_TIMER_1MS = '1'
     LUNARIA_SIDESWIPE_ASTC = '1'
     LUNARIA_COMPOSITOR = '0'
+    LUNARIA_RESIZE_MODE = 'fit'
     LUNARIA_LOCALE = 'es-MX'
     LUNARIA_TIMEZONE = 'America/Chihuahua'
     LUNARIA_SHOW_FPS = $(if ($HideFps) { '0' } else { '1' })

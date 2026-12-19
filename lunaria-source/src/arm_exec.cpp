@@ -472,6 +472,7 @@ extern "C" void dynarmic_a64_set_progress_hook(void (*fn)(uint64_t compiles,
 #endif
 #include <GLFW/glfw3native.h>
 #include "luna_gamepad.h"
+#include "luna_window_fit.h"
 
 #include "dynarmic/interface/A32/a32.h"
 #include "dynarmic/interface/A32/config.h"
@@ -19320,6 +19321,44 @@ static bool host_window_scales() {
   return luna_comp_active() && mode && luna_streq(mode, "scale");
 }
 
+static bool g_fit_render_window;
+static constexpr int game_aspect_width = 16;
+static constexpr int game_aspect_height = 9;
+
+static EGLNativeWindowType game_native_window()
+{
+#ifdef _WIN32
+  const char *mode = LUNARIA_ENV("LUNARIA_RESIZE_MODE");
+  if (mode && luna_streq(mode, "fit")) {
+    if (void *surface = luna_os_fit_render_window(g_glfw, game_aspect_width,
+                                                  game_aspect_height, nullptr, nullptr)) {
+      if (!g_fit_render_window) {
+        g_fit_render_window = true;
+        glfwSetWindowAttrib(g_glfw, GLFW_RESIZABLE, GLFW_TRUE);
+        glfwSetWindowAspectRatio(g_glfw, game_aspect_width, game_aspect_height);
+      }
+      return (EGLNativeWindowType)surface;
+    }
+  }
+#endif
+  return (EGLNativeWindowType)luna_os_native_window(g_glfw);
+}
+
+static EGLSurface game_window_surface(EGLConfig config, const EGLint *attrs)
+{
+  EGLSurface surface = eglCreateWindowSurface(g_egl_dpy, config, game_native_window(), attrs);
+#ifdef _WIN32
+  if (surface == EGL_NO_SURFACE && g_fit_render_window) {
+    g_fit_render_window = false;
+    luna_os_drop_fit_render_window(g_glfw);
+    glfwSetWindowAspectRatio(g_glfw, GLFW_DONT_CARE, GLFW_DONT_CARE);
+    return eglCreateWindowSurface(g_egl_dpy, config,
+              (EGLNativeWindowType)luna_os_native_window(g_glfw), attrs);
+  }
+#endif
+  return surface;
+}
+
 static void window_to_surface(double *x, double *y) {
   if (!g_glfw) return;
   int ww = 0, wh = 0;
@@ -19354,19 +19393,13 @@ static void window_to_surface(double *x, double *y) {
                     "(fb %dx%d, desired %dx%d)\n", ww, wh, sw, sh, g_fb_w, g_fb_h,
             desired_w, desired_h);
   }
-  if (sw <= 0 || sh <= 0 || (sw == ww && sh == wh)) return;
-  if (host_window_scales()) {
-    int vw = ww, vh = wh, vx = 0, vy = 0;
-    if ((int64_t)ww * sh > (int64_t)wh * sw) {
-      vw = (int)((int64_t)wh * sw / sh);
-      vx = (ww - vw) / 2;
-    } else {
-      vh = (int)((int64_t)ww * sh / sw);
-      vy = (wh - vh) / 2;
-    }
-    if (vw > 0 && vh > 0) {
-      *x = (*x - vx) * (double)sw / vw;
-      *y = (*y - vy) * (double)sh / vh;
+  if (sw <= 0 || sh <= 0 || (!g_fit_render_window && sw == ww && sh == wh)) return;
+  if (g_fit_render_window || host_window_scales()) {
+    const auto fit = luna_fit_window(ww, wh, g_fit_render_window ? game_aspect_width : sw,
+                                    g_fit_render_window ? game_aspect_height : sh);
+    if (fit.width > 0 && fit.height > 0) {
+      *x = (*x - fit.x) * (double)sw / fit.width;
+      *y = (*y - fit.y) * (double)sh / fit.height;
     }
     return;
   }
@@ -19430,6 +19463,11 @@ static void glfw_fb_size_cb(GLFWwindow *window, int w, int h) {
 #if defined(__linux__)
   /* Keep the Wayland EGL wrapper in sync with the resized GLFW surface. */
   luna_os_native_window(window);
+#endif
+#ifdef _WIN32
+  if (g_fit_render_window &&
+      !luna_os_fit_render_window(window, game_aspect_width, game_aspect_height, &w, &h))
+    return;
 #endif
   /* Scaling the host window does not resize the emulated Android display. */
   if (host_window_scales()) {
@@ -21015,12 +21053,10 @@ static bool init_host_egl() {
   EGLNativeWindowType comp_win = (EGLNativeWindowType)0;
   bool comp_wanted = false;
   if (has_window && g_glfw) {
-    EGLNativeWindowType native_win =
-      (EGLNativeWindowType)luna_os_native_window(g_glfw);
     const char *ce = LUNARIA_ENV("LUNARIA_COMPOSITOR");
     comp_wanted = !(ce && ce[0] == '0');
     if (comp_wanted) {
-      comp_win = native_win;
+      comp_win = (EGLNativeWindowType)luna_os_native_window(g_glfw);
       init_fb_size_from_env();
       EGLNativeWindowType off = (EGLNativeWindowType)
                                 luna_os_offscreen_window(g_glfw, g_fb_w, g_fb_h);
@@ -21033,8 +21069,7 @@ static bool init_host_egl() {
                         "a %dx%d unshown window; the compositor owns the "
                         "visible one\n", g_fb_w, g_fb_h);
     } else {
-      g_egl_surf = eglCreateWindowSurface(g_egl_dpy, g_egl_cfg,
-                                          native_win, nullptr);
+      g_egl_surf = game_window_surface(g_egl_cfg, nullptr);
       if (g_egl_surf == EGL_NO_SURFACE)
         fprintf(stderr, "[arm_exec] init_host_egl: eglCreateWindowSurface failed (err=0x%x)"
                         " — falling back to pbuffer\n", eglGetError());
@@ -21881,16 +21916,11 @@ static uint32_t egl_host_create_window_surface(uint32_t config_handle,
   bool window_surface = g_egl_surf != EGL_NO_SURFACE && g_glfw &&
                         !luna_comp_active();
   if (g_egl_surf == EGL_NO_SURFACE && g_glfw && !luna_comp_active()) {
-    EGLNativeWindowType native_win =
-      (EGLNativeWindowType)luna_os_native_window(g_glfw);
-    g_egl_surf = eglCreateWindowSurface(
-                   g_egl_dpy, cfg, native_win, surface_attrs.data());
+    g_egl_surf = game_window_surface(cfg, surface_attrs.data());
     window_surface = g_egl_surf != EGL_NO_SURFACE;
     if (!window_surface) {
       const EGLint error = eglGetError();
-      fprintf(stderr, "[arm_exec] guest eglCreateWindowSurface failed "
-                      "(err=0x%x, native=%p)\n", error,
-              (void *)native_win);
+      fprintf(stderr, "[arm_exec] guest eglCreateWindowSurface failed (err=0x%x)\n", error);
       /* Android cannot turn a failed window surface into an
        * offscreen pbuffer while reporting creation success. */
       egl_set_guest_error(error != EGL_SUCCESS ? error

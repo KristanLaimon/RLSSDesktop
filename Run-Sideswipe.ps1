@@ -1,0 +1,49 @@
+param([switch]$HideFps)
+
+$ErrorActionPreference = 'Stop'
+$projectRoot = $PSScriptRoot
+$runtimeDir = Join-Path $projectRoot 'lunaria/lunaria-2026-12-12-windows-x86_64'
+$runtimeExe = Join-Path $runtimeDir 'lunaria-sideswipe-current.exe'
+$epicReturn = Join-Path $runtimeDir 'lunaria-epic-return.exe'
+$gameApk = Join-Path $projectRoot 'RL_Sideswipe.apk'
+$toolchainBin = Join-Path $projectRoot 'msys64/ucrt64/bin'
+$certificateBundle = Join-Path $projectRoot 'msys64/ucrt64/etc/ssl/cert.pem'
+
+foreach ($requiredPath in @($runtimeExe, $epicReturn, $gameApk, $toolchainBin, $certificateBundle)) {
+    if (-not (Test-Path -LiteralPath $requiredPath)) {
+        throw "No se encontró un archivo o directorio necesario: $requiredPath"
+    }
+}
+
+$settings = @{
+    PATH = "$toolchainBin;$env:PATH"
+    SSL_CERT_FILE = $certificateBundle
+    LUNARIA_GUEST_LIBC = '0'
+    LUNARIA_A64_FASTMEM = '1'
+    LUNARIA_SIDESWIPE_ASTC = '1'
+    LUNARIA_COMPOSITOR = '0'
+    LUNARIA_LOCALE = 'es-MX'
+    LUNARIA_TIMEZONE = 'America/Chihuahua'
+    LUNARIA_SHOW_FPS = $(if ($HideFps) { '0' } else { '1' })
+    LUNARIA_EPIC_BROWSER = '1'
+    LUNARIA_EPIC_RETURN = '1'
+}
+$previousSettings = @{}
+foreach ($name in $settings.Keys) {
+    $previousSettings[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+    [Environment]::SetEnvironmentVariable($name, $settings[$name], 'Process')
+}
+try {
+    Push-Location -LiteralPath $runtimeDir
+    try {
+        & $runtimeExe $gameApk
+        $gameExitCode = $LASTEXITCODE
+    } finally {
+        Pop-Location
+    }
+} finally {
+    foreach ($name in $settings.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $previousSettings[$name], 'Process')
+    }
+}
+exit $gameExitCode

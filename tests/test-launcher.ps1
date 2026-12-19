@@ -1,0 +1,76 @@
+$ErrorActionPreference = 'Stop'
+$workspace = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$fixture = Join-Path $workspace ('.launcher-test-' + [Guid]::NewGuid().ToString('N'))
+$runtime = Join-Path $fixture 'lunaria/lunaria-2026-12-12-windows-x86_64'
+$toolchain = Join-Path $fixture 'msys64/ucrt64/bin'
+$ssl = Join-Path $fixture 'msys64/ucrt64/etc/ssl'
+$probe = Join-Path $runtime 'lunaria-sideswipe-current.exe'
+$gcc = Join-Path $workspace 'msys64/ucrt64/bin/gcc.exe'
+$previousPath = $env:PATH
+
+try {
+    New-Item -ItemType Directory -Path $runtime, $toolchain, $ssl | Out-Null
+    Copy-Item -LiteralPath (Join-Path $workspace 'Run-Sideswipe.ps1') -Destination $fixture
+    New-Item -ItemType File -Path (Join-Path $fixture 'RL_Sideswipe.apk'), (Join-Path $ssl 'cert.pem') | Out-Null
+    New-Item -ItemType File -Path (Join-Path $runtime 'lunaria-epic-return.exe') | Out-Null
+    $env:PATH = "$(Split-Path $gcc);$env:PATH"
+    & $gcc (Join-Path $PSScriptRoot 'launcher_probe.c') -o $probe
+    if ($LASTEXITCODE -ne 0) { throw 'No se pudo compilar la prueba del lanzador.' }
+
+    $output = & powershell.exe -NoProfile -File (Join-Path $fixture 'Run-Sideswipe.ps1')
+    if ($LASTEXITCODE -ne 37) { throw "Código de salida incorrecto: $LASTEXITCODE" }
+    $expected = @(
+        "cwd=$runtime", "apk=$(Join-Path $fixture 'RL_Sideswipe.apk')",
+        "SSL_CERT_FILE=$(Join-Path $ssl 'cert.pem')", 'LUNARIA_GUEST_LIBC=0',
+        'LUNARIA_A64_FASTMEM=1', 'LUNARIA_SIDESWIPE_ASTC=1', 'LUNARIA_COMPOSITOR=0',
+        'LUNARIA_LOCALE=es-MX', 'LUNARIA_TIMEZONE=America/Chihuahua',
+        'LUNARIA_SHOW_FPS=1', 'LUNARIA_EPIC_BROWSER=1', 'LUNARIA_EPIC_RETURN=1'
+    )
+    foreach ($line in $expected) {
+        if ($line -notin $output) { throw "Falta la salida esperada: $line" }
+    }
+    $hidden = & powershell.exe -NoProfile -File (Join-Path $fixture 'Run-Sideswipe.ps1') -HideFps
+    if ($LASTEXITCODE -ne 37 -or 'LUNARIA_SHOW_FPS=0' -notin $hidden) { throw 'Falló -HideFps.' }
+    $callerProbe = @'
+$ErrorActionPreference = 'Stop'
+$env:LUNARIA_GUEST_LIBC = 'sentinel-libc'
+$env:SSL_CERT_FILE = 'sentinel-cert'
+$env:LUNARIA_LOCALE = 'sentinel-locale'
+$env:LUNARIA_EPIC_BROWSER = '0'
+$originalPath = $env:PATH
+$originalLocation = (Get-Location).Path
+& (Join-Path $PSScriptRoot 'Run-Sideswipe.ps1') | Out-Null
+if ($LASTEXITCODE -ne 37 -or $env:LUNARIA_GUEST_LIBC -ne 'sentinel-libc' -or
+    $env:LUNARIA_LOCALE -ne 'sentinel-locale' -or $env:LUNARIA_EPIC_BROWSER -ne '0' -or
+    $env:SSL_CERT_FILE -ne 'sentinel-cert' -or $env:PATH -ne $originalPath -or
+    (Get-Location).Path -ne $originalLocation) { exit 1 }
+exit 0
+'@
+    $callerProbePath = Join-Path $fixture 'caller-probe.ps1'
+    Set-Content -LiteralPath $callerProbePath -Value $callerProbe -Encoding UTF8
+    & powershell.exe -NoProfile -File $callerProbePath
+    if ($LASTEXITCODE -ne 0) { throw 'El lanzador no restauró el entorno o el directorio del proceso llamador.' }
+    Remove-Item -LiteralPath (Join-Path $ssl 'cert.pem')
+    $previousErrorPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $failure = & powershell.exe -NoProfile -File (Join-Path $fixture 'Run-Sideswipe.ps1') 2>&1
+        $failureCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousErrorPreference
+    }
+    if ($failureCode -eq 0 -or ($failure | Where-Object { "$_" -like 'cwd=*' })) {
+        throw 'El lanzador no rechazó la ausencia del certificado antes de iniciar el proceso.'
+    }
+    Write-Output 'Launcher paths, environment restoration, exit status and missing certificate passed without network or APK execution'
+} finally {
+    $env:PATH = $previousPath
+    if (Test-Path -LiteralPath $fixture) {
+        $resolved = (Resolve-Path -LiteralPath $fixture).Path
+        $expectedPrefix = [System.IO.Path]::GetFullPath($workspace).TrimEnd('\') + '\.launcher-test-'
+        if (-not $resolved.StartsWith($expectedPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Directorio temporal inesperado; no se eliminará: $resolved"
+        }
+        Remove-Item -LiteralPath $resolved -Recurse -Force
+    }
+}

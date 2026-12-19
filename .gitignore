@@ -1,0 +1,29 @@
+RL_Sideswipe.apk
+PROMPT.md
+
+# Local packages, tools, and runtime data
+*.apk
+/.deps/
+/.foxnvim/
+/gnurx-compat/
+/lunaria/
+/msys64/
+/tmp_*/
+/rl-*-frames/
+/screenshots/
+
+# Build products and diagnostic output
+*.exe
+*.dll
+*.o
+*.log
+*.zip
+*.tar.xz
+*.pkg.tar.zst
+*.pkg.tar.zst.sig
+/astc-encoder/build-*/
+/astc-encoder/.gitmodules
+/lunaria-source/dynarmic/build/
+
+# luna-ui is included directly, without the upstream submodule declaration.
+/lunaria-source/.gitmodules

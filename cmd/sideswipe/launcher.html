@@ -29,7 +29,7 @@ button[type=submit]{background:#145999;color:white;border-color:#145999;font-wei
     <h2>Vídeo y rendimiento</h2>
     <label for="fps">Objetivo de FPS</label>
     <input id="fps" name="fps" type="number" min="30" max="180" value="{{.FPS}}" required>
-    <p>El juego controla el límite activo en sus ajustes de vídeo. Este campo guarda el objetivo de esta sesión.</p>
+    <p>Configura la frecuencia que Lunaria anuncia a Android al iniciar Sideswipe. Los FPS reales dependen del juego y del equipo.</p>
     <label for="quality">Resolución de la ventana</label>
     <select id="quality" name="quality">
       <option value="default" {{if eq .Quality "default"}}selected{{end}}>Predeterminada</option>

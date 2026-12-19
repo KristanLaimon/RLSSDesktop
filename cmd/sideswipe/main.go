@@ -109,6 +109,7 @@ func (l *launcher) launch(s settings, slot string) error {
 	}
 	cmd := l.command(context.Background(), apk)
 	cmd.Env = append(cmd.Env, "LUNARIA_GAMEPAD_SLOT="+slot, "LUNARIA_A64_ENGINES=2", "LUNARIA_SHOW_FPS=0")
+	cmd.Env = append(cmd.Env, "LUNARIA_REFRESH_HZ="+strconv.Itoa(s.FPS))
 	if s.ShowFPS {
 		cmd.Env = append(cmd.Env, "LUNARIA_SHOW_FPS=1")
 	}

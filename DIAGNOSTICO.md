@@ -20,7 +20,7 @@ Compila con `go build -o Sideswipe.exe ./cmd/sideswipe` y abre `Sideswipe.exe` d
 
 En Linux compila con `go build -o Sideswipe ./cmd/sideswipe` y pasa `-lunaria /ruta/al/ejecutable` si el runtime Linux está fuera de `lunaria/linux-x86_64`. Usa el APK de la raíz. El lanzador puede compilarse para ambos sistemas. El runtime y las bibliotecas de gráficos deben corresponder al sistema anfitrión.
 
-El objetivo de FPS de la interfaz admite valores de 30 a 180 durante la sesión. El límite que aplica el juego se cambia en sus ajustes de vídeo. Se comprobó que sobrescribe el valor de `GameUserSettings.ini` al iniciar sesión. La resolución y el número de motores de traducción se aplican al abrir el juego.
+El objetivo de FPS admite valores de 30 a 180. El lanzador pasa la frecuencia seleccionada a Lunaria al abrir el juego. El display virtual, Choreographer y EGL comunican el mismo intervalo a Android. A 180 Hz, Sideswipe registró un periodo de 5,56 ms, aunque el renderizado medido siguió alrededor de 60 FPS. La resolución y el número de motores de traducción también se aplican al abrir el juego.
 
 ## Acceso a Epic
 

@@ -1875,8 +1875,10 @@ pump_run_frame(void (*run_threads)(void))
   static bool profile;
   if (!budget_us) {
     const char *e = getenv("LUNARIA_FRAME_US");
-    long v = (e && *e) ? atol(e) : 16000;
-    budget_us = v > 0 ? (uint64_t)v : 16000;
+    const uint64_t interval_us = (luna_display_period_ns() + 999) / 1000;
+    const uint64_t normal_budget_us = interval_us > 16000 ? 16000 : interval_us;
+    const long v = (e && *e) ? atol(e) : 0;
+    budget_us = v > 0 ? (uint64_t)v : normal_budget_us;
     e = getenv("LUNARIA_PUMP_PROF");
     profile = e && luna_streq(e, "1");
   }
@@ -1929,7 +1931,8 @@ pump_run_frame(void (*run_threads)(void))
    * hundred times a second, and every turn holds the interpreter lock the
    * media player's own threads need: a video then falls behind its clock and
    * drops frames.  Leave the lock alone for the rest of the period. */
-  static const uint64_t period_us = 16000;
+  const uint64_t interval_us = (luna_display_period_ns() + 999) / 1000;
+  const uint64_t period_us = interval_us > 16000 ? 16000 : interval_us;
   const uint64_t used = pump_now_us() - (deadline - guest_us);
   if (used < period_us) {
     if (profile) acc_wait += period_us - used;

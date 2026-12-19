@@ -1831,3 +1831,19 @@ void *luna_launcher_take_window(void)
   window=NULL;
   return result;
 }
+
+unsigned luna_display_refresh_hz(void)
+{
+  static atomic_uint cached;
+  unsigned hz = atomic_load_explicit(&cached, memory_order_relaxed);
+  if (hz) return hz;
+  const char *configured = getenv("LUNARIA_REFRESH_HZ");
+  hz = 60;
+  if (configured && *configured) {
+    char *end;
+    long value = strtol(configured, &end, 10);
+    if (!*end && value >= 30 && value <= 180) hz = (unsigned)value;
+  }
+  atomic_store_explicit(&cached, hz, memory_order_relaxed);
+  return hz;
+}

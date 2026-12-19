@@ -16308,11 +16308,12 @@ static std::vector<NdkChoreoCb> g_ndk_choreo_q;
  * never run and both threads waited on each other forever. */
 static std::unordered_map<uint32_t, uint32_t> g_choreo_owner_tid;
 
-/* One vsync at the 60 Hz this emulator presents at — the rate
- * android/view/Display.getRefreshRate() also reports (LUNA_REFRESH_HZ in
- * jni_stubs.c).  Frame pacers read the period through both paths and compare
- * them, so the two must not disagree. */
-static constexpr uint64_t A_VSYNC_PERIOD_NS = 16'666'666ull;
+/* Use the same software refresh rate for Android's Display API and vsync. */
+static uint64_t display_vsync_period_ns()
+{
+  static const uint64_t period = luna_display_period_ns();
+  return period;
+}
 
 /* The display's vsync time base: one CLOCK_MONOTONIC grid for the whole
  * process, not a clock per Looper.
@@ -16345,7 +16346,7 @@ static uint64_t display_vsync_now(void)
   const uint64_t now = host_mono_ns();
   if (!g_vsync_epoch_ns) g_vsync_epoch_ns = now;
   return g_vsync_epoch_ns +
-         ((now - g_vsync_epoch_ns) / A_VSYNC_PERIOD_NS) * A_VSYNC_PERIOD_NS;
+         ((now - g_vsync_epoch_ns) / display_vsync_period_ns()) * display_vsync_period_ns();
 }
 
 static uint64_t display_next_vsync(uint64_t t)
@@ -16353,7 +16354,7 @@ static uint64_t display_next_vsync(uint64_t t)
   if (!g_vsync_epoch_ns) g_vsync_epoch_ns = t;
   if (t < g_vsync_epoch_ns) return g_vsync_epoch_ns;
   return g_vsync_epoch_ns +
-         ((t - g_vsync_epoch_ns) / A_VSYNC_PERIOD_NS + 1) * A_VSYNC_PERIOD_NS;
+         ((t - g_vsync_epoch_ns) / display_vsync_period_ns() + 1) * display_vsync_period_ns();
 }
 
 /* The architected counter's current value: the wall clock in CNTFRQ ticks.
@@ -16516,7 +16517,7 @@ static void post_refresh_rate_callback(GuestVA fn_va, GuestVA data_va,
   fprintf(stderr, "[achoreo] refresh-rate callback cb=0x%llx registered from "
                   "tid=%u -> deliver on tid=%u (period %llu ns)\n",
           (unsigned long long)fn_va, g_current_tid, c.tid,
-          (unsigned long long)A_VSYNC_PERIOD_NS);
+          (unsigned long long)display_vsync_period_ns());
   g_ndk_choreo_q.push_back(c);
   ndk_choreo_arm_looper(c.tid, c.due_ns);
 }
@@ -16556,7 +16557,7 @@ static void fire_choreographer_callback(ArmExecCtx &ctx, GuestVA fn_va,
   uint64_t first;
   if (refresh_rate) {
     /* void (*)(int64_t vsyncPeriodNanos, void* data) — always 64-bit. */
-    first = A_VSYNC_PERIOD_NS;
+    first = display_vsync_period_ns();
     wide64 = true;
   } else {
     /* The caller's ideal delivery time, not raw host_mono_ns(): see
@@ -43997,7 +43998,7 @@ __attribute__((noinline)) static void dispatch_svc_general(ArmExecCtx &ctx, uint
           uint64_t until = wait_deadline_ns;
           if (const uint64_t due = ndk_choreo_next_due_for(g_current_tid))
             if (!until || due < until) until = due;
-          if (!until) until = now_ns + A_VSYNC_PERIOD_NS;
+          if (!until) until = now_ns + display_vsync_period_ns();
           if (until > now_ns)
             for (auto &t : g_threads)
               if (t.id == g_current_tid) {
@@ -53822,8 +53823,7 @@ fputws_done:
       num_va = (GuestVA)r2;
       den_va = (GuestVA)ctx.mem.read32(regs[13]);
     }
-    int32_t hz = (int32_t)lunaria_env_long("LUNARIA_REFRESH_HZ", 60);
-    if (hz <= 0) hz = 60;
+    const int32_t hz = (int32_t)luna_display_refresh_hz();
     if (num_va) ctx.mem.write32(num_va, (uint32_t)hz);
     if (den_va) ctx.mem.write32(den_va, 1u);
     static int msc_log = 0;
@@ -54009,7 +54009,7 @@ fputws_done:
       break;
     }
     const int64_t now = (int64_t)host_mono_ns();
-    const int64_t period = (int64_t)A_VSYNC_PERIOD_NS;
+    const int64_t period = (int64_t)display_vsync_period_ns();
     const int64_t deadline = ((now / period) + 1) * period;
     for (EGLint i = 0; i < n; ++i) {
       EGLint name = (EGLint)ctx.mem.read32(names_va + (GuestVA)i * 4u);

@@ -14136,15 +14136,6 @@ static const struct rt_method rt_display_mode[] = {
   M_END,
 };
 
-/* android.view.Display.
- *
- * The rate the emulator actually presents at.  Keep it the same number the
- * JNI-side Display.getRefreshRate() answers (LUNA_REFRESH_HZ in
- * src/jvm/jni_stubs.c) and the same one AChoreographer paces to
- * (A_VSYNC_PERIOD_NS in src/arm_exec.cpp): a frame pacer reads the period
- * through several of these paths at once and compares them. */
-#define LUNA_DVM_REFRESH_HZ 60.0f
-
 /* The framebuffer the emulator presents; defined with the surface helpers
  * further down, which is where the geometry lives. */
 static int rt_surface_w(void);
@@ -14179,7 +14170,7 @@ static dvm_ref display_new_mode(struct dvm *vm)
   rt_set_int(vm, m, "physicalHeight", rt_surface_h());
   {
     union dvm_value v = { 0 };
-    v.f = LUNA_DVM_REFRESH_HZ;
+    v.f = (float)luna_display_refresh_hz();
     (void)(dvm_set_field)(vm, m, "refreshRate", "F", v);
   }
   return m;
@@ -14219,7 +14210,7 @@ static bool display_getRefreshRate(struct dvm *vm, dvm_ref self,
   (void)self;
   (void)args;
   (void)nargs;
-  RETF(LUNA_DVM_REFRESH_HZ);
+  RETF((float)luna_display_refresh_hz());
 }
 
 static bool display_getWidth(struct dvm *vm, dvm_ref self,
@@ -14344,7 +14335,7 @@ static dvm_ref display_default(struct dvm *vm)
   rt_set_int(vm, info, "largestNominalAppHeight", w > h ? w : h);
   rt_set_int(vm, info, "smallestNominalAppWidth", w < h ? w : h);
   rt_set_int(vm, info, "smallestNominalAppHeight", w < h ? w : h);
-  v.f = LUNA_DVM_REFRESH_HZ;
+  v.f = (float)luna_display_refresh_hz();
   (void)(dvm_set_field)(vm, info, "refreshRate", "F", v);
   v.l = info;
   (void)(dvm_set_field)(vm, d, "mDisplayInfo", "Landroid/view/DisplayInfo;", v);
@@ -81751,7 +81742,7 @@ static struct choreographer_state *choreographer_state(struct dvm *vm,dvm_ref se
   s->vm=vm;
   s->owner=self;
   s->looper=looper.l;
-  s->interval=(int64_t)(1000000000.0/LUNA_DVM_REFRESH_HZ);
+  s->interval=(int64_t)luna_display_period_ns();
   s->dispatcher=dvm_new_object(vm,dvm_find_class(vm,"lunaria/ChoreographerFrame"));
   if(!s->dispatcher) {
     free(s);

@@ -18,6 +18,13 @@
 extern "C" {
 #endif
 
+/* Refresh advertised to Android for the lifetime of this process. */
+unsigned luna_display_refresh_hz(void);
+static inline uint64_t luna_display_period_ns(void)
+{
+  return 1000000000ull / luna_display_refresh_hz();
+}
+
 /* Boot card and launcher */
 /* dynarmic's compile counters, from the GetBlock hook.  Returns true while the
  * card should stay on screen — the caller starts its presenter thread on the

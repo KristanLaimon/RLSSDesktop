@@ -19907,7 +19907,7 @@ static void poll_gamepad() {
   static int active = -1;
   static uint64_t next_poll;
   static LunaPadState previous;
-  static int64_t pressed[15]{};
+  static std::array<int64_t, LunaPadState::right_trigger + 1> pressed{};
   const uint64_t now = host_mono_ns();
   if (now < next_poll) return;
   GLFWgamepadstate raw{};
@@ -19930,10 +19930,13 @@ static void poll_gamepad() {
   }
   // Losing focus or unplugging releases held buttons and recenters sticks.
   const LunaPadState pad = active >= 0 && glfwGetWindowAttrib(g_glfw, GLFW_FOCUSED) &&
-                           !luna_overlay_menu_showing() ? LunaPadState::read(raw) : LunaPadState{};
+                           !luna_overlay_menu_showing()
+      ? LunaPadState::read(raw, previous.buttons[LunaPadState::left_trigger],
+                         previous.buttons[LunaPadState::right_trigger])
+      : LunaPadState{};
   if (pad.buttons == previous.buttons && pad.axes == previous.axes) return;
   ArmLockGuard guard;
-  if (g_ndk_input_pipe[0] < 0 || g_ndk_input_q.size() > 240) return;
+  if (g_ndk_input_pipe[0] < 0 || g_ndk_input_q.size() + pad.buttons.size() + 1 > 256) return;
   auto enqueue = [](const NdkInputEvent& event) {
     g_ndk_input_q.push_back(event);
     const char byte = 1;

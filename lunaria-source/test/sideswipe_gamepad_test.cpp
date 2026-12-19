@@ -35,5 +35,13 @@ int main()
   assert(pad.axes[15] == -1 && pad.axes[16] == -1);
   assert(pad.axes[17] == 1 && pad.axes[18] == .5f);
   assert(pad.axes[23] == 1 && pad.axes[22] == .5f);
+  assert(pad.buttons[LunaPadState::left_trigger] && pad.buttons[LunaPadState::right_trigger]);
+  assert(LunaPadState::keys[LunaPadState::left_trigger] == 104);
+  assert(LunaPadState::keys[LunaPadState::right_trigger] == 105);
+  state.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] = -.5f;
+  assert(!LunaPadState::read(state).buttons[LunaPadState::right_trigger]);
+  assert(LunaPadState::read(state, true, true).buttons[LunaPadState::right_trigger]);
+  state.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] = -.8f;
+  assert(!LunaPadState::read(state, true, true).buttons[LunaPadState::right_trigger]);
   puts("Gamepad buttons, D-pad, sticks, dead zone and triggers passed");
 }

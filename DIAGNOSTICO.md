@@ -8,7 +8,9 @@ El lanzador solicita la GPU de alto rendimiento en equipos híbridos. Windows y 
 
 Lunaria reutiliza la instalación del paquete en `cache/packages`. Cada proceso mantiene su propia caché de código traducido en RAM. Dynarmic ahora amplía la memoria en bloques de 1 MiB. En dos arranques aislados, el tiempo acumulado de compilación observado antes del primer fotograma pasó de 24,1 s a 6,6 s para unas 370 000 traducciones. Este dato excluye el resto de la carga.
 
-El lanzador activa `LUNARIA_TIMER_1MS=1`. La espera de los hilos admite interrupciones cuando llega un plazo anterior. En el menú de acceso el retraso medio de los despertares bajó de unos 5,6 ms a 0,3 ms. Para medir los FPS reales se puede activar `LUNARIA_TRACE_SWAP=1` y dividir 1000 entre los milisegundos de `between swaps`. Cada muestra promedia 50 fotogramas.
+El lanzador activa `LUNARIA_TIMER_1MS=1`. La espera de los hilos admite interrupciones cuando llega un plazo anterior. En el menú de acceso el retraso medio de los despertares bajó de unos 5,6 ms a 0,3 ms. En Windows, `Install-SideswipeRuntime.ps1` instala también el `libwinpthread-1.dll` del compilador UCRT64. Con la biblioteca anterior una espera de 1 ms podía tardar unos 15,6 ms. Con UCRT64 y el juego configurado a 60 FPS, los primeros 1450 fotogramas medidos en Entrenamiento tras la carga promediaron 16,95 ms por cuadro, unos 59 FPS.
+
+Para medir el ritmo de fotogramas se puede activar `LUNARIA_TRACE_SWAP=1`. Cada línea muestra la media, el percentil 95 y el máximo de hasta 50 intervalos entre presentaciones consecutivas. Los FPS medios corresponden a 1000 dividido entre la media en milisegundos.
 
 ## Lanzador Go y mando
 
@@ -26,7 +28,7 @@ El lanzador activa `LUNARIA_EPIC_BROWSER` y `LUNARIA_EPIC_RETURN`. La integraci�
 
 En la prueba del 19 de diciembre de 2026, el navegador devolvió el control al juego. El registro mostró `LoggedIn` y la carga de `Map_MainMenu`. El jugador confirmó el acceso.
 
-La compilación con `build-lunaria.sh` genera dos archivos en `lunaria-source`. Con el juego cerrado, copia `lunaria.exe` como `lunaria-sideswipe.exe` y `lunaria-epic-return.exe` con su nombre original en `lunaria/lunaria-2026-12-12-windows-x86_64`. Las pruebas locales se ejecutan con `./tests/test-launcher.ps1` y `./tests/test-runtime.ps1`.
+La compilación con `build-lunaria.sh` genera dos ejecutables en `lunaria-source`. Con el juego cerrado, ejecuta `./Install-SideswipeRuntime.ps1` para instalarlos junto con la biblioteca de hilos UCRT64. Las pruebas locales se ejecutan con `./tests/test-launcher.ps1` y `./tests/test-runtime.ps1`.
 
 ## Historial de las primeras pruebas
 

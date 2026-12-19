@@ -44972,16 +44972,26 @@ aaudio_write_retry:
       /* How long the present call itself held the thread, and the time from one
        * swap to the next, per 50 swaps: a frame is either spent here (the host
        * waiting for the compositor) or in the guest. */
-      static uint64_t in_swap_ns = 0, last_swap_end = 0, period_ns = 0;
+      static uint64_t in_swap_ns = 0, last_swap_end = 0;
+      static std::array<uint64_t, 50> frame_times;
+      static size_t frame_count = 0;
       const uint64_t swap_t1 = host_mono_ns();
       in_swap_ns += swap_t1 - swap_t0;
-      if (last_swap_end) period_ns += swap_t1 - last_swap_end;
+      if (last_swap_end) frame_times[frame_count++] = swap_t1 - last_swap_end;
       last_swap_end = swap_t1;
       if ((sn + 1) % 50 == 0) {
+        uint64_t period_ns = 0;
+        for (size_t i = 0; i < frame_count; ++i) period_ns += frame_times[i];
+        std::sort(frame_times.begin(), frame_times.begin() + frame_count);
+        const size_t p95 = (frame_count * 95 + 99) / 100 - 1;
         fprintf(stderr, "[swap-time] tid=%u: %.2f ms in the present call, "
-                        "%.2f ms between swaps (avg of 50)\n", g_current_tid,
-                (double)in_swap_ns / 50e6, (double)period_ns / 50e6);
-        in_swap_ns = period_ns = 0;
+                        "%.2f ms between swaps (p95 %.2f ms, worst %.2f ms, %zu samples)\n",
+                g_current_tid, (double)in_swap_ns / 50e6,
+                (double)period_ns / (frame_count * 1e6),
+                (double)frame_times[p95] / 1e6, (double)frame_times[frame_count - 1] / 1e6,
+                frame_count);
+        in_swap_ns = 0;
+        frame_count = 0;
       }
       if (sn < 40 || (sn % 50) == 0)
         fprintf(stderr, "[egl] swap#%llu draws=+%llu clears=+%llu "

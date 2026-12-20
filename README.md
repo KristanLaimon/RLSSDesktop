@@ -40,3 +40,18 @@ physical input press B. Empty fields keep their original behavior. The menu
 saves one mapping and applies it to the selected or automatically detected
 controller the next time you click **Jugar**. Lunaria remaps GLFW input
 internally, so ViGEmBus is unnecessary.
+
+## Lua mods
+
+RLSSDesk loads `.lua` files from `mods/` beside `RLSSDesk.exe` when you click
+**Jugar**. The portable build installs [the FPS example](mods/fps.lua) in
+`dist/mods/` and preserves any `fps.lua` already there. A launcher built at the
+repository root loads the same example from the root `mods/` folder. Move or
+rename a script so it no longer ends in `.lua` to disable it for the next run.
+
+Register callbacks during script load with `sideswipe.on("render.stats", fn)`.
+Each update contains `fps`, `p95Ms`, `maxMs` and `samples`, derived from a batch
+of Lunaria frame presentation intervals. Lua `print()` and script errors go to
+the session's `RLSSDesk-data/lunaria-*.mods.log`. Each script has its own Lua
+5.1 environment with the base, string, table and math functions. A callback
+that errors or times out is disabled for that session.

@@ -240,6 +240,11 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 			check := l.command(ctx, "--check-apk", appliedPath)
 			output, checkErr := check.CombinedOutput()
 			cancel()
+			var mods []string
+			var modsErr error
+			if checkErr == nil {
+				mods, modsErr = listLuaMods(filepath.Join(executableDir, "mods"))
+			}
 			fyne.Do(func() {
 				if closing {
 					return
@@ -266,6 +271,9 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				if size.width != 0 {
 					cmd.Env = append(cmd.Env, fmt.Sprintf("LUNARIA_WIDTH=%d", size.width), fmt.Sprintf("LUNARIA_HEIGHT=%d", size.height))
 				}
+				if len(mods) != 0 {
+					cmd.Env = append(cmd.Env, "LUNARIA_RLSSDESK_RENDER_STATS=1")
+				}
 				log, err := os.CreateTemp(filepath.Dir(l.data), "lunaria-*.log")
 				if err == nil {
 					cmd.Stdout, cmd.Stderr = log, log
@@ -280,6 +288,20 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 					return
 				}
 				status.SetText("Sideswipe en ejecución")
+				gameDone := make(chan struct{})
+				if len(mods) != 0 {
+					go func() {
+						if err := runLuaMods(mods, log.Name(), gameDone); err != nil {
+							fyne.Do(func() {
+								if !closing {
+									dialog.ShowError(err, window)
+								}
+							})
+						}
+					}()
+				} else if modsErr != nil {
+					dialog.ShowError(modsErr, window)
+				}
 				prefs.APK = appliedPath
 				if relative, err := filepath.Rel(executableDir, appliedPath); err == nil && filepath.IsLocal(relative) {
 					prefs.APK = relative
@@ -293,6 +315,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				}
 				go func() {
 					err := cmd.Wait()
+					close(gameDone)
 					fyne.Do(func() {
 						if job == nil {
 							return

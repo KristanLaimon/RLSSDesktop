@@ -44998,6 +44998,8 @@ aaudio_write_retry:
      * down. */
     EGLBoolean ok;
     static const bool trace_swap = LUNARIA_ENV("LUNARIA_TRACE_SWAP") != nullptr;
+    static const bool render_stats = LUNARIA_ENV("LUNARIA_RLSSDESK_RENDER_STATS") != nullptr;
+    const bool measure_swap = trace_swap || render_stats;
     const uint64_t swap_t0 = trace_swap ? host_mono_ns() : 0;
     {
       unsigned swap_depth = arm_lock_unlock_all();
@@ -45023,7 +45025,7 @@ aaudio_write_retry:
       arm_lock_relock(swap_depth);
     }
     if (ok) egl_on_swap_complete();
-    if (trace_swap) {
+    if (measure_swap) {
       static uint64_t last_draw = 0, last_clear = 0, sn = 0;
       /* How long the present call itself held the thread, and the time from one
        * swap to the next, per 50 swaps: a frame is either spent here (the host
@@ -45031,8 +45033,10 @@ aaudio_write_retry:
       static uint64_t in_swap_ns = 0, last_swap_end = 0;
       static std::array<uint64_t, 50> frame_times;
       static size_t frame_count = 0;
+      static bool all_swaps_ok = true;
       const uint64_t swap_t1 = host_mono_ns();
-      in_swap_ns += swap_t1 - swap_t0;
+      if (trace_swap) in_swap_ns += swap_t1 - swap_t0;
+      all_swaps_ok = all_swaps_ok && ok;
       if (last_swap_end) frame_times[frame_count++] = swap_t1 - last_swap_end;
       last_swap_end = swap_t1;
       if ((sn + 1) % 50 == 0) {
@@ -45040,16 +45044,22 @@ aaudio_write_retry:
         for (size_t i = 0; i < frame_count; ++i) period_ns += frame_times[i];
         std::sort(frame_times.begin(), frame_times.begin() + frame_count);
         const size_t p95 = (frame_count * 95 + 99) / 100 - 1;
-        fprintf(stderr, "[swap-time] tid=%u: %.2f ms in the present call, "
+        if (trace_swap)
+          fprintf(stderr, "[swap-time] tid=%u: %.2f ms in the present call, "
                         "%.2f ms between swaps (p95 %.2f ms, worst %.2f ms, %zu samples)\n",
                 g_current_tid, (double)in_swap_ns / 50e6,
                 (double)period_ns / (frame_count * 1e6),
                 (double)frame_times[p95] / 1e6, (double)frame_times[frame_count - 1] / 1e6,
                 frame_count);
+        if (render_stats && all_swaps_ok && period_ns != 0)
+          fprintf(stderr, "[rlssdesk-render-v1] %zu %llu %llu %llu\n", frame_count,
+                  (unsigned long long)period_ns, (unsigned long long)frame_times[p95],
+                  (unsigned long long)frame_times[frame_count - 1]);
         in_swap_ns = 0;
         frame_count = 0;
+        all_swaps_ok = ok;
       }
-      if (sn < 40 || (sn % 50) == 0)
+      if (trace_swap && (sn < 40 || (sn % 50) == 0))
         fprintf(stderr, "[egl] swap#%llu draws=+%llu clears=+%llu "
                 "viewport=%d,%d,%dx%d\n",
                 (unsigned long long)sn,

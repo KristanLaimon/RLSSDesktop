@@ -1,7 +1,6 @@
 package main
 
 import (
-	_ "embed"
 	"image/color"
 
 	"fyne.io/fyne/v2"
@@ -11,17 +10,10 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
-//go:embed control-xbox-white.jpg
-var xboxControllerPhoto []byte
-
 const (
-	gamepadDiagramWidth  = 792
-	gamepadDiagramHeight = 475
+	gamepadDiagramWidth  = 772
+	gamepadDiagramHeight = 386
 	gamepadFieldWidth    = 136
-	gamepadPhotoWidth    = 490
-	gamepadPhotoHeight   = gamepadPhotoWidth * 382.0 / 547
-	gamepadPhotoX        = (gamepadDiagramWidth - gamepadPhotoWidth) / 2
-	gamepadPhotoY        = 80
 	gamepadRightRail     = gamepadDiagramWidth - gamepadFieldWidth
 	gamepadBottomRail    = gamepadDiagramHeight - 60
 )
@@ -32,22 +24,22 @@ var gamepadControls = [...]struct {
 	x, y             float32
 	targetX, targetY float32
 }{
-	{"LEFT_SHOULDER", "LB", 0, 63, .19, .117},
-	{"LT", "LT", 0, 0, .23, .04},
-	{"BACK", "View", 190, 0, .43, .28},
-	{"LEFT_THUMB", "L3", 0, 132, .247, .28},
-	{"DPAD_UP", "Cruceta arriba", 0, 211, .373, .45},
-	{"DPAD_DOWN", "Cruceta abajo", 182, gamepadBottomRail, .373, .59},
-	{"DPAD_LEFT", "Cruceta izquierda", 0, 274, .317, .51},
-	{"DPAD_RIGHT", "Cruceta derecha", 0, 337, .431, .51},
-	{"RIGHT_SHOULDER", "RB", gamepadRightRail, 63, .81, .117},
-	{"RT", "RT", gamepadRightRail, 0, .77, .04},
-	{"START", "Menu", 455, 0, .574, .28},
-	{"RIGHT_THUMB", "R3", 462, gamepadBottomRail, .63, .50},
-	{"Y", "Y", gamepadRightRail, 126, .754, .19},
-	{"X", "X", gamepadRightRail, 195, .689, .28},
-	{"B", "B", gamepadRightRail, 264, .821, .287},
-	{"A", "A", gamepadRightRail, 333, .755, .38},
+	{"LEFT_SHOULDER", "LB", 0, 55, .20, .095},
+	{"LT", "LT", 0, 0, .26, .04},
+	{"BACK", "View", 170, 0, .433, .322},
+	{"LEFT_THUMB", "L3", 0, 110, .27, .32},
+	{"DPAD_UP", "Cruceta arriba", 0, 165, .38, .465},
+	{"DPAD_DOWN", "Cruceta abajo", 170, gamepadBottomRail, .38, .61},
+	{"DPAD_LEFT", "Cruceta izquierda", 0, 220, .33, .54},
+	{"DPAD_RIGHT", "Cruceta derecha", 0, 275, .43, .54},
+	{"RIGHT_SHOULDER", "RB", gamepadRightRail, 55, .82, .095},
+	{"RT", "RT", gamepadRightRail, 0, .76, .04},
+	{"START", "Menu", 465, 0, .563, .322},
+	{"RIGHT_THUMB", "R3", 465, gamepadBottomRail, .619, .532},
+	{"Y", "Y", gamepadRightRail, 110, .73, .23},
+	{"X", "X", gamepadRightRail, 165, .67, .32},
+	{"B", "B", gamepadRightRail, 220, .79, .325},
+	{"A", "A", gamepadRightRail, 275, .73, .415},
 }
 
 type gamepadDiagramLayout struct {
@@ -57,8 +49,7 @@ type gamepadDiagramLayout struct {
 }
 
 func newGamepadDiagram(entries [len(gamepadControls)]*widget.Entry, language launcherLanguage) *fyne.Container {
-	photo := canvas.NewImageFromResource(fyne.NewStaticResource("control-xbox-white.jpg", xboxControllerPhoto))
-	photo.FillMode = canvas.ImageFillContain
+	photo := launcherImage("xbox-controller.png")
 	diagram := &gamepadDiagramLayout{photo: photo}
 	objects := []fyne.CanvasObject{photo}
 	for i := range entries {
@@ -97,14 +88,19 @@ func (*gamepadDiagramLayout) MinSize([]fyne.CanvasObject) fyne.Size {
 }
 
 func (d *gamepadDiagramLayout) Layout(_ []fyne.CanvasObject, available fyne.Size) {
-	center := fyne.Max(0, (available.Width-gamepadDiagramWidth)/2)
-	photoPosition := fyne.NewPos(center+gamepadPhotoX, gamepadPhotoY)
+	const photoAspect = 304.0 / 203.0
+	photoWidth := fyne.Min(available.Width-2*(gamepadFieldWidth+12), (available.Height-120)*photoAspect)
+	photoHeight := photoWidth / photoAspect
+	photoPosition := fyne.NewPos((available.Width-photoWidth)/2, (available.Height-photoHeight)/2)
 	d.photo.Move(photoPosition)
-	d.photo.Resize(fyne.NewSize(gamepadPhotoWidth, gamepadPhotoHeight))
+	d.photo.Resize(fyne.NewSize(photoWidth, photoHeight))
 	for i, callout := range gamepadControls {
 		field := d.fields[i]
 		height := field.MinSize().Height
-		position := fyne.NewPos(center+callout.x, callout.y)
+		position := fyne.NewPos(
+			(available.Width-gamepadFieldWidth)*callout.x/gamepadRightRail,
+			(available.Height-height)*callout.y/gamepadBottomRail,
+		)
 		field.Move(position)
 		field.Resize(fyne.NewSize(gamepadFieldWidth, height))
 
@@ -119,7 +115,7 @@ func (d *gamepadDiagramLayout) Layout(_ []fyne.CanvasObject, available fyne.Size
 		}
 		link := d.links[i]
 		link.Position1 = start
-		link.Position2 = photoPosition.AddXY(callout.targetX*gamepadPhotoWidth, callout.targetY*gamepadPhotoHeight)
+		link.Position2 = photoPosition.AddXY(callout.targetX*photoWidth, callout.targetY*photoHeight)
 		link.Refresh()
 	}
 }

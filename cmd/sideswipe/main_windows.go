@@ -88,8 +88,12 @@ func main() {
 	application.Settings().SetTheme(launcherTheme{theme.DarkTheme()})
 	window := application.NewWindow("RLSSDesk")
 	window.SetPadded(false)
-	window.SetContent(loadingScreen())
+	window.SetIcon(launcherAsset("app-icon.png"))
+	loading, animation := loadingScreen()
+	window.SetContent(loading)
 	window.Resize(fyne.NewSize(970, 605))
+	animation.Start()
+	window.SetOnClosed(animation.Stop)
 	go func() {
 		executable, err := os.Executable()
 		base := filepath.Join(filepath.Dir(executable), "RLSSDesk-data")
@@ -103,6 +107,7 @@ func main() {
 			l.runtime, err = prepareRuntime(filepath.Join(base, "runtime"))
 		}
 		fyne.Do(func() {
+			animation.Stop()
 			if err != nil {
 				window.SetContent(widget.NewLabel(preferences.Language.text("Could not prepare Lunaria.", "No se pudo preparar Lunaria.")))
 				message := dialog.NewError(err, window)
@@ -469,9 +474,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	form := widget.NewForm(items...)
 	config := container.NewVBox(configHeading, form, overlay, region)
 	options := container.NewVBox(container.NewGridWithColumns(2, controller, config), status)
-	authorCredit := launcherLink("", "https://github.com/KristanLaimon")
-	engineCredit := launcherLink("", "https://github.com/yui0/lunaria")
-	credits := container.NewHBox(authorCredit, engineCredit)
+	credits := container.NewStack(launcherCredits(prefs.Language))
 	window.SetContent(mainMenu(setup, options, play, about, credits))
 	applyLanguage := func() {
 		for index, field := range fields {
@@ -500,8 +503,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		configHeading.Refresh()
 		region.SetText(text("Change region in-game", "Cambia la región en el juego"))
 		about.SetText(text("About", "Acerca de"))
-		authorCredit.SetText(text("Port by @KristanLaimon", "Port de @KristanLaimon"))
-		engineCredit.SetText(text("Lunaria by @yui0", "Lunaria de @yui0"))
+		credits.Objects[0] = launcherCredits(prefs.Language)
 		form.Refresh()
 		refreshPads()
 		updateAPK()

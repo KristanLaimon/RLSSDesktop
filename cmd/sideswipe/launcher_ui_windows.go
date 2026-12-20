@@ -4,11 +4,13 @@ import (
 	"image/color"
 	"net/url"
 	"strings"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
@@ -75,14 +77,18 @@ type launcherPlacement struct {
 type launcherLayout struct {
 	minimum    fyne.Size
 	placements []launcherPlacement
+	onResize   func(fyne.Size)
 }
 
-func (l launcherLayout) MinSize(_ []fyne.CanvasObject) fyne.Size { return l.minimum }
+func (l *launcherLayout) MinSize(_ []fyne.CanvasObject) fyne.Size { return l.minimum }
 
-func (l launcherLayout) Layout(_ []fyne.CanvasObject, size fyne.Size) {
+func (l *launcherLayout) Layout(_ []fyne.CanvasObject, size fyne.Size) {
 	for _, p := range l.placements {
 		p.object.Move(fyne.NewPos(p.x*size.Width, p.y*size.Height))
 		p.object.Resize(fyne.NewSize(p.width*size.Width, p.height*size.Height))
+	}
+	if l.onResize != nil {
+		l.onResize(size)
 	}
 }
 
@@ -91,18 +97,44 @@ func launcherScreen(minimum fyne.Size, placements ...launcherPlacement) *fyne.Co
 	for _, p := range placements {
 		objects = append(objects, p.object)
 	}
-	return container.New(launcherLayout{minimum, placements}, objects...)
+	return container.New(&launcherLayout{minimum: minimum, placements: placements}, objects...)
 }
 
-func loadingScreen() fyne.CanvasObject {
+func loadingScreen() (*fyne.Container, *fyne.Animation) {
 	message := launcherHeading("Loading engine and dependencies…", 27)
 	message.Alignment = fyne.TextAlignCenter
-	return launcherScreen(fyne.NewSize(860, 520),
+	track := launcherImage("loading-track.png")
+	car := launcherImage("loading-car.png")
+	car.Translucency = 1
+	carLayer := container.NewWithoutLayout(car)
+	scene := launcherScreen(fyne.NewSize(860, 520),
 		launcherPlacement{canvas.NewRectangle(color.Black), 0, 0, 1, 1},
 		launcherPlacement{launcherImage("desktop-logo.png"), .248, .153, .466, .384},
-		launcherPlacement{launcherImage("loading-track.png"), .21, .558, .56, .193},
+		launcherPlacement{track, .21, .558, .56, .193},
+		launcherPlacement{carLayer, .21, .558, .56, .193},
 		launcherPlacement{message, .16, .76, .64, .08},
 	)
+	animation := fyne.NewAnimation(2200*time.Millisecond, func(progress float32) {
+		const trackAspect = 812.0 / 175.0
+		size := carLayer.Size()
+		width := fyne.Min(size.Width, size.Height*trackAspect)
+		height := width / trackAspect
+		x := .96 - .92*progress
+		curve := 2*x - 1
+		// Match the dashed arc and fade at its ends as the pass restarts.
+		y := .55 + .41*curve*curve
+		carWidth, carHeight := .21*width, .78*height
+		car.Resize(fyne.NewSize(carWidth, carHeight))
+		car.Move(fyne.NewPos(
+			(size.Width-width)/2+x*width-carWidth/2,
+			(size.Height-height)/2+y*height-.66*carHeight,
+		))
+		car.Translucency = 1 - float64(fyne.Min(1, 9*fyne.Min(progress, 1-progress)))
+		canvas.Refresh(car)
+	})
+	animation.Curve = fyne.AnimationLinear
+	animation.RepeatCount = fyne.AnimationRepeatForever
+	return scene, animation
 }
 
 func mainMenu(setup, options, play, about, credits fyne.CanvasObject) fyne.CanvasObject {
@@ -113,9 +145,9 @@ func mainMenu(setup, options, play, about, credits fyne.CanvasObject) fyne.Canva
 		launcherPlacement{launcherImage("desktop-logo.png"), .023, .075, .382, .326},
 		launcherPlacement{setup, .45, .035, .53, .15},
 		launcherPlacement{container.NewVScroll(options), .45, .19, .53, .61},
-		launcherPlacement{play, .438, .814, .137, .072},
+		launcherPlacement{launcherTextSize(play, 23), .438, .814, .137, .072},
 		launcherPlacement{about, .882, .83, .098, .064},
-		launcherPlacement{credits, .505, .924, .475, .076},
+		launcherPlacement{credits, .43, .895, .562, .096},
 	)
 }
 
@@ -152,46 +184,125 @@ func showAbout(window fyne.Window, language launcherLanguage) {
 	text := language.text
 	var modal *widget.PopUp
 	closeButton := widget.NewButton(text("Close", "Cerrar"), func() { modal.Hide() })
-	heading := container.NewBorder(nil, nil, nil, closeButton, launcherHeading(text("About", "Acerca de"), 28))
+	closeAction := container.NewGridWrap(fyne.NewSize(132, 44), launcherTextSize(closeButton, 23))
+	heading := container.New(layout.NewCustomPaddedLayout(12, 0, 24, 14),
+		container.NewBorder(nil, nil, nil, closeAction, launcherHeading(text("About", "Acerca de"), 27)))
 
 	author := container.NewVBox(
-		launcherHeading(text("Who are you?", "¿Quién eres?"), 24),
-		container.NewGridWrap(fyne.NewSize(200, 118), launcherImage("about-fox.png")),
-		launcherLink("@KristanLaimon", "https://github.com/KristanLaimon"),
-		launcherParagraph(text("Hi, I'm @KristanLaimon on GitHub, the developer of this port and translation. You can add me in-game as KL Sr.Krz. I'm an old GC of this game.",
-			"Hola, soy el desarrollador de este port y traducción. Puedes agregarme en el juego como KL Sr.Krz. Hace tiempo llegué a GC.")),
-		launcherParagraph(text("If you're interested in joining my clan, you can start the recruitment process through our page. Or not…",
-			"Si te interesa unirte a mi clan, puedes iniciar el reclutamiento desde nuestra página. O no…")),
-		launcherLink("KL | Kings of Logic", "https://www.kingsoflogic.site/es"),
+		centeredLauncherHeading(text("Who are you?", "¿Quién eres?"), 25),
+		container.NewCenter(container.NewGridWrap(fyne.NewSize(135, 127), launcherImage("about-fox.png"))),
+		launcherRichText(
+			inlineLauncherText(text("Hi, I'm ", "Hola, soy ")),
+			inlineLauncherLink("@KristanLaimon", "https://github.com/KristanLaimon"),
+			inlineLauncherText(text(" on GitHub, the developer of this port and translation.", " en GitHub, el desarrollador de este port y traducción.")),
+		),
+		launcherParagraph(text("You can add me in-game as KL Sr.Krz. I'm an old GC of this game.",
+			"Puedes agregarme en el juego como KL Sr.Krz. Hace tiempo llegué a GC.")),
+		launcherRichText(
+			inlineLauncherText(text("If you're interested in joining my clan (", "Si te interesa unirte a mi clan (")),
+			inlineLauncherLink("KL | Kings of Logic", "https://www.kingsoflogic.site/es"),
+			inlineLauncherText(text(") you can start the recruitment process through our page. Or not...",
+				") puedes iniciar el reclutamiento desde nuestra página. O no...")),
+		),
 	)
 	why := container.NewVBox(
-		launcherHeading(text("Why?", "¿Por qué?"), 24),
-		container.NewGridWrap(fyne.NewSize(200, 118), launcherImage("about-platforms.png")),
+		centeredLauncherHeading(text("Why?", "¿Por qué?"), 25),
+		container.NewCenter(container.NewGridWrap(fyne.NewSize(144, 113), launcherImage("about-platforms.png"))),
 		launcherParagraph(text("I'm actually a day-one player of this game. I love this game, it's unique in its own way, but it's only available on mobile.",
 			"Juego desde el primer día. Me encanta lo que hace único a este juego y quería jugarlo en PC.")),
 		launcherParagraph(text("The whole RLSS community has waited for YEARS for this game to update and have better features, but the Psyonix team is letting this game die slowly... (I want to suppose it's for reasons we don't understand).",
 			"Toda la comunidad de RLSS lleva años esperando actualizaciones y mejoras. Cuesta ver cómo el juego pierde fuerza mientras seguimos esperando.")),
 	)
 	psyonix := container.NewVBox(
-		launcherHeading("Psyonix…", 24),
-		launcherParagraph(text("This port is a love letter to this game, for all the players who deserve a proper port. I DON'T PLAN TO EARN MONEY WITH THIS, it goes against Psyonix T&C. If you're a Psyonix team dev and want to contact me about this port, you can reach me on Discord at @chrislaimon.",
-			"Este port es una carta de amor al juego y a los jugadores que merecen una buena versión para PC. No planeo ganar dinero con él. Si trabajas en Psyonix y quieres hablar sobre el port, escríbeme en Discord a @chrislaimon.")),
+		centeredLauncherHeading("Psyonix...", 25),
+		launcherRichText(
+			inlineLauncherText(text("This port is a love letter to this game, for all the players who deserve a proper port. I DON'T PLAN TO EARN MONEY WITH THIS, it goes against Psyonix T&C. If you're a Psyonix team dev and want to contact me about this port, you can reach me on Discord at ",
+				"Este port es una carta de amor al juego y a los jugadores que merecen una buena versión para PC. No planeo ganar dinero con él. Si trabajas en Psyonix y quieres hablar sobre el port, escríbeme en Discord a ")),
+			&widget.TextSegment{Text: "@chrislaimon", Style: widget.RichTextStyle{Inline: true, ColorName: theme.ColorNameHyperlink, TextStyle: fyne.TextStyle{Bold: true}}},
+		),
 		launcherParagraph(text("I hope this reaches the RLSS team and helps improve the game for everyone. Thank you for downloading and playing RLSS Desktop!",
 			"Espero que esto llegue al equipo de RLSS y ayude a mejorar el juego para todos. ¡Gracias por descargar y jugar RLSS Desktop!")),
 	)
-	columns := container.NewGridWithColumns(3, container.NewPadded(author), container.NewPadded(why), container.NewPadded(psyonix))
-	download := container.NewVBox(
-		widget.NewSeparator(),
-		launcherHeading(text("BE CAREFUL", "TEN CUIDADO"), 20),
-		launcherParagraph(text("Download RLSS Desktop from the official repository. Downloads from other sources may contain malware.",
-			"Descarga RLSS Desktop desde el repositorio oficial. Las descargas de otros sitios pueden contener malware.")),
-		launcherLink(officialDownloadURL, officialDownloadURL),
+	columns := container.NewGridWithColumns(3,
+		container.New(layout.NewCustomPaddedLayout(10, 0, 14, 14), author),
+		container.New(layout.NewCustomPaddedLayout(0, 0, 14, 14), why),
+		container.New(layout.NewCustomPaddedLayout(27, 0, 14, 14), psyonix),
 	)
-	body := container.NewVScroll(columns)
-	modal = widget.NewModalPopUp(container.NewPadded(container.NewBorder(heading, download, nil, nil, body)), window.Canvas())
+	download := launcherRichText(
+		inlineLauncherText(text("Make sure you downloaded this from the official repository at ", "Descarga RLSS Desktop desde el repositorio oficial en ")),
+		inlineLauncherLink(officialDownloadURL, officialDownloadURL),
+		inlineLauncherText(text(". Downloads from other sources may contain malware.", ". Las descargas de otros sitios pueden contener malware.")),
+	)
+	footer := container.NewVBox(launcherHeading(text("BE CAREFUL", "TEN CUIDADO"), 20), launcherTextSize(download, 12))
+	body := container.NewVScroll(container.New(layout.NewCustomPaddedLayout(0, 0, 15, 15), columns))
+	compactBody := container.NewThemeOverride(body, launcherSizedTheme{
+		Theme: fyne.CurrentApp().Settings().Theme(), textSize: 15, innerPadding: 4,
+	})
+	modal = widget.NewModalPopUp(container.NewPadded(container.NewBorder(heading, footer, nil, nil, compactBody)), window.Canvas())
 	size := window.Canvas().Size()
 	modal.Resize(fyne.NewSize(.85*size.Width, .93*size.Height))
 	modal.Show()
+}
+
+func launcherCredits(language launcherLanguage) fyne.CanvasObject {
+	text := language.text
+	author := launcherRichText(
+		inlineLauncherText(text("Port/Translation made by ", "Port y traducción por ")),
+		inlineLauncherLink("@KristanLaimon", "https://github.com/KristanLaimon"),
+		inlineLauncherText(text(" (a.k.a ", " (")),
+		&widget.TextSegment{Text: "KL Sr.Krz", Style: widget.RichTextStyle{Inline: true, ColorName: theme.ColorNameError, TextStyle: fyne.TextStyle{Bold: true}}},
+		inlineLauncherText(text(" in-game)", " en el juego)")),
+	)
+	engine := launcherRichText(
+		inlineLauncherText(text("Based on previous work (Lunaria; Translation layer) by ", "Basado en el trabajo de Lunaria (capa de traducción) de ")),
+		inlineLauncherLink("@yui0", "https://github.com/yui0/lunaria"),
+	)
+	bullet := func(line fyne.CanvasObject) fyne.CanvasObject {
+		return container.NewBorder(nil, nil, launcherHeading("•", 14), nil, line)
+	}
+	rows := container.NewGridWithRows(2, bullet(author), bullet(engine))
+	label := container.NewCenter(launcherHeading(text("Credits", "Créditos"), 16))
+	return launcherTextSize(container.NewBorder(nil, nil, label, nil, rows), 14)
+}
+
+func launcherRichText(segments ...widget.RichTextSegment) *widget.RichText {
+	rich := widget.NewRichText(segments...)
+	rich.Wrapping = fyne.TextWrapWord
+	return rich
+}
+
+func inlineLauncherText(text string) *widget.TextSegment {
+	return &widget.TextSegment{Text: text, Style: widget.RichTextStyle{Inline: true, TextStyle: fyne.TextStyle{Bold: true}}}
+}
+
+func inlineLauncherLink(text, address string) *widget.HyperlinkSegment {
+	target, _ := url.Parse(address)
+	return &widget.HyperlinkSegment{Text: text, URL: target}
+}
+
+func centeredLauncherHeading(text string, size float32) *canvas.Text {
+	heading := launcherHeading(text, size)
+	heading.Alignment = fyne.TextAlignCenter
+	return heading
+}
+
+type launcherSizedTheme struct {
+	fyne.Theme
+	textSize, innerPadding float32
+}
+
+func (t launcherSizedTheme) Size(name fyne.ThemeSizeName) float32 {
+	if name == theme.SizeNameText {
+		return t.textSize
+	}
+	if name == theme.SizeNameInnerPadding && t.innerPadding > 0 {
+		return t.innerPadding
+	}
+	return t.Theme.Size(name)
+}
+
+func launcherTextSize(object fyne.CanvasObject, size float32) fyne.CanvasObject {
+	return container.NewThemeOverride(object, launcherSizedTheme{Theme: fyne.CurrentApp().Settings().Theme(), textSize: size})
 }
 
 func launcherAsset(name string) fyne.Resource {

@@ -87,8 +87,20 @@ try {
     $env:GOCACHE = Join-Path $PSScriptRoot '.deps/go-cache'
     $env:GOMODCACHE = Join-Path $PSScriptRoot '.deps/go-mod'
     [void](New-Item -ItemType Directory -Path dist -Force)
-    & go build -trimpath -ldflags '-H=windowsgui' -o dist/RLSSDesk.exe ./cmd/sideswipe
-    if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar RLSSDesk ($LASTEXITCODE)." }
+    $iconScript = [IO.Path]::GetTempFileName()
+    $iconObject = Join-Path $PSScriptRoot "cmd/sideswipe/rlssdeskicon$([guid]::NewGuid().ToString('N'))_windows_amd64.syso"
+    try {
+        Set-Content -LiteralPath $iconScript -Value '1 ICON "assets/app-icon.ico"' -Encoding Ascii
+        & (Join-Path $toolchainBin 'windres.exe') --input-format=rc --output-format=coff --input $iconScript --output $iconObject
+        if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar el icono de RLSSDesk ($LASTEXITCODE)." }
+        & go build -trimpath -ldflags '-H=windowsgui' -o dist/RLSSDesk.exe ./cmd/sideswipe
+        if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar RLSSDesk ($LASTEXITCODE)." }
+    } finally {
+        Remove-Item -LiteralPath $iconScript
+        if (Test-Path -LiteralPath $iconObject) {
+            Remove-Item -LiteralPath $iconObject
+        }
+    }
     [void](New-Item -ItemType Directory -Path dist/mods -Force)
     if (-not (Test-Path -LiteralPath 'dist/mods/stats.lua')) {
         if (Test-Path -LiteralPath 'dist/mods/fps.lua' -PathType Leaf) {

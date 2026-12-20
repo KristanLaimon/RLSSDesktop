@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"net/url"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/storage"
@@ -21,6 +23,9 @@ import (
 	"github.com/aperturerobotics/go-winjob"
 	"golang.org/x/sys/windows"
 )
+
+//go:embed assets/credits-fox.png
+var creditsFoxPNG []byte
 
 type resolution struct {
 	label         string
@@ -299,12 +304,15 @@ func showSettings(window fyne.Window, prefs fyne.Preferences, l launcher) {
 	author := widget.NewHyperlink("Creado por @KristanLaimon", &url.URL{
 		Scheme: "https", Host: "github.com", Path: "/KristanLaimon",
 	})
-	author.Alignment = fyne.TextAlignCenter
 	clan := widget.NewHyperlink("Únete a KL! Kings of Logic (Whatsapp Clan)", &url.URL{
 		Scheme: "https", Host: "www.kingsoflogic.site", Path: "/es",
 	})
 	clan.Alignment = fyne.TextAlignCenter
-	footer := container.NewVBox(status, author, clan, play)
+	fox := canvas.NewImageFromResource(fyne.NewStaticResource("credits-fox.png", creditsFoxPNG))
+	fox.FillMode = canvas.ImageFillContain
+	fox.SetMinSize(fyne.NewSize(64, 64))
+	authorCredit := container.NewCenter(container.NewHBox(fox, container.NewCenter(author)))
+	footer := container.NewVBox(status, authorCredit, clan, play)
 	window.SetContent(container.NewPadded(container.NewBorder(nil, footer, nil, nil, container.NewVScroll(form))))
 	scan.OnTapped()
 }

@@ -21,6 +21,27 @@ static int poll_guest(int fd, uint16_t events, int timeout_ms)
   return guest.revents;
 }
 
+static void test_pipe_poll(void)
+{
+  int pipe_fds[2];
+  assert(luna_os_pipe_open(pipe_fds, 1, 1) == 0);
+  assert(poll_guest(pipe_fds[0], ANDROID_IN, 0) == 0);
+  assert(poll_guest(pipe_fds[1], ANDROID_OUT, 0) == ANDROID_OUT);
+
+  int reader = luna_fd_dup(pipe_fds[0], 0, 1);
+  assert(reader >= 0);
+  assert(luna_fd_close(pipe_fds[0]) == 0);
+  assert(luna_fd_write(pipe_fds[1], "p", 1) == 1);
+  assert(poll_guest(reader, ANDROID_IN, 0) == ANDROID_IN);
+  char data;
+  assert(luna_fd_read(reader, &data, 1) == 1 && data == 'p');
+  assert(poll_guest(reader, ANDROID_IN, 0) == 0);
+  assert(luna_fd_close(pipe_fds[1]) == 0);
+  struct pollfd closed = luna_pollfd_make(reader, POLLIN);
+  assert(luna_socket_poll(&closed, 1, 0) == 1 && (closed.revents & POLLHUP));
+  assert(luna_fd_close(reader) == 0);
+}
+
 int main(void)
 {
   WSADATA winsock;
@@ -38,6 +59,7 @@ int main(void)
   assert(poll_guest(pair[0], ANDROID_PRI, 1000) == ANDROID_PRI);
   assert(luna_fd_close(pair[0]) == 0);
   assert(luna_fd_close(pair[1]) == 0);
+  test_pipe_poll();
   assert(WSACleanup() == 0);
   puts("Android write, read and priority events passed with Winsock loopback");
 }

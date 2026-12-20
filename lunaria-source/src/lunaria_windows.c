@@ -4094,6 +4094,21 @@ struct native_pipe_pair {
 };
 static struct native_pipe_pair *native_pipes;
 static SRWLOCK native_pipe_lock = SRWLOCK_INIT;
+
+static DWORD pipe_registered_access(HANDLE handle)
+{
+  DWORD access = 0;
+  AcquireSRWLockShared(&native_pipe_lock);
+  for (struct native_pipe_pair *pair = native_pipes; pair && !access; pair = pair->next) {
+    for (struct native_pipe_endpoint *end = pair->endpoints; end; end = end->next) {
+      if (end->handle != handle) continue;
+      access = end->writing ? FILE_WRITE_DATA : FILE_READ_DATA;
+      break;
+    }
+  }
+  ReleaseSRWLockShared(&native_pipe_lock);
+  return access;
+}
 /* Query the receive endpoint: provider-reported write quota can describe
  * the other direction of a byte pipe. Return -1 once its reader closes. */
 static int pipe_capacity(HANDLE writer, DWORD *capacity)
@@ -4302,7 +4317,7 @@ int luna_fd_dup_to(int fd, int target, int close_on_exec)
   return fd_duplicate(fd, target, 0, close_on_exec);
 }
 
-static short pipe_poll(HANDLE handle, short events);
+static short pipe_poll(HANDLE handle, short events, DWORD access_flags);
 static ptrdiff_t pipe_io(HANDLE handle, void *buffer, DWORD length, int writing)
 {
   if (writing && length) {
@@ -4336,29 +4351,46 @@ static ptrdiff_t pipe_io(HANDLE handle, void *buffer, DWORD length, int writing)
   if (ok && (!writing || bytes || !length)) return bytes;
   DWORD error = ok ? ERROR_NO_DATA : GetLastError();
   if (!writing && error == ERROR_BROKEN_PIPE) return 0;
-  if (error == ERROR_NO_DATA) errno = writing && (pipe_poll(handle, 0) & POLLERR) ? EPIPE : EAGAIN;
+  if (error == ERROR_NO_DATA) errno = writing && (pipe_poll(handle, 0, 0) & POLLERR) ? EPIPE : EAGAIN;
   else if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED) errno = EPIPE;
   else if (error == ERROR_ACCESS_DENIED) errno = EBADF;
   else return luna_file_error(error);
   return -1;
 }
-static short pipe_poll(HANDLE handle, short events)
+typedef NTSTATUS (NTAPI *pipe_query_fn)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG,
+                                        FILE_INFORMATION_CLASS);
+static pipe_query_fn pipe_query;
+static INIT_ONCE pipe_query_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK pipe_query_init(PINIT_ONCE once, PVOID parameter, PVOID *context)
 {
-  typedef NTSTATUS (NTAPI *query_file_fn)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG,
-                                          FILE_INFORMATION_CLASS);
-  query_file_fn query = (query_file_fn)(void *)GetProcAddress(
-                          GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationFile");
+  (void)once;
+  (void)parameter;
+  (void)context;
+  pipe_query = (pipe_query_fn)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),
+                                                   "NtQueryInformationFile");
+  return TRUE;
+}
+
+static short pipe_poll(HANDLE handle, short events, DWORD access_flags)
+{
   FILE_PIPE_LOCAL_INFORMATION info;
-  FILE_ACCESS_INFORMATION access;
   IO_STATUS_BLOCK status;
-  if (!query || query(handle, &status, &info, sizeof info, FilePipeLocalInformation) < 0 ||
-      query(handle, &status, &access, sizeof access, FileAccessInformation) < 0) return POLLERR;
+  InitOnceExecuteOnce(&pipe_query_once, pipe_query_init, NULL, NULL);
+  if (!pipe_query || pipe_query(handle, &status, &info, sizeof info, FilePipeLocalInformation) < 0)
+    return POLLERR;
+  if (!access_flags) {
+    FILE_ACCESS_INFORMATION access;
+    if (pipe_query(handle, &status, &access, sizeof access, FileAccessInformation) < 0)
+      return POLLERR;
+    access_flags = access.AccessFlags;
+  }
   short ready = 0;
-  if (access.AccessFlags & FILE_READ_DATA) {
+  if (access_flags & FILE_READ_DATA) {
     if (info.ReadDataAvailable) ready |= events & POLLIN;
     if (info.NamedPipeState != 3) ready |= POLLHUP;
   }
-  if (access.AccessFlags & FILE_WRITE_DATA) {
+  if (access_flags & FILE_WRITE_DATA) {
     int paired = pipe_capacity(handle, &info.WriteQuotaAvailable);
     if (paired < 0 || info.NamedPipeState != 3) ready |= POLLERR;
     else if (info.WriteQuotaAvailable) ready |= events & POLLOUT;
@@ -4576,8 +4608,10 @@ int luna_socket_poll(struct pollfd *fds, size_t count, int timeout_ms)
     errno = EFAULT;
     return -1;
   }
-  WSAPOLLFD *native = calloc(count ? count : 1, sizeof *native);
-  size_t *indices = malloc((count ? count : 1) * sizeof *indices);
+  WSAPOLLFD single_socket = {0};
+  size_t single_index;
+  WSAPOLLFD *native = count > 1 ? calloc(count, sizeof *native) : &single_socket;
+  size_t *indices = count > 1 ? malloc(count * sizeof *indices) : &single_index;
   if (!native || !indices) {
     free(native);
     free(indices);
@@ -4624,10 +4658,11 @@ rescan:
     intptr_t handle = file_descriptor_handle((int)fds[i].fd);
     if (handle == -1) fds[i].revents = POLLNVAL;
     else {
-      DWORD kind = GetFileType((HANDLE)handle);
+      DWORD pipe_access = pipe_registered_access((HANDLE)handle);
+      DWORD kind = pipe_access ? FILE_TYPE_PIPE : GetFileType((HANDLE)handle);
       if (kind == FILE_TYPE_PIPE) {
         has_pipes = 1;
-        fds[i].revents = pipe_poll((HANDLE)handle, fds[i].events);
+        fds[i].revents = pipe_poll((HANDLE)handle, fds[i].events, pipe_access);
       } else fds[i].revents = kind == FILE_TYPE_DISK || kind == FILE_TYPE_CHAR
                                 ? fds[i].events & (POLLIN | POLLOUT) : POLLERR;
     }
@@ -4658,8 +4693,10 @@ rescan:
       goto rescan;
     }
   }
-  free(native);
-  free(indices);
+  if (count > 1) {
+    free(native);
+    free(indices);
+  }
   if (error) {
     errno = socket_errno(error);
     return -1;

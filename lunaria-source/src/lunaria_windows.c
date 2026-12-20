@@ -27,7 +27,6 @@
 
 #define LUNARIA_SYMLINK_NATIVE
 #include "lunaria_os.h"
-#include "luna_window_fit.h"
 #include <locale.h>
 #include <direct.h>
 #include <ntsecapi.h>
@@ -1149,54 +1148,6 @@ void *luna_os_native_window(void *glfw_window)
 {
   if (!glfw_window) return NULL;
   return (void *)glfwGetWin32Window((GLFWwindow *)glfw_window);
-}
-
-static const wchar_t fit_surface_class[] = L"LunariaAspectSurface";
-
-void luna_os_drop_fit_render_window(void *glfw_window)
-{
-  HWND parent = luna_os_native_window(glfw_window);
-  HWND background = parent ? FindWindowExW(parent, NULL, fit_surface_class, NULL) : NULL;
-  if (background) DestroyWindow(background);
-}
-
-void *luna_os_fit_render_window(void *glfw_window, int aspect_width, int aspect_height,
-                                int *surface_width, int *surface_height)
-{
-  HWND parent = luna_os_native_window(glfw_window);
-  RECT rect;
-  if (!parent || !GetClientRect(parent, &rect)) return NULL;
-  const struct luna_window_fit fit = luna_fit_window(rect.right, rect.bottom,
-                                                     aspect_width, aspect_height);
-  if (fit.width <= 0 || fit.height <= 0) return NULL;
-  HWND background = FindWindowExW(parent, NULL, fit_surface_class, NULL);
-  HWND render = background ? FindWindowExW(background, NULL, fit_surface_class, NULL) : NULL;
-  if (!render) {
-    HINSTANCE instance = GetModuleHandleW(NULL);
-    WNDCLASSW klass = {0};
-    klass.lpfnWndProc = DefWindowProcW;
-    klass.hInstance = instance;
-    klass.hbrBackground = GetStockObject(BLACK_BRUSH);
-    klass.lpszClassName = fit_surface_class;
-    if (!RegisterClassW(&klass) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return NULL;
-    /* Disabled children leave pointer and keyboard messages on GLFW's window. */
-    const DWORD style = WS_CHILD | WS_VISIBLE | WS_DISABLED | WS_CLIPCHILDREN;
-    background = CreateWindowExW(0, fit_surface_class, NULL, style, 0, 0,
-                                 rect.right, rect.bottom, parent, NULL, instance, NULL);
-    if (!background) return NULL;
-    render = CreateWindowExW(0, fit_surface_class, NULL, style, fit.x, fit.y,
-                             fit.width, fit.height, background, NULL, instance, NULL);
-    if (!render) {
-      DestroyWindow(background);
-      return NULL;
-    }
-  } else {
-    SetWindowPos(background, NULL, 0, 0, rect.right, rect.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
-    SetWindowPos(render, NULL, fit.x, fit.y, fit.width, fit.height, SWP_NOZORDER | SWP_NOACTIVATE);
-  }
-  if (surface_width) *surface_width = fit.width;
-  if (surface_height) *surface_height = fit.height;
-  return render;
 }
 
 int luna_os_set_window_icon(void *glfw_window, int w, int h,

@@ -2057,11 +2057,6 @@ int luna_os_fstatfs(int fd, luna_os_fs_info *info);
  * NULL when the platform has no such handle. */
 void *luna_os_native_display(void);
 void *luna_os_native_window(void *glfw_window);
-#ifdef _WIN32
-void *luna_os_fit_render_window(void *glfw_window, int aspect_width, int aspect_height,
-                                int *surface_width, int *surface_height);
-void luna_os_drop_fit_render_window(void *glfw_window);
-#endif
 
 /* Give the application its picture: `rgba` is w*h straight-alpha RGBA8.
  * GLFW's own glfwSetWindowIcon is a documented no-op on Cocoa, where the

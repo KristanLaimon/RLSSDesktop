@@ -19321,117 +19321,43 @@ static bool host_window_scales() {
   return luna_comp_active() && mode && luna_streq(mode, "scale");
 }
 
-static bool g_fit_render_window;
-static constexpr int game_aspect_width = 16;
-static constexpr int game_aspect_height = 9;
+static bool native_window_resolution() {
 #ifdef _WIN32
-static EGLSurface g_fit_present_surface = EGL_NO_SURFACE;
-static bool g_fit_attempted;
-using FitBlit = void (*)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint,
-                         GLbitfield, GLenum);
-static FitBlit g_fit_blit;
+  static const bool enabled = [] {
+    const char *mode = LUNARIA_ENV("LUNARIA_RESIZE_MODE");
+    return mode && luna_streq(mode, "fit");
+  }();
+  return enabled;
+#else
+  return false;
 #endif
-
-static EGLSurface game_window_surface(EGLConfig config, const EGLint *attrs)
-{
-  return eglCreateWindowSurface(g_egl_dpy, config,
-                 (EGLNativeWindowType)luna_os_native_window(g_glfw), attrs);
 }
 
-#ifdef _WIN32
-static bool on_glfw_thread();
+static bool g_native_window_size_dirty;
+static void notify_native_window_resized();
 
-static void enable_window_fit()
-{
-  const char *mode = LUNARIA_ENV("LUNARIA_RESIZE_MODE");
-  if (!mode || !luna_streq(mode, "fit") || g_fit_attempted ||
-      !on_glfw_thread() || luna_comp_active())
-    return;
-  g_fit_attempted = true;
-  const EGLContext context = eglGetCurrentContext();
-  const EGLSurface previous = g_egl_surf;
-  g_fit_blit = (FitBlit)eglGetProcAddress("glBlitFramebuffer");
-  EGLint id = 0, count = 0, version = 0;
-  EGLConfig config;
-  if (!g_fit_blit || context == EGL_NO_CONTEXT ||
-      !eglQueryContext(g_egl_dpy, context, EGL_CONTEXT_CLIENT_VERSION, &version) || version < 3 ||
-      !eglQuerySurface(g_egl_dpy, previous, EGL_CONFIG_ID, &id))
-    return;
-  const EGLint attrs[] = {EGL_CONFIG_ID, id, EGL_NONE};
-  if (!eglChooseConfig(g_egl_dpy, attrs, &config, 1, &count) || !count) return;
-  const EGLint size[] = {EGL_WIDTH, g_fb_w, EGL_HEIGHT, g_fb_h, EGL_NONE};
-  const EGLSurface source = eglCreatePbufferSurface(g_egl_dpy, config, size);
-  if (source == EGL_NO_SURFACE) return;
-  if (!eglMakeCurrent(g_egl_dpy, source, source, context)) {
-    eglDestroySurface(g_egl_dpy, source);
-    return;
-  }
-  /* Keep ANGLE's swap chain on the GLFW window across the boot transition. */
-  g_egl_surf = source;
-  g_fit_present_surface = previous;
-  g_fit_render_window = true;
-  egl_note_bound(g_egl_bound_handle, source);
-  glfwSetWindowAttrib(g_glfw, GLFW_RESIZABLE, GLFW_TRUE);
-  glfwSetWindowAspectRatio(g_glfw, game_aspect_width, game_aspect_height);
-  fprintf(stderr, "[egl] GPU-scaled 16:9 window surface activated\n");
+static bool sideswipe_native_resolution() {
+  const char *package = LUNARIA_ENV("ANDROID_PACKAGE_NAME");
+  return native_window_resolution() && package && luna_streq(package, "com.Psyonix.RL2D");
 }
-#endif
 
-static EGLBoolean present_game_window()
-{
-#ifdef _WIN32
-  if (g_fit_present_surface != EGL_NO_SURFACE) {
-    EGLint width = 0, height = 0;
-    if (!eglQuerySurface(g_egl_dpy, g_fit_present_surface, EGL_WIDTH, &width) ||
-        !eglQuerySurface(g_egl_dpy, g_fit_present_surface, EGL_HEIGHT, &height))
-      return EGL_FALSE;
-    if (width <= 0 || height <= 0) return EGL_TRUE;
-
-    /* ANGLE supports distinct read and draw surfaces. Blit directly between
-     * their default framebuffers, with no CPU readback or texture copy. */
-    const EGLContext context = eglGetCurrentContext();
-    if (!eglMakeCurrent(g_egl_dpy, g_fit_present_surface, g_egl_surf, context))
-      return EGL_FALSE;
-    constexpr GLenum read_fbo = 0x8CA8, draw_fbo = 0x8CA9;
-    GLint previous_read, previous_draw;
-    pfn_glGetIntegerv(0x8CAA /*GL_READ_FRAMEBUFFER_BINDING*/, &previous_read);
-    pfn_glGetIntegerv(0x8CA6 /*GL_DRAW_FRAMEBUFFER_BINDING*/, &previous_draw);
-    const bool scissor = pfn_glIsEnabled(GL_SCISSOR_TEST) != GL_FALSE;
-    if (scissor) pfn_glDisable(GL_SCISSOR_TEST);
-    pfn_glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    const auto fit = luna_fit_window(width, height, game_aspect_width, game_aspect_height);
-    if (fit.width != width || fit.height != height) {
-      GLfloat clear[4];
-      GLboolean mask[4];
-      pfn_glGetFloatv(GL_COLOR_CLEAR_VALUE, clear);
-      pfn_glGetBooleanv(GL_COLOR_WRITEMASK, mask);
-      pfn_glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-      pfn_glClearColor(0, 0, 0, 1);
-      pfn_glClear(GL_COLOR_BUFFER_BIT);
-      pfn_glClearColor(clear[0], clear[1], clear[2], clear[3]);
-      pfn_glColorMask(mask[0], mask[1], mask[2], mask[3]);
-    }
-    const int bottom = height - fit.y - fit.height;
-    g_fit_blit(0, 0, g_fb_w, g_fb_h, fit.x, bottom, fit.x + fit.width, bottom + fit.height,
-               GL_COLOR_BUFFER_BIT, GL_LINEAR);
-    if (LUNARIA_ENV("LUNARIA_TRACE_EGL")) {
-      static EGLint last_width = 0, last_height = 0;
-      if (width != last_width || height != last_height) {
-        last_width = width;
-        last_height = height;
-        fprintf(stderr, "[egl] present %dx%d in %dx%d (window %dx%d)\n",
-                g_fb_w, g_fb_h, fit.width, fit.height, width, height);
-      }
-    }
-    pfn_glBindFramebuffer(read_fbo, (GLuint)previous_read);
-    pfn_glBindFramebuffer(draw_fbo, (GLuint)previous_draw);
-    if (scissor) pfn_glEnable(GL_SCISSOR_TEST);
-    const EGLBoolean shown = eglSwapBuffers(g_egl_dpy, g_fit_present_surface);
-    const EGLBoolean restored = eglMakeCurrent(g_egl_dpy, g_egl_surf, g_egl_surf, context);
-    return shown && restored ? EGL_TRUE : EGL_FALSE;
+static void native_window_gl_extent(GLint x, GLint y, GLsizei &width, GLsizei &height) {
+  if (x || y || (width == g_fb_w && height == g_fb_h))
+    return;
+  /* UE4 rounds Android drawables down to multiples of eight. Extend the
+   * final rasterization to the actual window edge when those are the only
+   * missing pixels, leaving its offscreen rendering targets alone. */
+  constexpr int alignment = 8;
+  if (width <= 0 || height <= 0 ||
+      width != g_fb_w / alignment * alignment || height != g_fb_h / alignment * alignment ||
+      !sideswipe_native_resolution())
+    return;
+  GLint framebuffer;
+  pfn_glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
+  if (framebuffer == 0) {
+    width = g_fb_w;
+    height = g_fb_h;
   }
-#endif
-  return eglSwapBuffers(g_egl_dpy, g_egl_surf);
 }
 
 static void window_to_surface(double *x, double *y) {
@@ -19454,7 +19380,7 @@ static void window_to_surface(double *x, double *y) {
   }
   int desired_w, desired_h;
   view_size_load(desired_w, desired_h);
-  if (desired_w > 0 && desired_h > 0) {
+  if (!native_window_resolution() && desired_w > 0 && desired_h > 0) {
     sw = desired_w;
     sh = desired_h;
   }
@@ -19468,10 +19394,9 @@ static void window_to_surface(double *x, double *y) {
                     "(fb %dx%d, desired %dx%d)\n", ww, wh, sw, sh, g_fb_w, g_fb_h,
             desired_w, desired_h);
   }
-  if (sw <= 0 || sh <= 0 || (!g_fit_render_window && sw == ww && sh == wh)) return;
-  if (g_fit_render_window || host_window_scales()) {
-    const auto fit = luna_fit_window(ww, wh, g_fit_render_window ? game_aspect_width : sw,
-                                    g_fit_render_window ? game_aspect_height : sh);
+  if (sw <= 0 || sh <= 0 || (sw == ww && sh == wh)) return;
+  if (host_window_scales()) {
+    const auto fit = luna_fit_window(ww, wh, sw, sh);
     if (fit.width > 0 && fit.height > 0) {
       *x = (*x - fit.x) * (double)sw / fit.width;
       *y = (*y - fit.y) * (double)sh / fit.height;
@@ -19540,11 +19465,12 @@ static void glfw_fb_size_cb(GLFWwindow *window, int w, int h) {
   luna_os_native_window(window);
 #endif
   /* Scaling the host window does not resize the emulated Android display. */
-  if (g_fit_render_window) return;
   if (host_window_scales()) {
     luna_comp_wake();
     return;
   }
+  if (native_window_resolution() && (w != g_fb_w || h != g_fb_h))
+    g_native_window_size_dirty = true;
   apply_display_size(w, h);
 }
 
@@ -20195,6 +20121,7 @@ static bool ensure_glfw_window() {
         arm_exec_toggle_fullscreen();
     }
     window_take_app_identity(g_glfw);
+    if (native_window_resolution()) glfwSetWindowAttrib(g_glfw, GLFW_RESIZABLE, GLFW_TRUE);
     glfwSetFramebufferSizeCallback(g_glfw, glfw_fb_size_cb);
     glfwSetMouseButtonCallback(g_glfw, glfw_mouse_button_cb);
     glfwSetCursorPosCallback(g_glfw, glfw_cursor_pos_cb);
@@ -21140,7 +21067,8 @@ static bool init_host_egl() {
                         "a %dx%d unshown window; the compositor owns the "
                         "visible one\n", g_fb_w, g_fb_h);
     } else {
-      g_egl_surf = game_window_surface(g_egl_cfg, nullptr);
+      g_egl_surf = eglCreateWindowSurface(g_egl_dpy, g_egl_cfg,
+                        (EGLNativeWindowType)luna_os_native_window(g_glfw), nullptr);
       if (g_egl_surf == EGL_NO_SURFACE)
         fprintf(stderr, "[arm_exec] init_host_egl: eglCreateWindowSurface failed (err=0x%x)"
                         " — falling back to pbuffer\n", eglGetError());
@@ -21987,7 +21915,8 @@ static uint32_t egl_host_create_window_surface(uint32_t config_handle,
   bool window_surface = g_egl_surf != EGL_NO_SURFACE && g_glfw &&
                         !luna_comp_active();
   if (g_egl_surf == EGL_NO_SURFACE && g_glfw && !luna_comp_active()) {
-    g_egl_surf = game_window_surface(cfg, surface_attrs.data());
+    g_egl_surf = eglCreateWindowSurface(g_egl_dpy, cfg,
+                 (EGLNativeWindowType)luna_os_native_window(g_glfw), surface_attrs.data());
     window_surface = g_egl_surf != EGL_NO_SURFACE;
     if (!window_surface) {
       const EGLint error = eglGetError();
@@ -22148,17 +22077,7 @@ static EGLBoolean egl_host_destroy_surface(uint32_t handle) {
     egl_set_guest_error(eglGetError());
     return EGL_FALSE;
   }
-  if (surface == g_egl_surf) {
-    g_egl_surf = EGL_NO_SURFACE;
-#ifdef _WIN32
-    if (g_fit_present_surface != EGL_NO_SURFACE) {
-      eglDestroySurface(g_egl_dpy, g_fit_present_surface);
-      g_fit_present_surface = EGL_NO_SURFACE;
-      g_fit_render_window = false;
-    }
-    g_fit_attempted = false;
-#endif
-  }
+  if (surface == g_egl_surf) g_egl_surf = EGL_NO_SURFACE;
   if (surface == g_egl_bound_surf) g_egl_bound_surf = EGL_NO_SURFACE;
   if (handle >= ARM_EGL_SURFTAB_BASE)
     g_egl_surf_tab[handle - ARM_EGL_SURFTAB_BASE].host = EGL_NO_SURFACE;
@@ -27558,6 +27477,10 @@ static int guest_renameat_path(int fromfd, const char *from, int tofd, const cha
  * Device AAssetManager only sees APK assets/, but UE probes it with OBB-relative
  * paths and even absolute filesystem paths before falling through.  Answer those
  * from the staged expansion / OBB zip / guest path map so content is readable. */
+static bool use_native_ue_resolution(const char *name) {
+  return luna_streq(name, "UE4CommandLine.txt") && sideswipe_native_resolution();
+}
+
 static bool aasset_load_bytes(const char *fname, std::vector<uint8_t> &data,
                               const char **via_out = nullptr,
                               bool search_loose_files = true,
@@ -27603,6 +27526,16 @@ static bool aasset_load_bytes(const char *fname, std::vector<uint8_t> &data,
   };
   for (int pi = 0; prefixes[pi]; pi++) {
     if (asset_bridge::apk_read_or_splits(std::string(prefixes[pi]) + fname, data, span)) {
+      if (use_native_ue_resolution(fname)) {
+        constexpr char native_resolution[] = " -mcsf=0";
+        if (const auto eol = std::find_if(data.begin(), data.end(), [](uint8_t c) {
+              return c == '\r' || c == '\n' || c == '\0';
+            }); eol != data.end())
+          data.erase(eol, data.end());
+        data.insert(data.end(), native_resolution, native_resolution + sizeof native_resolution - 1);
+        via("native UE resolution");
+        return true;
+      }
       via("apk");
       return true;
     }
@@ -27629,7 +27562,7 @@ static bool aasset_load_bytes(const char *fname, std::vector<uint8_t> &data,
  * InstalledContent opens do not memcpy 28 MiB into the guest twice. */
 static bool aasset_resolve_host(const char *fname, std::string &host_out,
                                 uint64_t &len_out, const char **via_out = nullptr) {
-  if (!fname || !*fname) return false;
+  if (!fname || !*fname || use_native_ue_resolution(fname)) return false;
   auto via = [&](const char *tag) {
     if (via_out) *via_out = tag;
   };
@@ -45077,18 +45010,12 @@ aaudio_write_retry:
         luna_overlay_present(g_fb_w, g_fb_h);
         luna_qfkey_capture_gl(g_fb_w, g_fb_h);
         maybe_dump_screenshot(g_guest_egl_swap_count - 1, true);
-        ok = present_game_window();
+        ok = eglSwapBuffers(g_egl_dpy, g_egl_surf);
         gl_restore_texture_units();
       }
       arm_lock_relock(swap_depth);
     }
-    if (ok) {
-      egl_on_swap_complete();
-#ifdef _WIN32
-      /* Switch only once the guest owns presentation on the window thread. */
-      if (!g_fit_attempted) enable_window_fit();
-#endif
-    }
+    if (ok) egl_on_swap_complete();
     if (trace_swap) {
       static uint64_t last_draw = 0, last_clear = 0, sn = 0;
       /* How long the present call itself held the thread, and the time from one
@@ -45615,7 +45542,11 @@ aaudio_write_retry:
   g_gl_last_viewport[1]=(int)r1;
   g_gl_last_viewport[2]=(int)r2;
   g_gl_last_viewport[3]=(int)r3;
-  if (pfn_glViewport) pfn_glViewport((GLint)r0,(GLint)r1,(GLsizei)r2,(GLsizei)r3);
+  if (pfn_glViewport) {
+    GLsizei width = (GLsizei)r2, height = (GLsizei)r3;
+    native_window_gl_extent((GLint)r0, (GLint)r1, width, height);
+    pfn_glViewport((GLint)r0, (GLint)r1, width, height);
+  }
   break;
   case SVC_GL_Clear:
     ++g_guest_gl_clear_count;
@@ -45768,7 +45699,11 @@ aaudio_write_retry:
     if (pfn_glColorMask) pfn_glColorMask((GLboolean)r0,(GLboolean)r1,(GLboolean)r2,(GLboolean)r3);
     break;
   case SVC_GL_Scissor:
-    if (pfn_glScissor) pfn_glScissor((GLint)r0,(GLint)r1,(GLsizei)r2,(GLsizei)r3);
+    if (pfn_glScissor) {
+      GLsizei width = (GLsizei)r2, height = (GLsizei)r3;
+      native_window_gl_extent((GLint)r0, (GLint)r1, width, height);
+      pfn_glScissor((GLint)r0, (GLint)r1, width, height);
+    }
     break;
   case SVC_GL_FrontFace:
     if (pfn_glFrontFace) pfn_glFrontFace((GLenum)r0);
@@ -64890,7 +64825,7 @@ mbsrtowcs_done:
 
     /* Record the package span when there is one, so
      * AAsset_openFileDescriptor() can answer the way a device does. */
-    if (asset.host_path.empty()) {
+    if (asset.host_path.empty() && !use_native_ue_resolution(namebuf)) {
       std::string sp;
       int64_t so = 0, sl = 0;
       ArmLockDropped unlock_for_index;
@@ -72464,6 +72399,10 @@ extern "C" void arm_exec_glfw_poll(void) {
     }
   }
   if (g_glfw) poll_glfw_events();
+  if (g_native_window_size_dirty && on_glfw_thread()) {
+    g_native_window_size_dirty = false;
+    notify_native_window_resized();
+  }
   if (luna_ime_active() || luna_overlay_guest_keys_captured() || luna_overlay_menu_showing())
     keymap_release();
   clipboard_flush_pending();
@@ -73433,7 +73372,7 @@ static bool guest_window_present_frame(void)
   }
   arm_exec_egl_invalidate_current();
   luna_overlay_present(g_fb_w, g_fb_h);
-  (void)present_game_window();
+  (void)eglSwapBuffers(g_egl_dpy, g_egl_surf);
   ++g_host_egl_swap_count;
   drew_ns = now;
 
@@ -84940,8 +84879,9 @@ struct NativeActivityLink {
   bool created;
   uint64_t activity;
   uint64_t window_handed;
+  jobject ue_activity;
 };
-static NativeActivityLink g_native_activity = { false, 0, 0 };
+static NativeActivityLink g_native_activity{};
 
 /* A Java -> native call made from a host thread that is not running guest
  * code.  Such a thread is an ART thread of its own with its own Linux
@@ -84987,6 +84927,36 @@ static void native_activity_callback(unsigned slot, uint64_t value, bool has_val
   native_activity_call(fn, args, has_value ? 2 : 1);
 }
 
+static void notify_native_window_resized()
+{
+  ArmLockGuard locked;
+  if (!g_ctx || !g_native_activity.window_handed) return;
+  constexpr unsigned on_native_window_resized = 8;
+  native_activity_callback(on_native_window_resized, g_native_activity.window_handed,
+                           true, false);
+  const jobject activity = g_native_activity.ue_activity;
+  if (!activity || !g_guest_egl_swap_count) return;
+
+  /* UE4's bundled app glue does not deliver the NDK resize callback. Its
+   * GameActivity supplies the dimensions, and the scale cvar queues a resize. */
+  constexpr char game_activity[] = "com/epicgames/ue4/GameActivity";
+  jvalue size[2] = {};
+  size[0].i = g_fb_w;
+  size[1].i = g_fb_h;
+  if (!dvm_call_guest_native(game_activity, "nativeSetSurfaceViewInfo", "(II)V",
+                             false, activity, size, 2, nullptr))
+    return;
+  struct jvm *jvm = g_ctx->jvm;
+  JNIEnv *env = &jvm->env;
+  jvalue command{};
+  command.l = jvm->native.NewStringUTF(env, "r.MobileContentScaleFactor 0");
+  if (command.l) {
+    dvm_call_guest_native(game_activity, "nativeConsoleCommand", "(Ljava/lang/String;)V",
+                          false, activity, &command, 1, nullptr);
+    jvm->native.DeleteLocalRef(env, command.l);
+  }
+}
+
 static bool dvm_native_activity_stage(int stage, jobject activity)
 {
   if (!g_ctx) return false;
@@ -85019,6 +84989,10 @@ static bool dvm_native_activity_stage(int stage, jobject activity)
     native_activity_call(entry, args, 3);
     g_native_activity.activity = act;
     g_native_activity.created = true;
+    if (sideswipe_native_resolution() && g_ctx->jvm) {
+      struct jvm *jvm = g_ctx->jvm;
+      g_native_activity.ue_activity = jvm->native.NewGlobalRef(&jvm->env, activity);
+    }
     return true;
   }
   case 1: /* DVM_NATIVE_ACTIVITY_START */

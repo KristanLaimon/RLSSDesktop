@@ -42,6 +42,7 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool g_active;
 static int  g_input_type;
 static bool g_multiline;
+static bool g_commit_on_accept;
 static char g_text[IME_TEXT_MAX];   /* authoritative contents */
 static int  g_events;               /* LUNA_IME_EV_*, drained by pump() */
 
@@ -217,12 +218,14 @@ static void ime_publish(bool up, int input_type, bool multiline,
  * dvm main-looper side
  * ------------------------------------------------------------------------ */
 
-void luna_ime_show(const char *initial, int input_type, bool multiline, bool direct)
+void luna_ime_show(const char *initial, int input_type, bool multiline, bool direct,
+                   bool commit_on_accept)
 {
   g_direct = direct;
   pthread_mutex_lock(&g_lock);
   g_input_type = input_type;
   g_multiline = multiline;
+  g_commit_on_accept = commit_on_accept;
   snprintf(g_text, sizeof g_text, "%s", initial ? initial : "");
   g_events = 0;
   g_active = true;
@@ -261,7 +264,12 @@ int luna_ime_pump(char *text_out, size_t cap)
 {
   pthread_mutex_lock(&g_lock);
   int events = g_events;
-  g_events = 0;
+  if (g_commit_on_accept) {
+    if (events & LUNA_IME_EV_CANCEL) events = LUNA_IME_EV_CANCEL;
+    else if (!(events & LUNA_IME_EV_ACCEPT)) events = 0;
+    else if (events & LUNA_IME_EV_TEXT) events = LUNA_IME_EV_SUBMIT;
+  }
+  if (events) g_events = 0;
   if (text_out && cap) snprintf(text_out, cap, "%s", g_text);
   pthread_mutex_unlock(&g_lock);
   return events;
@@ -343,6 +351,7 @@ void luna_ime_frame(bool document_reparsed)
 {
   pthread_mutex_lock(&g_lock);
   bool up = g_active, ml = g_multiline;
+  const bool commit_on_accept = g_commit_on_accept;
   const int input_type = g_input_type;
   char text[IME_TEXT_MAX];
   memcpy(text, g_text, sizeof text);
@@ -386,6 +395,7 @@ void luna_ime_frame(bool document_reparsed)
      * has the Back key for it and luna-ui has no meaning for it at all. */
     if (batch[i].key == LUNA_KEY_ESCAPE) {
       if (batch[i].action == LUNA_PRESS) cancelled = true;
+      if (commit_on_accept && cancelled) break;
       continue;
     }
     /* Enter on a single-line field is the editor action.  Handled here and
@@ -393,8 +403,9 @@ void luna_ime_frame(bool document_reparsed)
      * the field is clicked — and clicking a text box to put the caret in it
      * must not submit it. */
     if ((batch[i].key == LUNA_KEY_ENTER || batch[i].key == LUNA_KEY_KP_ENTER) &&
-        (!ml || (ime_direct() && !(batch[i].mods & 1 /* GLFW_MOD_SHIFT */)))) {
+        (!ml || ((ime_direct() || commit_on_accept) && !(batch[i].mods & 1 /* GLFW_MOD_SHIFT */)))) {
       if (batch[i].action == LUNA_PRESS) accepted = true;
+      if (commit_on_accept && accepted) break;
       continue;
     }
     luna_key(batch[i].key, batch[i].scancode, batch[i].action, batch[i].mods);

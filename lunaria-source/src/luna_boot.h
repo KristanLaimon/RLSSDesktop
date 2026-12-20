@@ -450,13 +450,16 @@ enum {
   LUNA_IME_EV_TEXT   = 1 << 0,   /* the buffer changed */
   LUNA_IME_EV_ACCEPT = 1 << 1,   /* the editor action fired (Enter / OK) */
   LUNA_IME_EV_CANCEL = 1 << 2,   /* dismissed without accepting (Esc) */
+  LUNA_IME_EV_SUBMIT = 1 << 3,   /* deliver a staged edit before the editor action */
 };
 
 /* Raises the input method over `initial`, with the Android input type the
  * field asked for (TYPE_* bits — the password variation is honoured) and the
  * field's own single/multi-line setting. */
-/* `direct`: the field is visible Android UI that takes the typing itself; no panel is drawn. */
-void luna_ime_show(const char *initial, int input_type, bool multiline, bool direct);
+/* Direct fields draw in Android UI. With deferred commits, the panel owns
+ * edits until Enter or OK. */
+void luna_ime_show(const char *initial, int input_type, bool multiline, bool direct,
+                   bool commit_on_accept);
 void luna_ime_hide(void);
 bool luna_ime_active(void);
 

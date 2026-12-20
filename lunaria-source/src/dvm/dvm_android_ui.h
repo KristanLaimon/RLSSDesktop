@@ -824,6 +824,18 @@ static bool bic_text_op(struct dvm *vm,dvm_ref self,const union dvm_value *args,
   }
   RETI(1);
 }
+static bool text_editor_action_listener(struct dvm *vm, dvm_ref view, int action,
+                                        union dvm_value *out)
+{
+  union dvm_value listener={0};
+  (void)(dvm_get_field)(vm,view,"editorActionListener",
+                       "Landroid/widget/TextView$OnEditorActionListener;",&listener);
+  if(!listener.l) RETI(0);
+  union dvm_value args[]={{.l=view},{.i=action},{.l=0}};
+  return am_vcall(vm,listener.l,"onEditorAction","(Landroid/widget/TextView;ILandroid/view/KeyEvent;)Z",
+                  args,3,out);
+}
+
 /* sendKeyEvent / performEditorAction act on the view the connection serves. */
 static bool bic_view_op(struct dvm *vm,dvm_ref self,const union dvm_value *args,int nargs,union dvm_value *out)
 {
@@ -839,8 +851,12 @@ static bool bic_view_op(struct dvm *vm,dvm_ref self,const union dvm_value *args,
   /* performEditorAction(code): the TextView's own onEditorAction handling. */
   struct dvm_class *cls=dvm_object_class(vm,target.l);
   struct dvm_method *m=cls ? dvm_find_method(vm,cls,"onEditorAction","(I)V") : NULL;
-  if(m && !dvm_call(vm,m,target.l,(union dvm_value *)args,1,&ignored)) return false;
-  RETI(1);
+  if(m) {
+    if(!dvm_call(vm,m,target.l,(union dvm_value *)args,1,&ignored)) return false;
+    RETI(1);
+  }
+  if(!ui_is_a(vm,target.l,"android/widget/TextView")) RETI(1);
+  return text_editor_action_listener(vm,target.l,args[0].i,out);
 }
 static bool bic_answer(struct dvm *vm,dvm_ref self,const union dvm_value *args,int nargs,union dvm_value *out)
 {

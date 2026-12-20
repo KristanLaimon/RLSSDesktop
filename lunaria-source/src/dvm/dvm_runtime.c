@@ -73982,6 +73982,7 @@ static bool view_has_window_root(struct dvm *vm,dvm_ref view)
 
 static dvm_ref g_ime_view;    /* the View showSoftInput() was called on */
 static dvm_ref g_ime_connection,g_ime_editor_info;
+static dvm_ref g_ime_submit;
 static void ime_disconnect(struct dvm *vm);
 static int     g_ime_band;    /* surface px the panel covers, 0 while down */
 
@@ -74601,6 +74602,7 @@ static void ime_deliver_text(struct dvm *vm, dvm_ref view, const char *text)
 static void ime_disconnect(struct dvm *vm)
 {
   luna_ime_hide();
+  g_ime_submit = 0;
   if(g_ime_band) vm->insets_pass_pending=true;
   g_ime_band = 0;
   lp_set(8, __LINE__);
@@ -74635,26 +74637,38 @@ static void ime_deliver_action(struct dvm *vm, dvm_ref view)
     dvm_unpin(vm,connection);
     return;
   }
-  dvm_ref listener = ui_obj(vm, view, "editorActionListener",
-                            "Landroid/widget/TextView$OnEditorActionListener;");
-  bool handled = false;
-  if (listener) {
-    struct dvm_class *c = dvm_object_class(vm, listener);
-    struct dvm_method *m = c ? dvm_find_method(vm, c, "onEditorAction",
-                           "(Landroid/widget/TextView;ILandroid/view/KeyEvent;)Z") : NULL;
-    if (m) {
-      union dvm_value a[3] = { { .l = view }, { .i = RT_IME_ACTION_DONE },
-        { .l = 0 }
-      }, ret = { 0 };
-      if (dvm_call(vm, m, listener, a, 3, &ret)) handled = ret.i != 0;
-      else ui_report_exception(vm, "onEditorAction");
-    }
-  }
+  union dvm_value handled = {0};
+  if (!text_editor_action_listener(vm, view, RT_IME_ACTION_DONE, &handled))
+    ui_report_exception(vm, "onEditorAction");
   /* A field that handles the action decides for itself what happens next —
    * UE4's asks for the keyboard to be hidden, which comes back through
    * hideSoftInputFromWindow().  One that does not is finished with the text,
    * and leaving the panel up would be leaving it up for ever. */
-  if (!handled) ime_disconnect(vm);
+  if (!handled.i) ime_disconnect(vm);
+}
+
+static bool ime_submit_run(struct dvm *vm, dvm_ref self, const union dvm_value *args,
+                           int nargs, union dvm_value *out)
+{
+  (void)args; (void)nargs;
+  if (self == g_ime_submit) {
+    g_ime_submit = 0;
+    ime_deliver_action(vm, g_ime_view);
+  }
+  RETV();
+}
+
+static const struct rt_method rt_ime_submit[] = {M("run","()V",ime_submit_run),M_END};
+
+static void ime_post_submit(struct dvm *vm)
+{
+  /* GameActivity's TextWatcher can post its update up to 100 ms later.
+   * Give the main Looper a turn to deliver it before Enter hides the editor. */
+  const int text_update_delay_ms = 100;
+  dvm_ref submit = dvm_new_object(vm, dvm_find_class(vm, "lunaria/ImeSubmit"));
+  if (submit && queue_runnable_at(vm, submit, false, text_update_delay_ms, 0))
+    g_ime_submit = submit;
+  else ui_report_exception(vm, "IME submission");
 }
 
 static bool imm_show_soft_input(struct dvm *vm, dvm_ref self,
@@ -74688,13 +74702,20 @@ static bool imm_show_soft_input(struct dvm *vm, dvm_ref self,
   if(g_ime_connection) dvm_unpin(vm,g_ime_connection);
   if(g_ime_editor_info) dvm_unpin(vm,g_ime_editor_info);
   g_ime_view=view; g_ime_connection=connection; g_ime_editor_info=info;
+  g_ime_submit = 0;
 
-  /* A field that is laid out, shown and inside the window can be typed into directly. */
+  /* GameActivity mirrors the Android editor into Unreal in its TextWatcher.
+   * Edit in the host panel so a keypress does not run the game callback and
+   * schedule an Android layout before the next frame. */
+  dvm_ref context = ui_obj(vm, view, "context", "Landroid/content/Context;");
+  const bool commit_on_accept = view == g_ime_last_field &&
+                                ui_is_a(vm, context, "com/epicgames/ue4/GameActivity");
+  /* A visible Android field can otherwise be typed into directly. */
   const struct ui_node *field_node = ui_node(vm, view);
-  const bool direct = field_node && field_node->w > 0 && field_node->h > 0 &&
+  const bool direct = !commit_on_accept && field_node && field_node->w > 0 && field_node->h > 0 &&
                       ui_int(vm, view, "visibility") == 0 && rt_get_int(vm, view, "attachedToWindow") &&
                       field_node->w >= 8 * rt_density() && !dvm__env("LUNARIA_IME_PANEL");
-  luna_ime_show(text ? text : "", input_type, multiline, direct);
+  luna_ime_show(text ? text : "", input_type, multiline, direct, commit_on_accept);
   int next_band=luna_ime_band_height(rt_surface_h());
   if(g_ime_band!=next_band) vm->insets_pass_pending=true;
   g_ime_band=next_band;
@@ -74838,15 +74859,17 @@ static void dvm_ime_tick(struct dvm *vm)
     g_in_layout_pass = false;
     if (!g_layout_pass_pending) g_layout_repeat = 0;
   }
-  if (!g_ime_view || !luna_ime_active()) return;
+  if (!g_ime_view || g_ime_submit || !luna_ime_active()) return;
 
   char text[512];
   int events = luna_ime_pump(text, sizeof text);
   if (!events) return;
 
   dvm_ref view = g_ime_view;
-  if (events & LUNA_IME_EV_TEXT) ime_deliver_text(vm, view, text);
-  if (events & LUNA_IME_EV_ACCEPT) ime_deliver_action(vm, view);
+  if (events & (LUNA_IME_EV_TEXT | LUNA_IME_EV_SUBMIT)) ime_deliver_text(vm, view, text);
+  if (g_ime_view != view) return;
+  if (events & LUNA_IME_EV_SUBMIT) ime_post_submit(vm);
+  else if (events & LUNA_IME_EV_ACCEPT) ime_deliver_action(vm, view);
   else if (events & LUNA_IME_EV_CANCEL) ime_disconnect(vm);
 }
 
@@ -101560,6 +101583,7 @@ static const struct rt_class rt_classes[] = {
   { "Landroid/view/inputmethod/InputConnectionWrapper;", "Ljava/lang/Object;", rt_input_connection_wrapper, rt_icw_fields, rt_iface_icw },
   { "Ljava/sql/Date;", "Ljava/util/Date;", rt_sql_date, NULL, NULL },
   { "Llunaria/TextChangeWatcher;", "Ljava/lang/Object;", rt_text_change_watcher, rt_text_change_watcher_fields, rt_iface_text_watcher },
+  { "Llunaria/ImeSubmit;", "Ljava/lang/Object;", rt_ime_submit, NULL, rt_iface_runnable },
   { "Llunaria/ColorAnimatorListener;", "Ljava/lang/Object;", rt_color_listener, rt_color_listener_fields, rt_iface_update_listener },
   { "Landroid/view/ViewOverlay;", "Ljava/lang/Object;", rt_overlay, rt_overlay_fields, NULL },
   { "Landroid/view/ViewGroupOverlay;", "Landroid/view/ViewOverlay;", rt_group_overlay, NULL, NULL },

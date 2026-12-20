@@ -15,11 +15,27 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar Lunaria ($LASTEXITCODE)." }
     }
 
+    $framework = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319'
+    $winMetadata = Join-Path $env:SystemRoot 'System32\WinMetadata'
+    $menuReferences = @('Foundation', 'Globalization', 'Graphics', 'Media', 'Storage') | ForEach-Object {
+        '/reference:' + (Join-Path $winMetadata "Windows.$_.winmd")
+    }
+    $menuReferences += @('System.Runtime.dll', 'System.Runtime.WindowsRuntime.dll') | ForEach-Object {
+        '/reference:' + (Join-Path $framework $_)
+    }
+    [void](New-Item -ItemType Directory -Path .deps -Force)
+    $menuReader = Join-Path $PSScriptRoot '.deps\lunaria-rlssdesk-menu.exe'
+    $menuSource = Join-Path $PSScriptRoot 'lunaria-source\src\rlssdesk_menu_windows.cs'
+    & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 `
+        "/out:$menuReader" @menuReferences $menuSource
+    if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar el lector de pantallas de Lunaria ($LASTEXITCODE)." }
+
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     $payload = Join-Path $PSScriptRoot 'cmd/sideswipe/payload/runtime.zip'
     $portableFiles = [ordered]@{
         'lunaria-sideswipe.exe' = 'lunaria-source/lunaria.exe'
         'lunaria-epic-return.exe' = 'lunaria-source/lunaria-epic-return.exe'
+        'lunaria-rlssdesk-menu.exe' = $menuReader
         'cert.pem' = (Join-Path $toolchain 'etc/ssl/cert.pem')
         'licenses/Lunaria.txt' = 'lunaria-source/LICENSE'
         'licenses/ASTC.txt' = 'astc-encoder/LICENSE.txt'
@@ -90,10 +106,24 @@ try {
     & go build -trimpath -ldflags '-H=windowsgui' -o dist/RLSSDesk.exe ./cmd/sideswipe
     if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar RLSSDesk ($LASTEXITCODE)." }
     [void](New-Item -ItemType Directory -Path dist/mods -Force)
-    foreach ($mod in @('fps.lua', 'unlock_fps.lua', 'discord_presence.lua')) {
-        $destination = Join-Path 'dist/mods' $mod
-        if (-not (Test-Path -LiteralPath $destination)) {
-            Copy-Item -LiteralPath (Join-Path 'mods' $mod) -Destination $destination
+    if (-not (Test-Path -LiteralPath 'dist/mods/stats.lua')) {
+        if (Test-Path -LiteralPath 'dist/mods/fps.lua' -PathType Leaf) {
+            Move-Item -LiteralPath 'dist/mods/fps.lua' -Destination 'dist/mods/stats.lua'
+        } else {
+            Copy-Item -LiteralPath 'mods/stats.lua' -Destination 'dist/mods/stats.lua'
+        }
+    }
+    # Remove only unchanged copies of the examples from previous builds.
+    $legacyMods = @{
+        'fps.lua' = '7e3ae3591bc9283533179c857a25c0194dcb5371322dc2e849e3ec8f27cceebb'
+        'unlock_fps.lua' = '0c22d547b9ed719f4fd291b7c7fe957399fd1b77d1c5d183860e1741c2600d98'
+        'discord_presence.lua' = 'dc6eb2cadf567997194cfc50c46f7e5f657907ab956a181c1dec2b26947928e8'
+    }
+    foreach ($mod in $legacyMods.Keys) {
+        $installed = Join-Path 'dist/mods' $mod
+        if ((Test-Path -LiteralPath $installed -PathType Leaf) -and
+            (Get-FileHash -LiteralPath $installed).Hash -eq $legacyMods[$mod]) {
+            Remove-Item -LiteralPath $installed
         }
     }
     Get-Item -LiteralPath dist/RLSSDesk.exe

@@ -44,10 +44,10 @@ internally, so ViGEmBus is unnecessary.
 ## Lua mods
 
 RLSSDesk loads `.lua` files from `mods/` beside `RLSSDesk.exe` when you click
-**Jugar**. The portable build installs [the FPS example](mods/fps.lua) in
-`dist/mods/` and preserves any `fps.lua` already there. A launcher built at the
-repository root loads the same example from the root `mods/` folder. Move or
-rename a script so it no longer ends in `.lua` to disable it for the next run.
+**Jugar**. The portable build installs [the render statistics example](mods/stats.lua)
+in `dist/mods/`. On upgrade it moves `fps.lua` to `stats.lua` if that name is
+available. Move or rename a script so it no longer ends in `.lua` to disable it
+for the next run.
 
 Register callbacks during script load with `sideswipe.on("render.stats", fn)`.
 Each update contains `fps`, `p95Ms`, `maxMs` and `samples`, derived from a batch
@@ -59,22 +59,27 @@ that errors or times out is disabled for that session.
 **Objetivo de FPS** defaults to 60 and accepts 30–180. The launcher applies it
 to Sideswipe and Lunaria's virtual display when you click **Jugar**. On the
 direct rendering path, targets above 60 can render independently of the
-monitor's refresh rate. The FPS mod reports measured frame rates, which depend
+monitor's refresh rate. The statistics mod reports measured frame rates, which depend
 on the scene, resolution and hardware. Use the 640 × 360 render size to reduce
 the work per frame. A new game profile uses the game's own defaults until it
 creates its graphics preferences. The launcher applies the selected target to
 those preferences the next time you open the game.
 
-The portable build also installs `unlock_fps.lua` and `discord_presence.lua`,
-preserving scripts already installed.
+## Discord Rich Presence
 
-- `unlock_fps.lua` uses the launcher selection. Edit the script to supply a
-  fixed target instead.
-- `discord_presence.lua` uses the desktop Discord client. Change
-  `application_id` at the top of the script to use a different Discord app.
-  The mod reads the local game log to show the menu, training, or a match and
-  the mode the log identifies. It shows an estimated countdown for online
-  Soccar from the end of the map intro. The estimate uses the standard two
-  minutes and does not pause for goals or account for overtime. When the
-  estimate expires or the duration is unknown, it shows the match without a
-  countdown. See the [Discord Rich Presence documentation](https://docs.discord.com/developers/discord-social-sdk/development-guides/setting-rich-presence).
+RLSSDesk publishes activity automatically to the desktop Discord client while
+Sideswipe runs. The launcher retries if Discord starts later and clears its
+activity when the game closes. Connection results are recorded in
+`RLSSDesk-data/lunaria-*.discord.log`.
+
+The launcher reads Sideswipe's local engine log for the menu, training,
+loading and match states. In online matches it uses the player's own Epic
+presence updates for the mode, score, remaining time and overtime. Discord's
+countdown is resynchronized when the game supplies a new clock sample. During
+menus, the bundled Windows reader uses local OCR on the game's window header
+to identify the garage, store and Rocket Pass. Screens without a recognized
+header use the general menu activity.
+
+The launcher skips `unlock_fps.lua` and `discord_presence.lua` from older
+installations. The portable build removes unchanged copies of those examples
+and preserves edited files on disk.

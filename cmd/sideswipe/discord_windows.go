@@ -9,13 +9,17 @@ import (
 	"log"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Microsoft/go-winio"
 )
 
 const (
+	discordApplicationID = "1584075846807724199"
+
 	discordHandshake = 0
 	discordFrame     = 1
 	discordClose     = 2
@@ -23,13 +27,32 @@ const (
 	discordPong      = 4
 )
 
-func startDiscordPresence(done <-chan struct{}, logger *log.Logger) func(discordActivity) {
-	updates := make(chan discordActivity, 1)
+type discordActivity struct {
+	Details, State string
+	EndTimestamp   int64
+}
+
+func startDiscordPresence(ctx context.Context, matchLog *sideswipeMatchLog, matches chan sideswipeMatch, gameLog, runtime string, gamePID int) <-chan struct{} {
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
+		logger := log.Default()
+		path := strings.TrimSuffix(gameLog, filepath.Ext(gameLog)) + ".discord.log"
+		if output, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600); err == nil {
+			defer output.Close()
+			logger = log.New(output, "", log.Ltime)
+		}
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
 		var conn net.Conn
 		var sent discordActivity
 		var lastSent, retryAfter time.Time
 		var nonce uint64
+		var menuScans chan<- struct{}
+		var menuScreens <-chan string
+		var menuStarted bool
+		var lastMenuScan time.Time
+		menuScreen := "menu"
 		defer func() {
 			if conn != nil {
 				_ = conn.SetDeadline(time.Now().Add(300 * time.Millisecond))
@@ -37,22 +60,50 @@ func startDiscordPresence(done <-chan struct{}, logger *log.Logger) func(discord
 				_ = conn.Close()
 			}
 		}()
-		for {
-			select {
-			case <-done:
+		for now := time.Now(); ; now = time.Now() {
+			if ctx.Err() != nil {
 				return
-			case activity := <-updates:
-				now := time.Now()
-				if now.Before(retryAfter) || (activity == sent && now.Sub(lastSent) < 15*time.Second) {
-					continue
+			}
+			matchLog.update(now)
+			if matches != nil {
+				select {
+				case <-matches:
+				default:
 				}
-				if conn != nil && activity.applicationID != sent.applicationID {
-					_ = conn.Close()
-					conn = nil
+				matches <- matchLog.match
+			}
+			match := matchLog.match
+			select {
+			case screen, ok := <-menuScreens:
+				if !ok {
+					menuScans, menuScreens = nil, nil
+				} else if match.state == "menu" {
+					menuScreen = screen
 				}
+			default:
+			}
+			if match.state == "menu" && conn != nil {
+				if !menuStarted {
+					menuScans, menuScreens = startDiscordMenuObserver(ctx, runtime, gamePID, logger)
+					menuStarted = true
+				}
+				if now.Sub(lastMenuScan) >= 2*time.Second {
+					select {
+					case menuScans <- struct{}{}:
+						lastMenuScan = now
+					default:
+					}
+				}
+				match.state = menuScreen
+			} else {
+				menuScreen = "menu"
+			}
+			activity := discordActivityForMatch(match, now)
+			if !now.Before(retryAfter) && (conn == nil || activity != sent || now.Sub(lastSent) >= 15*time.Second) {
+				connecting := conn == nil
 				var err error
-				if conn == nil {
-					conn, err = connectDiscord(activity.applicationID)
+				if connecting {
+					conn, err = connectDiscord(discordApplicationID)
 				}
 				if err == nil {
 					nonce++
@@ -60,28 +111,60 @@ func startDiscordPresence(done <-chan struct{}, logger *log.Logger) func(discord
 					err = setDiscordActivity(conn, nonce, &activity)
 				}
 				if err != nil {
-					logger.Printf("[Discord] %v", err)
+					logger.Print(err)
 					if conn != nil {
 						_ = conn.Close()
 						conn = nil
 					}
 					retryAfter = now.Add(15 * time.Second)
-					continue
+				} else {
+					if connecting {
+						logger.Print("Rich Presence conectado")
+					}
+					if activity.Details != sent.Details {
+						logger.Printf("Actividad: %s", activity.Details)
+					}
+					sent, lastSent = activity, now
 				}
-				if sent.applicationID != activity.applicationID {
-					logger.Print("[Discord] Rich Presence conectado")
-				}
-				sent, lastSent = activity, now
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
 			}
 		}
 	}()
-	return func(activity discordActivity) {
-		select {
-		case <-updates:
-		default:
+	return stopped
+}
+
+func discordActivityForMatch(match sideswipeMatch, now time.Time) discordActivity {
+	activity := discordActivity{Details: "Iniciando Sideswipe"}
+	switch match.state {
+	case "menu":
+		activity.Details = "En el menú"
+	case "garage":
+		activity.Details = "Modifying car"
+	case "store":
+		activity.Details = "In the store"
+	case "season_pass":
+		activity.Details = "In the season pass"
+	case "training":
+		activity.Details = "En entrenamiento"
+	case "loading":
+		activity.Details, activity.State = "Cargando partida", match.mode
+	case "in_match":
+		activity.Details, activity.State = "En partida", match.mode
+		if match.score != "" {
+			activity.State += " · " + match.score
 		}
-		updates <- activity
+		if match.overtime {
+			activity.State += " · Tiempo adicional"
+		}
+		if match.ends.After(now) {
+			activity.EndTimestamp = match.ends.Unix()
+		}
 	}
+	return activity
 }
 
 func connectDiscord(applicationID string) (net.Conn, error) {
@@ -115,8 +198,8 @@ func setDiscordActivity(conn net.Conn, nonce uint64, activity *discordActivity) 
 		if activity.State != "" {
 			value["state"] = activity.State
 		}
-		if activity.Timestamps.End != 0 {
-			value["timestamps"] = map[string]int64{"end": activity.Timestamps.End}
+		if activity.EndTimestamp != 0 {
+			value["timestamps"] = map[string]int64{"end": activity.EndTimestamp}
 		}
 	}
 	id := strconv.FormatUint(nonce, 10)

@@ -5,6 +5,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -13,9 +15,14 @@ const sideswipeSaved = "data/com.Psyonix.RL2D"
 const sideswipeUESaved = "UE4Game/RL2D/RL2D/Saved"
 
 type sideswipeMatch struct {
-	state, mode string
-	ends        time.Time
+	state, mode, score string
+	overtime           bool
+	ends               time.Time
 }
+
+// The game's outgoing EOS RichText includes the scoreboard and a localized clock label.
+var sideswipeScoreboard = regexp.MustCompile(`^(.+) (-?\d+:-?\d+) \[(.+)\]$`)
+var sideswipeClock = regexp.MustCompile(`^(\d{1,2}):([0-5]\d)(?: |$)`)
 
 type sideswipeMatchLog struct {
 	path          string
@@ -49,6 +56,8 @@ func (log *sideswipeMatchLog) update(now time.Time) {
 	}
 	if !os.SameFile(log.file, info) || info.Size() < log.offset {
 		log.offset = 0
+		clear(log.playlistNames)
+		log.match = sideswipeMatch{state: "starting"}
 	}
 	log.file = info
 	if info.Size() == log.offset {
@@ -78,8 +87,13 @@ func (log *sideswipeMatchLog) observe(line string, now time.Time) {
 		return
 	}
 	if _, mapURL, ok := strings.Cut(line, "LogLoad: LoadMap: "); ok {
-		log.match = sideswipeMatch{state: "menu"}
-		if strings.Contains(mapURL, "/Maps/Arenas/") {
+		log.match = sideswipeMatch{state: "starting"}
+		switch {
+		case strings.Contains(mapURL, "/Maps/MainMenu/"):
+			log.match.state = "menu"
+		case strings.Contains(mapURL, "/Maps/Tutorials/"):
+			log.match.state = "training"
+		case strings.Contains(mapURL, "/Maps/Arenas/"):
 			log.match = sideswipeMatch{state: "loading", mode: "Partida local"}
 			if !strings.HasPrefix(mapURL, "/") && strings.Contains(mapURL, "?SessionID=") {
 				log.match.mode = "Partida en línea"
@@ -112,15 +126,41 @@ func (log *sideswipeMatchLog) observe(line string, now time.Time) {
 	if log.match.state == "loading" && (strings.Contains(line, "LogPlayerController_RL: Warning: Map intro finished") ||
 		strings.Contains(line, "LogGameState: Match State Changed from WaitingToStart to InProgress")) {
 		log.match.state = "in_match"
-		// The game log has no HUD clock. Only standard online Soccar gets an estimate.
-		if log.match.mode == "Fútbol en línea" {
-			log.match.ends = now.Add(2 * time.Minute)
-		}
 		return
 	}
-	if (log.match.state == "loading" || log.match.state == "in_match") &&
-		(strings.Contains(line, "LogGameState: Match State Changed from InProgress to ") ||
-			strings.Contains(line, "LogNet: World NetDriver shutdown")) {
-		log.match = sideswipeMatch{state: "menu"}
+	if log.match.state == "loading" || log.match.state == "in_match" || log.match.state == "training" {
+		if strings.Contains(line, "LogGameState: Match State Changed from InProgress to ") ||
+			(strings.Contains(line, "LogNet: World NetDriver shutdown") && strings.Contains(line, "[GameNetDriver]")) {
+			log.match = sideswipeMatch{state: "menu"}
+			return
+		}
 	}
+	if log.match.state == "loading" || log.match.state == "in_match" {
+		const outgoingPresence = "LogOnline: OSS: EOSSDK-LogEOSPresence: Updating Presence to Online. LocalUserId=["
+		if _, update, ok := strings.Cut(line, outgoingPresence); ok {
+			_, richText, found := strings.Cut(update, "] RichText=[")
+			if found && strings.HasSuffix(richText, "]") && len(richText) <= 128 {
+				log.observeScoreboard(strings.TrimSuffix(richText, "]"), now)
+			}
+		}
+	}
+}
+
+func (log *sideswipeMatchLog) observeScoreboard(richText string, now time.Time) {
+	fields := sideswipeScoreboard.FindStringSubmatch(richText)
+	if fields == nil || strings.Contains(fields[2], "-") {
+		return
+	}
+	match := sideswipeMatch{state: "in_match", mode: fields[1], score: fields[2]}
+	switch fields[3] {
+	case "Overtime", "Tiempo adicional":
+		match.overtime = true
+	default:
+		if clock := sideswipeClock.FindStringSubmatch(fields[3]); clock != nil {
+			minutes, _ := strconv.Atoi(clock[1])
+			seconds, _ := strconv.Atoi(clock[2])
+			match.ends = now.Add(time.Duration(60*minutes+seconds) * time.Second)
+		}
+	}
+	log.match = match
 }

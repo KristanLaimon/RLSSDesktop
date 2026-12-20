@@ -30,17 +30,9 @@ type luaMod struct {
 }
 
 type modSession struct {
-	mods            []*luaMod
-	log             *os.File
-	logger          *log.Logger
-	frameRate       int
-	publishPresence func(discordActivity)
-}
-
-type discordActivity struct {
-	applicationID  string
-	Details, State string
-	Timestamps     struct{ End int64 }
+	mods   []*luaMod
+	log    *os.File
+	logger *log.Logger
 }
 
 type renderStats struct {
@@ -57,7 +49,11 @@ func listLuaMods(dir string) ([]string, error) {
 	}
 	var paths []string
 	for _, entry := range entries {
-		if entry.Type().IsRegular() && strings.EqualFold(filepath.Ext(entry.Name()), ".lua") {
+		name := strings.ToLower(entry.Name())
+		if name == "unlock_fps.lua" || name == "discord_presence.lua" {
+			continue
+		}
+		if entry.Type().IsRegular() && filepath.Ext(name) == ".lua" {
 			paths = append(paths, filepath.Join(dir, entry.Name()))
 		}
 	}
@@ -73,15 +69,12 @@ func prepareLuaMods(paths []string, gameLog string, requestedFPS int) (*modSessi
 	session := &modSession{log: output, logger: log.New(output, "", log.Ltime)}
 
 	for _, path := range paths {
-		mod, frameRate, err := session.loadLuaMod(path, requestedFPS)
+		mod, err := session.loadLuaMod(path, requestedFPS)
 		if err != nil {
 			session.logger.Printf("[%s] %v", filepath.Base(path), err)
 			continue
 		}
 		session.mods = append(session.mods, mod)
-		if frameRate != 0 {
-			session.frameRate = frameRate
-		}
 	}
 	return session, nil
 }
@@ -93,7 +86,7 @@ func (session *modSession) close() {
 	_ = session.log.Close()
 }
 
-func (session *modSession) run(gameLog string, matchLog *sideswipeMatchLog, gameDone <-chan struct{}) {
+func (session *modSession) run(gameLog string, matches <-chan sideswipeMatch, gameDone <-chan struct{}) {
 	defer session.close()
 	matchEnabled, renderEnabled := false, false
 	for _, mod := range session.mods {
@@ -125,16 +118,13 @@ func (session *modSession) run(gameLog string, matchLog *sideswipeMatchLog, game
 			}()
 		}
 	}
-	var ticks <-chan time.Time
-	if matchEnabled && matchLog != nil {
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		ticks = ticker.C
+	if !matchEnabled {
+		matches = nil
 	}
-	for render != nil || ticks != nil {
+	for render != nil || matches != nil {
 		select {
 		case <-stopped:
-			stopped, ticks = nil, nil
+			stopped, matches = nil, nil
 		case stats, ok := <-render:
 			if !ok {
 				render = nil
@@ -146,13 +136,12 @@ func (session *modSession) run(gameLog string, matchLog *sideswipeMatchLog, game
 				"maxMs":   lua.LNumber(float64(stats.maxNs) / 1e6),
 				"samples": lua.LNumber(stats.samples),
 			})
-		case now := <-ticks:
-			matchLog.update(now)
-			match := matchLog.match
+		case match := <-matches:
 			fields := map[string]lua.LValue{
 				"state": lua.LString(match.state), "mode": lua.LString(match.mode),
 			}
-			if match.ends.After(now) {
+			if match.ends.After(time.Now()) {
+				fields["endTimestamp"] = lua.LNumber(match.ends.Unix())
 				fields["estimatedEndTimestamp"] = lua.LNumber(match.ends.Unix())
 			}
 			session.dispatch(matchStateEvent, fields)
@@ -160,7 +149,7 @@ func (session *modSession) run(gameLog string, matchLog *sideswipeMatchLog, game
 	}
 }
 
-func (session *modSession) loadLuaMod(path string, requestedFPS int) (*luaMod, int, error) {
+func (session *modSession) loadLuaMod(path string, requestedFPS int) (*luaMod, error) {
 	state := lua.NewState(lua.Options{SkipOpenLibs: true})
 	mod := &luaMod{name: filepath.Base(path), state: state, callbacks: make(map[string][]*lua.LFunction)}
 	for _, library := range []struct {
@@ -188,38 +177,8 @@ func (session *modSession) loadLuaMod(path string, requestedFPS int) (*luaMod, i
 		return 0
 	}))
 	registering := true
-	frameRate := 0
 	api := state.NewTable()
 	state.SetField(api, "requestedFPS", lua.LNumber(requestedFPS))
-	state.SetField(api, "setFrameRateLimit", state.NewFunction(func(l *lua.LState) int {
-		limit := l.CheckNumber(1)
-		if !registering || limit < 30 || limit > 180 || limit != lua.LNumber(int(limit)) {
-			l.ArgError(1, "select an integer from 30 to 180 when the mod loads")
-		}
-		frameRate = int(limit)
-		return 0
-	}))
-	state.SetField(api, "discordPresence", state.NewFunction(func(l *lua.LState) int {
-		id := l.CheckString(1)
-		_, err := strconv.ParseUint(id, 10, 64)
-		if err != nil || len(id) < 17 || len(id) > 20 {
-			l.ArgError(1, "expected a Discord Application ID")
-		}
-		activity := discordActivity{applicationID: id, Details: l.CheckString(2), State: l.OptString(3, "")}
-		if len(activity.Details) < 2 || len(activity.Details) > 128 {
-			l.ArgError(2, "expected 2 to 128 bytes")
-		}
-		if activity.State != "" && (len(activity.State) < 2 || len(activity.State) > 128) {
-			l.ArgError(3, "expected 2 to 128 bytes")
-		}
-		if end := l.OptInt64(4, 0); end > 0 {
-			activity.Timestamps.End = end
-		}
-		if !registering && session.publishPresence != nil {
-			session.publishPresence(activity)
-		}
-		return 0
-	}))
 	state.SetField(api, "on", state.NewFunction(func(l *lua.LState) int {
 		if !registering {
 			l.RaiseError("register callbacks when the mod loads")
@@ -237,11 +196,11 @@ func (session *modSession) loadLuaMod(path string, requestedFPS int) (*luaMod, i
 	state.SetContext(ctx)
 	if err := state.DoFile(path); err != nil {
 		state.Close()
-		return nil, 0, err
+		return nil, err
 	}
 	state.RemoveContext()
 	registering = false
-	return mod, frameRate, nil
+	return mod, nil
 }
 
 func (session *modSession) dispatch(name string, fields map[string]lua.LValue) {

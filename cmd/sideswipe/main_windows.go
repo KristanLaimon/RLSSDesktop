@@ -211,11 +211,15 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	}
 
 	var job *winjob.JobObject
+	var stopDiscord func()
 	window.SetCloseIntercept(func() {
 		closing = true
 		if job != nil {
 			_ = job.Close()
 			job = nil
+		}
+		if stopDiscord != nil {
+			stopDiscord()
 		}
 		window.SetCloseIntercept(nil)
 		window.Close()
@@ -250,21 +254,17 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 			var matchLog *sideswipeMatchLog
 			var frameLimitErr error
 			requestedFPS, _ := strconv.Atoi(appliedFPS)
-			refreshFPS := requestedFPS
 			if checkErr == nil {
 				mods, modsErr = listLuaMods(filepath.Join(executableDir, "mods"))
 				gameLog, gameLogErr = os.CreateTemp(filepath.Dir(l.data), "lunaria-*.log")
+				matchLog = newSideswipeMatchLog(l.data)
 				if len(mods) != 0 && gameLogErr == nil {
 					session, modsErr = prepareLuaMods(mods, gameLog.Name(), requestedFPS)
-					matchLog = newSideswipeMatchLog(l.data)
-					if session != nil && session.frameRate != 0 {
-						refreshFPS = session.frameRate
-					}
 				}
-				if err := applySideswipeFrameLimit(l.data, refreshFPS); err != nil {
-					frameLimitErr = fmt.Errorf("No se pudo aplicar el objetivo de %d FPS: %w", refreshFPS, err)
+				if err := applySideswipeFrameLimit(l.data, requestedFPS); err != nil {
+					frameLimitErr = fmt.Errorf("No se pudo aplicar el objetivo de %d FPS: %w", requestedFPS, err)
 				} else if session != nil {
-					session.logger.Printf("[FPS] Objetivo de %d FPS aplicado al perfil de Sideswipe", refreshFPS)
+					session.logger.Printf("[FPS] Objetivo de %d FPS aplicado al perfil de Sideswipe", requestedFPS)
 				}
 			}
 			fyne.Do(func() {
@@ -293,10 +293,10 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				if appliedOverlay {
 					showFPS = "1"
 				}
-				cmd.Env = append(cmd.Env, "LUNARIA_GAMEPAD_SLOT="+slot, "LUNARIA_REFRESH_HZ="+strconv.Itoa(refreshFPS),
+				cmd.Env = append(cmd.Env, "LUNARIA_GAMEPAD_SLOT="+slot, "LUNARIA_REFRESH_HZ="+strconv.Itoa(requestedFPS),
 					"LUNARIA_GAMEPAD_MAPPING="+mapping,
 					"LUNARIA_A64_ENGINES="+engines, "LUNARIA_SHOW_FPS="+showFPS)
-				if refreshFPS > 60 && os.Getenv("LUNARIA_A64_SLICE_MS") == "" {
+				if requestedFPS > 60 && os.Getenv("LUNARIA_A64_SLICE_MS") == "" {
 					// At high refresh a 10 ms guest time slice can outlast an entire frame.
 					cmd.Env = append(cmd.Env, "LUNARIA_A64_SLICE_MS=4")
 				}
@@ -325,11 +325,18 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 					return
 				}
 				status.SetText("Sideswipe en ejecución")
-				gameDone := make(chan struct{})
+				activityContext, cancelActivity := context.WithCancel(context.Background())
+				var matches chan sideswipeMatch
 				if session != nil {
-					session.publishPresence = startDiscordPresence(gameDone, session.logger)
-					go session.run(gameLog.Name(), matchLog, gameDone)
+					matches = make(chan sideswipeMatch, 1)
+					go session.run(gameLog.Name(), matches, activityContext.Done())
 				}
+				discordStopped := startDiscordPresence(activityContext, matchLog, matches, gameLog.Name(), l.runtime, cmd.Process.Pid)
+				finishPresence := func() {
+					cancelActivity()
+					<-discordStopped
+				}
+				stopDiscord = finishPresence
 				if modsErr != nil {
 					dialog.ShowError(modsErr, window)
 				}
@@ -346,13 +353,14 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				}
 				go func() {
 					err := cmd.Wait()
-					close(gameDone)
+					finishPresence()
 					fyne.Do(func() {
 						if job == nil {
 							return
 						}
 						_ = job.Close()
 						job = nil
+						stopDiscord = nil
 						browse.Enable()
 						updateAPK()
 						if err == nil {

@@ -75,7 +75,7 @@ func (l launcher) gamepads() ([]string, map[string]string, error) {
 func main() {
 	application := app.NewWithID("rlssdesk")
 	window := application.NewWindow("RLSSDesk")
-	window.Resize(fyne.NewSize(490, 360))
+	window.Resize(fyne.NewSize(620, 600))
 	window.SetContent(widget.NewLabel("Preparando Lunaria…"))
 	go func() {
 		cache, err := os.UserCacheDir()
@@ -154,6 +154,9 @@ func showSettings(window fyne.Window, prefs fyne.Preferences, l launcher) {
 	status := widget.NewLabel("")
 	status.Wrapping = fyne.TextWrapWord
 	scan := widget.NewButton("Detectar mandos", nil)
+	configurePad := widget.NewButton("Configurar botones…", func() {
+		showGamepadMapping(window, prefs, pads.Selected)
+	})
 	scan.OnTapped = func() {
 		scan.Disable()
 		padStatus.SetText("Buscando mandos…")
@@ -208,6 +211,7 @@ func showSettings(window fyne.Window, prefs fyne.Preferences, l launcher) {
 		appliedQuality, appliedPerformance := quality.Selected, performance.Selected
 		size := renderSizes[quality.SelectedIndex()]
 		slot := slots[pads.Selected]
+		mapping := prefs.String(gamepadMappingPreference)
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			check := l.command(ctx, "--check-apk", appliedPath)
@@ -234,6 +238,7 @@ func showSettings(window fyne.Window, prefs fyne.Preferences, l launcher) {
 					showFPS = "1"
 				}
 				cmd.Env = append(cmd.Env, "LUNARIA_GAMEPAD_SLOT="+slot, "LUNARIA_REFRESH_HZ="+appliedFPS,
+					"LUNARIA_GAMEPAD_MAPPING="+mapping,
 					"LUNARIA_A64_ENGINES="+engines, "LUNARIA_SHOW_FPS="+showFPS)
 				if size.width != 0 {
 					cmd.Env = append(cmd.Env, fmt.Sprintf("LUNARIA_WIDTH=%d", size.width), fmt.Sprintf("LUNARIA_HEIGHT=%d", size.height))
@@ -286,7 +291,8 @@ func showSettings(window fyne.Window, prefs fyne.Preferences, l launcher) {
 		widget.NewFormItem("Objetivo de FPS", fps),
 		widget.NewFormItem("Resolución de renderizado", quality),
 		widget.NewFormItem("Motores de traducción", performance),
-		widget.NewFormItem("Mando", container.NewBorder(nil, padStatus, nil, scan, pads)),
+		widget.NewFormItem("Mando", container.NewVBox(
+			container.NewBorder(nil, nil, nil, scan, pads), padStatus, configurePad)),
 		widget.NewFormItem("", overlay),
 	)
 	window.SetContent(container.NewPadded(container.NewBorder(nil, container.NewVBox(status, play), nil, nil, container.NewVScroll(form))))

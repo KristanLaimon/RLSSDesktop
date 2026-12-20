@@ -893,7 +893,7 @@ symlink-file-test: test/symlink_file_test.c src/lunaria_file.c src/lunaria_file.
 	$(CC) -std=c11 $(OPTFLAGS) -D_GNU_SOURCE -Wall -Wextra -Werror -Isrc test/symlink_file_test.c src/lunaria_file.c $(BUILD_DIR)/lunaria_os.o $(CPPFLAGS) $(HOST_TEST_RPATH) -lm $(HOST_WINDOW_LIBS) $(HOST_AUDIO_LIBS) $(HOST_SYSTEM_DL_LIBS) $(HOST_GL_LIBS) -lpthread -o test/symlink_file_test
 	test/symlink_file_test
 
-$(BUILD_DIR)/arm_exec.o: src/lunaria_file.h src/lib/inc/log_assert.h src/luna_windows_socket_options.h src/luna_astc.h src/luna_astc_upload.h src/luna_rlimit.h
+$(BUILD_DIR)/arm_exec.o: src/lunaria_file.h src/lib/inc/log_assert.h src/luna_windows_socket_options.h src/luna_astc.h src/luna_astc_upload.h src/luna_rlimit.h src/luna_gamepad.h
 
 LUNARIA_OBJECTS = $(BUILD_DIR)/apk.o $(BUILD_DIR)/loader.o $(BUILD_DIR)/arm_exec.o $(BUILD_DIR)/luna_vulkan.o $(BUILD_DIR)/luna_media_codec.o $(BUILD_DIR)/luna_qfkey.o $(BUILD_DIR)/binary128.o $(BUILD_DIR)/linker64.o $(BUILD_DIR)/arm.o $(BUILD_DIR)/stb_vorbis.o $(BUILD_DIR)/luna_host.o $(LUNA_OS_OBJ) $(LUNA_FNM_OBJ)
 ifneq (,$(filter src/lunaria_windows.c,$(LUNA_OS_SRC)))

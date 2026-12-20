@@ -19946,6 +19946,13 @@ static void poll_gamepad() {
     const long slot = strtol(value, &end, 10);
     return *end || slot < GLFW_JOYSTICK_1 || slot > GLFW_JOYSTICK_LAST ? -1 : (int)slot;
   }();
+  static const LunaPadMapping mapping = [] {
+    LunaPadMapping result;
+    const char *value = getenv("LUNARIA_GAMEPAD_MAPPING");
+    if (value && !result.configure(value))
+      fprintf(stderr, "[gamepad] invalid LUNARIA_GAMEPAD_MAPPING; using defaults\n");
+    return result;
+  }();
   static int active = -1;
   static uint64_t next_poll;
   static LunaPadState previous;
@@ -19973,7 +19980,7 @@ static void poll_gamepad() {
   // Losing focus or unplugging releases held buttons and recenters sticks.
   const LunaPadState pad = active >= 0 && glfwGetWindowAttrib(g_glfw, GLFW_FOCUSED) &&
                            !luna_overlay_menu_showing()
-      ? LunaPadState::read(raw, previous.buttons[LunaPadState::left_trigger],
+      ? LunaPadState::read(mapping.apply(raw), previous.buttons[LunaPadState::left_trigger],
                          previous.buttons[LunaPadState::right_trigger])
       : LunaPadState{};
   if (pad.buttons == previous.buttons && pad.axes == previous.axes) return;

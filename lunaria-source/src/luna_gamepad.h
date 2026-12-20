@@ -11,7 +11,10 @@ enum {
 extern "C" void dvm_set_gamepad(bool connected);
 
 #include <array>
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <string_view>
 
 struct LunaPadState {
   // GLFW A/B/X/Y, bumpers, back/start/guide, thumbs and D-pad.
@@ -40,6 +43,77 @@ struct LunaPadState {
     pad.buttons[left_trigger] = pad.axes[17] >= (left_held ? .20f : .30f);
     pad.buttons[right_trigger] = pad.axes[18] >= (right_held ? .20f : .30f);
     return pad;
+  }
+};
+
+class LunaPadMapping {
+ public:
+  bool configure(std::string_view assignments) {
+    auto inputs = decltype(inputs_){};
+    while (!assignments.empty()) {
+      const auto separator = assignments.find(';');
+      const auto assignment = assignments.substr(0, separator);
+      const auto equals = assignment.find('=');
+      if (equals == std::string_view::npos) return false;
+      const int output = control_index(assignment.substr(0, equals));
+      if (output < 0 || inputs[output]) return false;
+      auto sources = assignment.substr(equals + 1);
+      for (;;) {
+        const auto comma = sources.find(',');
+        const int source = control_index(sources.substr(0, comma));
+        if (source < 0) return false;
+        inputs[output] |= uint32_t{1} << source;
+        if (comma == std::string_view::npos) break;
+        sources.remove_prefix(comma + 1);
+      }
+      if (separator == std::string_view::npos) break;
+      assignments.remove_prefix(separator + 1);
+      if (assignments.empty()) return false;
+    }
+    inputs_ = inputs;
+    return true;
+  }
+
+  GLFWgamepadstate apply(const GLFWgamepadstate& physical) const {
+    auto logical = physical;
+    for (size_t output = 0; output < inputs_.size(); ++output) {
+      if (!inputs_[output]) continue;
+      float level = 0.f;
+      for (size_t source = 0; source < inputs_.size(); ++source) {
+        if (!(inputs_[output] & (uint32_t{1} << source))) continue;
+        const float source_level = source >= LunaPadState::left_trigger
+            ? (physical.axes[trigger_axis(source)] + 1.f) * .5f
+            : (physical.buttons[source] == GLFW_PRESS ? 1.f : 0.f);
+        level = std::max(level, source_level);
+      }
+      if (output >= LunaPadState::left_trigger)
+        logical.axes[trigger_axis(output)] = level * 2.f - 1.f;
+      else
+        logical.buttons[output] = level >= .30f ? GLFW_PRESS : GLFW_RELEASE;
+    }
+    return logical;
+  }
+
+ private:
+  std::array<uint32_t, LunaPadState::right_trigger + 1> inputs_{};
+
+  static int trigger_axis(size_t control) {
+    return control == LunaPadState::left_trigger
+        ? GLFW_GAMEPAD_AXIS_LEFT_TRIGGER : GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER;
+  }
+
+  static int control_index(std::string_view name) {
+    // GLFW button order, followed by the two analog trigger sources.
+    static constexpr std::array<std::string_view, LunaPadState::right_trigger + 1> names = {
+      "A", "B", "X", "Y", "LEFT_SHOULDER", "RIGHT_SHOULDER", "BACK", "START", "",
+      "LEFT_THUMB", "RIGHT_THUMB", "DPAD_UP", "DPAD_RIGHT", "DPAD_DOWN", "DPAD_LEFT",
+      "LT", "RT"
+    };
+    if (!name.empty()) {
+      for (size_t i = 0; i < names.size(); ++i)
+        if (names[i] == name) return (int)i;
+    }
+    return -1;
   }
 };
 #else

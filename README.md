@@ -16,3 +16,11 @@ Open `RLSSDesk.exe` and select your Rocket League Sideswipe ARM64 APK. Set the
 FPS, resolution, performance profile and controller in the Fyne window, then
 click **Jugar**. Closing RLSSDesk ends Lunaria. The bundled runtime is unpacked
 on first launch to `%LOCALAPPDATA%\RLSSDesk`. Game data and logs are kept there.
+
+Open **Configurar botones…** under **Mando** to remap the controller used by
+Sideswipe. Each field names the in-game output and accepts one or more physical
+sources separated by commas. For example, set **B** to `Y, RT` to let either
+physical input press B. Empty fields keep their original behavior. The menu
+saves one mapping and applies it to the selected or automatically detected
+controller the next time you click **Jugar**. Lunaria remaps GLFW input
+internally, so ViGEmBus is unnecessary.

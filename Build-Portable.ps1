@@ -25,6 +25,9 @@ try {
         'licenses/ASTC.txt' = 'astc-encoder/LICENSE.txt'
         'licenses/simplewebp.txt' = 'lunaria-source/LICENSE.simplewebp'
         'runtime/openh264.dll' = (Join-Path $runtimeRoot 'runtime/openh264.dll')
+        'runtime/desktop-logo.png' = 'assets/desktop-logo.png'
+        'runtime/loading-car.png' = 'assets/loading-car.png'
+        'runtime/loading-track.png' = 'assets/loading-track.png'
     }
     $runtimeDLLs = @(
         'glfw3.dll', 'libcrypto-4-x64.dll', 'libEGL.dll', 'libGLESv2.dll',

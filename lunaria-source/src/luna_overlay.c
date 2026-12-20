@@ -1010,6 +1010,13 @@ void luna_overlay_prepare_platform(void)
   platform.get_clipboard = overlay_clipboard_get;
   platform.struct_size = (uint32_t)sizeof platform;
   luna_set_platform(&platform);
+#ifdef _WIN32
+  char layout_path[512];
+  if (luna_os_resource_dir(layout_path, sizeof layout_path - sizeof "/boot.html") == 0) {
+    strcat(layout_path, "/boot.html");
+    luna_set_html_base_dir(layout_path);
+  }
+#endif
 }
 
 static bool overlay_start(int w, int h)
@@ -1222,6 +1229,8 @@ static void overlay_service_dismiss(bool only_if_expired)
 static void overlay_google_dependency(const char *package, bool activity, bool connected)
 {
   if (!package) return;
+  const char *app = getenv("ANDROID_PACKAGE_NAME");
+  if (app && luna_streq(app, "com.Psyonix.RL2D")) return;
   unsigned bit = luna_streq(package, "com.android.vending") ? 1u :
                  luna_streq(package, "com.google.android.gms") ? 2u :
                  luna_streq(package, "com.google.android.gsf") ? 4u : 0u;

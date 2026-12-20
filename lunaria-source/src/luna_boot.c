@@ -13,7 +13,7 @@
  * optimisation: luna-ui restarts every @keyframes timeline when a document is
  * parsed.  What changes (the two status lines, percentage, and progress arc)
  * is pushed straight into the live DOM from the presenting thread through
- * luna_set_text() and luna_update_classes().  The snowfall keeps running
+ * luna_set_text() and luna_update_classes().  The animation keeps running
  * and a progress update costs no stylesheet parse.
  */
 
@@ -122,6 +122,7 @@ static void boot_write_end(atomic_uint *seq)
   atomic_store_explicit(&g_text_dirty, true, memory_order_release);
 }
 
+#ifndef _WIN32
 static void boot_read_line(atomic_uint *seq, const char *src, char *dst,
                            size_t dstsz, atomic_uint *pct_src, unsigned *pct100)
 {
@@ -135,6 +136,7 @@ static void boot_read_line(atomic_uint *seq, const char *src, char *dst,
     if (s == atomic_load_explicit(seq, memory_order_acquire)) return;
   }
 }
+#endif
 
 /* ---- the page ---------------------------------------------------------- *
  *
@@ -146,6 +148,44 @@ static void boot_read_line(atomic_uint *seq, const char *src, char *dst,
  * advances every frame without republishing the document.  (Live --progress
  * custom properties did not repaint reliably through the overlay's GLES path.)
  */
+#ifdef _WIN32
+static const char *boot_html(void)
+{
+  const char *locale = getenv("LUNARIA_LOCALE");
+  const char *message = locale && !strncmp(locale, "es", 2)
+    ? "Cargando Sideswipe…" : "Loading Sideswipe…";
+  static char html[512];
+  snprintf(html, sizeof html,
+    "<body><div class='boot-logo'></div>"
+    "<div class='boot-track'><div class='boot-car'></div></div>"
+    "<div class='boot-label'>%s</div><div id='pct' class='boot-progress'></div>"
+    "</body>", message);
+  return html;
+}
+
+static const char *boot_css(void)
+{
+  return
+    "body{margin:0;overflow:hidden;background:#000;color:#fff;}"
+    ".boot-logo{position:fixed;left:25%;top:15%;width:50%;height:39%;"
+    "background:url('runtime/desktop-logo.png') center/contain no-repeat;}"
+    ".boot-track{position:fixed;left:22%;top:54%;width:56%;height:20%;"
+    "background:url('runtime/loading-track.png') center/contain no-repeat;}"
+    ".boot-car{position:absolute;left:69%;top:17%;width:22%;height:70%;"
+    "background:url('runtime/loading-car.png') center/contain no-repeat;"
+    "animation:boot-drive 2.2s linear infinite;}"
+    "@keyframes boot-drive{0%{left:84%;opacity:0;}"
+    "24%{left:67%;opacity:1;}76%{left:23%;opacity:1;}"
+    "100%{left:4%;opacity:0;}}"
+    ".boot-label,.boot-progress{position:fixed;left:0;width:100%;"
+    "text-align:center;font-weight:700;}"
+    ".boot-label{top:76%;font-size:26px;}"
+    ".boot-progress{top:85%;font-size:16px;}"
+    "@media(max-height:420px){.boot-label{font-size:20px;}"
+    ".boot-progress{font-size:13px;}}"
+    "@media(prefers-reduced-motion:reduce){.boot-car{animation:none;}}";
+}
+#else
 static const char *boot_html(void)
 {
   return
@@ -331,6 +371,7 @@ static void boot_set_ring_pct(int pct_i)
   luna_mark_visual_dirty(ring);
   g_ring_pct = pct_i;
 }
+#endif
 
 /* ---- pushing state into the live document ------------------------------ */
 
@@ -339,6 +380,7 @@ static void boot_set_ring_pct(int pct_i)
  * finished before the overlay was up must not jump the ring to 95% on frame
  * one.  A slow time floor keeps the arc moving during long libUE4 JIT even when
  * the compile counters plateau. */
+#ifndef _WIN32
 static double boot_progress_pct(unsigned jit_p, unsigned dex_p)
 {
   const double elapsed = boot_now() - g_shown_since;
@@ -370,6 +412,7 @@ static double boot_progress_pct(unsigned jit_p, unsigned dex_p)
   if (g_displayed_pct < 3.0) g_displayed_pct = 3.0;
   return g_displayed_pct;
 }
+#endif
 
 static void boot_snapshot_progress(void)
 {
@@ -378,6 +421,17 @@ static void boot_snapshot_progress(void)
 
 static void boot_frame(void)
 {
+#ifdef _WIN32
+  if (!g_installing) return;
+  unsigned pct = atomic_load_explicit(&g_jit_pct100, memory_order_relaxed);
+  char percent[16] = "";
+  if (pct) snprintf(percent, sizeof percent, "%u%%", (pct + 50) / 100);
+  if (strcmp(percent, g_last_pct) != 0) {
+    int i = luna_get_element_by_id("pct");
+    if (i >= 0) luna_set_text(i, percent);
+    snprintf(g_last_pct, sizeof g_last_pct, "%s", percent);
+  }
+#else
   char jit[160], dex[160];
   unsigned jit_p = 0, dex_p = 0;
   int pct_i;
@@ -412,6 +466,7 @@ static void boot_frame(void)
   }
 
   boot_set_ring_pct(pct_i);
+#endif
 }
 
 static void boot_show(void)

@@ -6,6 +6,9 @@ $files = [ordered]@{
     'msys64/ucrt64/bin/libwinpthread-1.dll' = 'libwinpthread-1.dll'
     'lunaria-source/lunaria.exe' = 'lunaria-sideswipe.exe'
     'lunaria-source/lunaria-epic-return.exe' = 'lunaria-epic-return.exe'
+    'assets/desktop-logo.png' = 'runtime/desktop-logo.png'
+    'assets/loading-car.png' = 'runtime/loading-car.png'
+    'assets/loading-track.png' = 'runtime/loading-track.png'
 }
 
 foreach ($relativePath in $files.Keys) {

@@ -20,14 +20,25 @@ func TestLauncherLanguageSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	prefs.WelcomeAcknowledged = true
 	showSettings(window, path, prefs, launcher{runtime: t.TempDir()})
 	form := settingsForm(window.Content())
 	if form == nil {
 		t.Fatal("launcher form is missing")
 	}
-	selector := form.Items[0].Widget.(*widget.Select)
-	if selector.Selected != "English" || form.Items[0].Text != "Language" {
-		t.Fatalf("expected English by default, got %q / %q", selector.Selected, form.Items[0].Text)
+	var languageItem *widget.FormItem
+	for _, item := range form.Items {
+		if item.Text == "Language" {
+			languageItem = item
+			break
+		}
+	}
+	if languageItem == nil {
+		t.Fatal("language control is missing")
+	}
+	selector := languageItem.Widget.(*widget.Select)
+	if selector.Selected != "English" {
+		t.Fatalf("expected English by default, got %q", selector.Selected)
 	}
 	test.Tap(selector)
 	menu := window.Canvas().Focused().(*widget.PopUpMenu)
@@ -35,8 +46,8 @@ func TestLauncherLanguageSelection(t *testing.T) {
 	menu.TypedKey(&fyne.KeyEvent{Name: fyne.KeyDown})
 	menu.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
 	stored, err := loadLauncherPreferences(path)
-	if err != nil || stored.Language != spanish || selector.Selected != "Español" || form.Items[0].Text != "Idioma" {
-		t.Fatalf("Spanish selection was not applied and saved: %q / %q / %q, %v", stored.Language, selector.Selected, form.Items[0].Text, err)
+	if err != nil || stored.Language != spanish || selector.Selected != "Español" || languageItem.Text != "Idioma" {
+		t.Fatalf("Spanish selection was not applied and saved: %q / %q / %q, %v", stored.Language, selector.Selected, languageItem.Text, err)
 	}
 }
 

@@ -2,10 +2,8 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,17 +14,14 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
-	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/storage"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/aperturerobotics/go-winjob"
 	"golang.org/x/sys/windows"
 )
-
-//go:embed assets/credits-fox.png
-var creditsFoxPNG []byte
 
 type resolution struct {
 	label         string
@@ -83,9 +78,11 @@ func (l launcher) gamepads() ([]string, map[string]string, error) {
 
 func main() {
 	application := app.NewWithID("")
+	application.Settings().SetTheme(launcherTheme{theme.DarkTheme()})
 	window := application.NewWindow("RLSSDesk")
-	window.Resize(fyne.NewSize(890, 725))
-	window.SetContent(widget.NewLabel("Preparing Lunaria…"))
+	window.SetPadded(false)
+	window.SetContent(loadingScreen())
+	window.Resize(fyne.NewSize(970, 605))
 	go func() {
 		executable, err := os.Executable()
 		base := filepath.Join(filepath.Dir(executable), "RLSSDesk-data")
@@ -127,12 +124,18 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	apkLabel := widget.NewLabel("")
 	apkLabel.Truncation = fyne.TextTruncateEllipsis
 	var play *widget.Button
+	apkMissing := launcherImage("apk-missing.png")
+	apkReady := launcherImage("apk-ready.png")
 	updateAPK := func() {
 		if apk == "" {
-			apkLabel.SetText(text("Select the Sideswipe APK", "Selecciona el APK de Sideswipe"))
+			apkLabel.SetText(text("Bring your own Sideswipe APK", "Selecciona tu APK de Sideswipe"))
+			apkReady.Hide()
+			apkMissing.Show()
 			play.Disable()
 		} else {
 			apkLabel.SetText(filepath.Base(apk))
+			apkMissing.Hide()
+			apkReady.Show()
 			play.Enable()
 		}
 	}
@@ -180,6 +183,21 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	pads := widget.NewSelect(nil, nil)
 	slots := make(map[string]string)
 	var detectedLabels []string
+	controllerImage := launcherImage("xbox-controller.png")
+	pads.OnChanged = func(selected string) {
+		if _, found := slots[selected]; !found {
+			selected = ""
+			if len(detectedLabels) != 0 {
+				selected = detectedLabels[0]
+			}
+		}
+		_, name, _ := strings.Cut(selected, " · ")
+		asset := controllerArtwork(name)
+		if controllerImage.Resource.Name() != asset {
+			controllerImage.Resource = launcherAsset(asset)
+			controllerImage.Refresh()
+		}
+	}
 	refreshPads := func() {
 		selected := pads.Selected
 		pads.SetOptions(append([]string{text("Automatic", "Automático")}, detectedLabels...))
@@ -190,6 +208,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	}
 	closing := false
 	padStatus := widget.NewLabel("")
+	padStatus.Wrapping = fyne.TextWrapWord
 	var padMessage [2]string
 	setPadStatus := func(en, es string) {
 		padMessage = [2]string{en, es}
@@ -229,7 +248,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				if len(labels) == 0 {
 					setPadStatus("No compatible controllers connected", "No hay mandos compatibles conectados")
 				} else {
-					setPadStatus("", "")
+					setPadStatus("Controller detected", "Mando detectado")
 				}
 			})
 		}()
@@ -407,36 +426,37 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		}()
 	})
 	play.Importance = widget.HighImportance
+	setupHeading := launcherHeading("", 22)
+	controllerHeading := launcherHeading("", 19)
+	configHeading := launcherHeading("", 19)
+	region := launcherParagraph("")
+	about := widget.NewButton("", func() { showAbout(window, prefs.Language) })
+	apkIcon := container.NewGridWrap(fyne.NewSize(31, 31), container.NewStack(apkMissing, apkReady))
+	setup := container.NewVBox(setupHeading,
+		container.NewBorder(nil, nil, apkIcon, browse, apkLabel), widget.NewSeparator())
+	controllerArt := container.NewGridWrap(fyne.NewSize(185, 125), controllerImage)
+	controller := container.NewVBox(controllerHeading, container.NewCenter(controllerArt),
+		padStatus, configurePad, pads, scan)
 	fields := []struct {
 		en, es string
 		input  fyne.CanvasObject
 	}{
+		{"Resolution", "Resolución", quality},
+		{"Max FPS", "FPS máx.", fps},
 		{"Language", "Idioma", languageSelect},
-		{"APK", "APK", container.NewBorder(nil, nil, nil, browse, apkLabel)},
-		{"FPS target", "Objetivo de FPS", fps},
-		{"Render resolution", "Resolución de renderizado", quality},
-		{"Translation engines", "Motores de traducción", performance},
-		{"Controller", "Mando", container.NewVBox(container.NewBorder(nil, nil, nil, scan, pads), padStatus, configurePad)},
-		{"", "", overlay},
+		{"Engines", "Motores", performance},
 	}
 	items := make([]*widget.FormItem, len(fields))
 	for index, field := range fields {
 		items[index] = widget.NewFormItem(text(field.en, field.es), field.input)
 	}
 	form := widget.NewForm(items...)
-	author := widget.NewHyperlink("", &url.URL{
-		Scheme: "https", Host: "github.com", Path: "/KristanLaimon",
-	})
-	clan := widget.NewHyperlink("", &url.URL{
-		Scheme: "https", Host: "www.kingsoflogic.site", Path: "/es",
-	})
-	clan.Alignment = fyne.TextAlignCenter
-	fox := canvas.NewImageFromResource(fyne.NewStaticResource("credits-fox.png", creditsFoxPNG))
-	fox.FillMode = canvas.ImageFillContain
-	fox.SetMinSize(fyne.NewSize(64, 64))
-	authorCredit := container.NewCenter(container.NewHBox(fox, container.NewCenter(author)))
-	footer := container.NewVBox(status, authorCredit, clan, play)
-	window.SetContent(container.NewPadded(container.NewBorder(nil, footer, nil, nil, container.NewVScroll(form))))
+	config := container.NewVBox(configHeading, form, overlay, region)
+	options := container.NewVBox(container.NewGridWithColumns(2, controller, config), status)
+	authorCredit := launcherLink("", "https://github.com/KristanLaimon")
+	engineCredit := launcherLink("", "https://github.com/yui0/lunaria")
+	credits := container.NewHBox(authorCredit, engineCredit)
+	window.SetContent(mainMenu(setup, options, play, about, credits))
 	applyLanguage := func() {
 		for index, field := range fields {
 			items[index].Text = text(field.en, field.es)
@@ -447,7 +467,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		quality.SetSelectedIndex(qualityIndex)
 		performance.SetOptions([]string{text("Balanced", "Equilibrado"), text("Parallel", "Paralelo")})
 		performance.SetSelectedIndex(performanceIndex)
-		browse.SetText(text("Choose APK…", "Elegir APK…"))
+		browse.SetText(text("Select .APK", "Elegir .APK"))
 		play.SetText(text("Play", "Jugar"))
 		scan.SetText(text("Detect controllers", "Detectar mandos"))
 		configurePad.SetText(text("Configure buttons…", "Configurar botones…"))
@@ -456,11 +476,20 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		if failureLog != "" {
 			status.SetText(text("Lunaria exited with an error. Log: ", "Lunaria terminó con un error. Registro: ") + failureLog)
 		}
-		author.SetText(text("Ported by @KristanLaimon", "Portado por @KristanLaimon"))
-		clan.SetText(text("Join us in KL! (Kings of Logic, RLSS Clan) (Spanish/English Clan)", "¡Únete a KL! (Kings of Logic, clan de RLSS) (español e inglés)"))
+		setupHeading.Text = text("Setup", "Preparación")
+		setupHeading.Refresh()
+		controllerHeading.Text = text("Controller", "Mando")
+		controllerHeading.Refresh()
+		configHeading.Text = text("Configuration", "Configuración")
+		configHeading.Refresh()
+		region.SetText(text("Change region in-game", "Cambia la región en el juego"))
+		about.SetText(text("About", "Acerca de"))
+		authorCredit.SetText(text("Port by @KristanLaimon", "Port de @KristanLaimon"))
+		engineCredit.SetText(text("Lunaria by @yui0", "Lunaria de @yui0"))
 		form.Refresh()
 		refreshPads()
 		updateAPK()
+		window.Content().Refresh()
 	}
 	languageSelect.OnChanged = func(selected string) {
 		language := english
@@ -482,4 +511,15 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	}
 	applyLanguage()
 	scan.OnTapped()
+	if !prefs.WelcomeAcknowledged {
+		showWelcome(window, prefs.Language, func() error {
+			updated := prefs
+			updated.WelcomeAcknowledged = true
+			if err := updated.save(preferencesPath); err != nil {
+				return err
+			}
+			prefs = updated
+			return nil
+		})
+	}
 }

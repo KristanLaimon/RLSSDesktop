@@ -19939,6 +19939,9 @@ extern "C" int arm_exec_list_gamepads(void) {
   for (int id = GLFW_JOYSTICK_1; id <= GLFW_JOYSTICK_LAST; ++id) {
     if (!glfwJoystickPresent(id)) continue;
     const char *raw = glfwGetJoystickName(id);
+    const char *mapped = glfwGetGamepadName(id);
+    // The Windows device name alone can be ambiguous (for example, "Wireless Controller").
+    if (mapped && (!raw || strncmp(mapped, "XInput ", 7) != 0)) raw = mapped;
     std::string name = raw ? raw : "Gamepad";
     for (char& c : name) if ((unsigned char)c < 32) c = ' ';
     printf("%d\t%d\t%s\n", id, glfwJoystickIsGamepad(id), name.c_str());

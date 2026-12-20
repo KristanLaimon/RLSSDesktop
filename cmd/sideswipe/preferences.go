@@ -9,13 +9,14 @@ import (
 )
 
 type launcherPreferences struct {
-	APK            string           `json:"apk"`
-	Language       launcherLanguage `json:"language"`
-	FPS            int              `json:"fps"`
-	Quality        string           `json:"quality"`
-	Performance    string           `json:"performance"`
-	ShowFPS        bool             `json:"show-fps"`
-	GamepadMapping string           `json:"gamepad-mapping"`
+	WelcomeAcknowledged bool             `json:"welcome-acknowledged,omitempty"`
+	APK                 string           `json:"apk"`
+	Language            launcherLanguage `json:"language"`
+	FPS                 int              `json:"fps"`
+	Quality             string           `json:"quality"`
+	Performance         string           `json:"performance"`
+	ShowFPS             bool             `json:"show-fps"`
+	GamepadMapping      string           `json:"gamepad-mapping"`
 }
 
 func loadLauncherPreferences(path string) (launcherPreferences, error) {

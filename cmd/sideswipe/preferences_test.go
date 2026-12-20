@@ -24,6 +24,7 @@ func TestPortablePreferences(t *testing.T) {
 	}
 	want.GamepadMapping = ""
 	want.Language = spanish
+	want.WelcomeAcknowledged = true
 	if err := want.save(path); err != nil {
 		t.Fatal(err)
 	}

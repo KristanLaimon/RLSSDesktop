@@ -56,12 +56,20 @@ the session's `RLSSDesk-data/lunaria-*.mods.log`. Each script has its own Lua
 5.1 environment with the base, string, table and math functions. A callback
 that errors or times out is disabled for that session.
 
+**Objetivo de FPS** defaults to 60 and accepts 30–180. The launcher applies it
+to Sideswipe and Lunaria's virtual display when you click **Jugar**. On the
+direct rendering path, targets above 60 can render independently of the
+monitor's refresh rate. The FPS mod reports measured frame rates, which depend
+on the scene, resolution and hardware. Use the 640 × 360 render size to reduce
+the work per frame. A new game profile uses the game's own defaults until it
+creates its graphics preferences. The launcher applies the selected target to
+those preferences the next time you open the game.
+
 The portable build also installs `unlock_fps.lua` and `discord_presence.lua`,
 preserving scripts already installed.
 
-- `unlock_fps.lua` applies the launcher's 30–180 FPS selection to Sideswipe's
-  `FrameRateLimit` setting and Lunaria's virtual display. The game can still
-  apply a lower limit for a scene. Check the FPS mod's log for measured FPS.
+- `unlock_fps.lua` uses the launcher selection. Edit the script to supply a
+  fixed target instead.
 - `discord_presence.lua` uses the desktop Discord client. Change
   `application_id` at the top of the script to use a different Discord app.
   The mod reads the local game log to show the menu, training, or a match and

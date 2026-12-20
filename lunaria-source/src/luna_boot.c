@@ -1024,7 +1024,7 @@ unsigned luna_display_refresh_hz(void)
   if (configured && *configured) {
     char *end;
     long value = strtol(configured, &end, 10);
-    if (!*end && value >= 30 && value <= 180) hz = (unsigned)value;
+    if (!*end && value >= 30 && value <= LUNA_DISPLAY_MAX_HZ) hz = (unsigned)value;
   }
   atomic_store_explicit(&cached, hz, memory_order_relaxed);
   return hz;

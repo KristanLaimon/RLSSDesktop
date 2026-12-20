@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -34,6 +35,7 @@ type resolution struct {
 
 var renderSizes = []resolution{
 	{"Predeterminada", 0, 0},
+	{"640 × 360", 640, 360},
 	{"854 × 480", 854, 480},
 	{"1280 × 720 · HD", 1280, 720},
 	{"1920 × 1080 · Full HD", 1920, 1080},
@@ -246,21 +248,23 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 			var gameLog *os.File
 			var gameLogErr error
 			var matchLog *sideswipeMatchLog
-			refreshFPS := appliedFPS
+			var frameLimitErr error
+			requestedFPS, _ := strconv.Atoi(appliedFPS)
+			refreshFPS := requestedFPS
 			if checkErr == nil {
 				mods, modsErr = listLuaMods(filepath.Join(executableDir, "mods"))
 				gameLog, gameLogErr = os.CreateTemp(filepath.Dir(l.data), "lunaria-*.log")
 				if len(mods) != 0 && gameLogErr == nil {
-					requestedFPS, _ := strconv.Atoi(appliedFPS)
 					session, modsErr = prepareLuaMods(mods, gameLog.Name(), requestedFPS)
 					matchLog = newSideswipeMatchLog(l.data)
 					if session != nil && session.frameRate != 0 {
-						limit := session.frameRate
-						if modsErr = applySideswipeFrameLimit(l.data, limit); modsErr == nil {
-							refreshFPS = strconv.Itoa(limit)
-							session.logger.Printf("[FPS] Solicitados %d FPS en GameUserSettings.ini", limit)
-						}
+						refreshFPS = session.frameRate
 					}
+				}
+				if err := applySideswipeFrameLimit(l.data, refreshFPS); err != nil {
+					frameLimitErr = fmt.Errorf("No se pudo aplicar el objetivo de %d FPS: %w", refreshFPS, err)
+				} else if session != nil {
+					session.logger.Printf("[FPS] Objetivo de %d FPS aplicado al perfil de Sideswipe", refreshFPS)
 				}
 			}
 			fyne.Do(func() {
@@ -289,19 +293,25 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				if appliedOverlay {
 					showFPS = "1"
 				}
-				cmd.Env = append(cmd.Env, "LUNARIA_GAMEPAD_SLOT="+slot, "LUNARIA_REFRESH_HZ="+refreshFPS,
+				cmd.Env = append(cmd.Env, "LUNARIA_GAMEPAD_SLOT="+slot, "LUNARIA_REFRESH_HZ="+strconv.Itoa(refreshFPS),
 					"LUNARIA_GAMEPAD_MAPPING="+mapping,
 					"LUNARIA_A64_ENGINES="+engines, "LUNARIA_SHOW_FPS="+showFPS)
+				if refreshFPS > 60 && os.Getenv("LUNARIA_A64_SLICE_MS") == "" {
+					// At high refresh a 10 ms guest time slice can outlast an entire frame.
+					cmd.Env = append(cmd.Env, "LUNARIA_A64_SLICE_MS=4")
+				}
 				if size.width != 0 {
 					cmd.Env = append(cmd.Env, fmt.Sprintf("LUNARIA_WIDTH=%d", size.width), fmt.Sprintf("LUNARIA_HEIGHT=%d", size.height))
 				}
 				if session != nil {
 					cmd.Env = append(cmd.Env, "LUNARIA_RLSSDESK_RENDER_STATS=1")
 				}
-				err := gameLogErr
+				err := errors.Join(gameLogErr, frameLimitErr)
 				if err == nil {
 					cmd.Stdout, cmd.Stderr = gameLog, gameLog
 					job, err = winjob.Start(cmd, winjob.WithKillOnJobClose())
+				}
+				if gameLog != nil {
 					_ = gameLog.Close()
 				}
 				if err != nil {
@@ -330,7 +340,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				prefs.Quality = appliedQuality
 				prefs.Performance = appliedPerformance
 				prefs.ShowFPS = appliedOverlay
-				prefs.FPS, _ = strconv.Atoi(appliedFPS)
+				prefs.FPS = requestedFPS
 				if err := prefs.save(preferencesPath); err != nil {
 					dialog.ShowError(err, window)
 				}

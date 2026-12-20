@@ -14415,6 +14415,10 @@ static GLFWwindow *g_glfw     = nullptr;
  * surface is a pbuffer and the value is the compositor's pacing rule (see
  * luna_comp_submit), not a host swap interval. */
 static int g_guest_swap_interval = 1;
+
+static bool egl_uses_guest_high_refresh(void) {
+  return g_glfw && !luna_comp_active() && luna_display_refresh_hz() > 60;
+}
 static std::thread::id g_host_ui_thread;
 static EGLDisplay  g_egl_dpy  = EGL_NO_DISPLAY;
 static EGLConfig   g_egl_cfg  = nullptr;
@@ -15218,6 +15222,11 @@ static EGLSurface egl_host_surf(uint32_t handle) {
 
 static const char *egl_diag_host_role(void);
 static void egl_note_bound(uint32_t handle, EGLSurface surf, EGLSurface read) {
+  /* The virtual display paces the game at high refresh. Waiting on a host
+   * refresh here would cap the producer at the monitor's rate. */
+  if (surf != EGL_NO_SURFACE && surf == g_egl_surf &&
+      surf != g_egl_bound_surf && egl_uses_guest_high_refresh())
+    eglSwapInterval(g_egl_dpy, 0);
   if (handle != g_egl_bound_handle && LUNARIA_ENV("LUNARIA_TRACE_EGL")) {
     static int n = 0;
     if (n++ < 64)
@@ -45019,6 +45028,15 @@ aaudio_write_retry:
         luna_overlay_present(g_fb_w, g_fb_h);
         luna_qfkey_capture_gl(g_fb_w, g_fb_h);
         maybe_dump_screenshot(g_guest_egl_swap_count - 1, true);
+        if (egl_uses_guest_high_refresh()) {
+          // Bound direct presentation even if the game submits a burst of frames.
+          using Clock = std::chrono::steady_clock;
+          static Clock::time_point next_present;
+          constexpr auto min_period = std::chrono::nanoseconds(
+              (1'000'000'000LL + LUNA_DISPLAY_MAX_HZ - 1) / LUNA_DISPLAY_MAX_HZ);
+          std::this_thread::sleep_until(next_present);
+          next_present = Clock::now() + min_period;
+        }
         ok = eglSwapBuffers(g_egl_dpy, g_egl_surf);
         gl_restore_texture_units();
       }
@@ -45094,7 +45112,8 @@ aaudio_write_retry:
   case SVC_EGL_SWAPINTERVAL: {
     g_guest_swap_interval = (int)(int32_t)r1 < 0 ? 0 : (int)(int32_t)r1;
     EGLBoolean ok = (g_egl_dpy != EGL_NO_DISPLAY)
-                    ? (luna_comp_active() ? EGL_TRUE : eglSwapInterval(g_egl_dpy, (EGLint)r1))
+                    ? (luna_comp_active() ? EGL_TRUE :
+                       eglSwapInterval(g_egl_dpy, egl_uses_guest_high_refresh() ? 0 : (EGLint)r1))
                     : EGL_FALSE;
     ret32((uint32_t)ok);
     break;

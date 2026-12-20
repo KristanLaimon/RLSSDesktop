@@ -20,7 +20,7 @@ Compila con `go build -o Sideswipe.exe ./cmd/sideswipe` y abre `Sideswipe.exe` d
 
 En Linux compila con `go build -o Sideswipe ./cmd/sideswipe` y pasa `-lunaria /ruta/al/ejecutable` si el runtime Linux está fuera de `lunaria/linux-x86_64`. Usa el APK de la raíz. El lanzador puede compilarse para ambos sistemas. El runtime y las bibliotecas de gráficos deben corresponder al sistema anfitrión.
 
-El objetivo de FPS admite valores de 30 a 180. El lanzador pasa la frecuencia seleccionada a Lunaria al abrir el juego. El display virtual, Choreographer y EGL comunican el mismo intervalo a Android. A 180 Hz, Sideswipe registró un periodo de 5,56 ms, aunque el renderizado medido siguió alrededor de 60 FPS. La resolución y el número de motores de traducción también se aplican al abrir el juego.
+El objetivo de FPS admite valores de 30 a 180, con 60 por defecto. El lanzador sincroniza el ajuste de Sideswipe con la frecuencia que Lunaria anuncia en el display virtual, Choreographer y EGL. Por encima de 60 FPS, la presentación directa de EGL usa un techo de 180 FPS con el reloj de Lunaria y el planificador usa turnos de 4 ms. En la arena del tutorial, con objetivo de 120, tamaño inicial de 640 × 360 y perfil Paralelo, una muestra de 2.500 cuadros promedió 112,7 FPS. El resultado superó los 100 FPS en 48 de 50 tandas. El ritmo depende de la escena, la resolución y los recursos del equipo.
 
 El menú **Resolución de renderizado** ofrece HD (1280×720) y Full HD (1920×1080), además de las opciones anteriores. El cambio se aplica al iniciar el juego. En Windows, la ventana se puede redimensionar y maximizar con los controles habituales. Sideswipe ajusta su resolución de renderizado al área interior de la ventana.
 

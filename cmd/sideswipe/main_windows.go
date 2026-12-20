@@ -301,10 +301,10 @@ func showSettings(window fyne.Window, prefs fyne.Preferences, l launcher) {
 			container.NewBorder(nil, nil, nil, scan, pads), padStatus, configurePad)),
 		widget.NewFormItem("", overlay),
 	)
-	author := widget.NewHyperlink("Creado por @KristanLaimon", &url.URL{
+	author := widget.NewHyperlink("Ported by @KristanLaimon", &url.URL{
 		Scheme: "https", Host: "github.com", Path: "/KristanLaimon",
 	})
-	clan := widget.NewHyperlink("Únete a KL! Kings of Logic (Whatsapp Clan)", &url.URL{
+	clan := widget.NewHyperlink("Join us in KL! (Kings of Logic, RLSS Clan) (Spanish/English Clan)", &url.URL{
 		Scheme: "https", Host: "www.kingsoflogic.site", Path: "/es",
 	})
 	clan.Alignment = fyne.TextAlignCenter

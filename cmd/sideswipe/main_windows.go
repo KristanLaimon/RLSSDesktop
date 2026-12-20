@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -295,6 +296,15 @@ func showSettings(window fyne.Window, prefs fyne.Preferences, l launcher) {
 			container.NewBorder(nil, nil, nil, scan, pads), padStatus, configurePad)),
 		widget.NewFormItem("", overlay),
 	)
-	window.SetContent(container.NewPadded(container.NewBorder(nil, container.NewVBox(status, play), nil, nil, container.NewVScroll(form))))
+	author := widget.NewHyperlink("Creado por @KristanLaimon", &url.URL{
+		Scheme: "https", Host: "github.com", Path: "/KristanLaimon",
+	})
+	author.Alignment = fyne.TextAlignCenter
+	clan := widget.NewHyperlink("Únete a KL! Kings of Logic (Whatsapp Clan)", &url.URL{
+		Scheme: "https", Host: "www.kingsoflogic.site", Path: "/es",
+	})
+	clan.Alignment = fyne.TextAlignCenter
+	footer := container.NewVBox(status, author, clan, play)
+	window.SetContent(container.NewPadded(container.NewBorder(nil, footer, nil, nil, container.NewVScroll(form))))
 	scan.OnTapped()
 }

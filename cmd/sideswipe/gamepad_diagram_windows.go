@@ -56,7 +56,7 @@ type gamepadDiagramLayout struct {
 	links  [len(gamepadControls)]*canvas.Line
 }
 
-func newGamepadDiagram(entries [len(gamepadControls)]*widget.Entry) *fyne.Container {
+func newGamepadDiagram(entries [len(gamepadControls)]*widget.Entry, language launcherLanguage) *fyne.Container {
 	photo := canvas.NewImageFromResource(fyne.NewStaticResource("control-xbox-white.jpg", xboxControllerPhoto))
 	photo.FillMode = canvas.ImageFillContain
 	diagram := &gamepadDiagramLayout{photo: photo}
@@ -67,14 +67,29 @@ func newGamepadDiagram(entries [len(gamepadControls)]*widget.Entry) *fyne.Contai
 		diagram.links[i] = link
 		objects = append(objects, link)
 	}
-	for i, control := range gamepadControls {
-		caption := canvas.NewText(control.label, theme.Color(theme.ColorNameForeground))
+	for i := range gamepadControls {
+		caption := canvas.NewText(gamepadControlLabel(i, language), theme.Color(theme.ColorNameForeground))
 		caption.TextStyle.Bold = true
 		field := container.NewVBox(caption, entries[i])
 		diagram.fields[i] = field
 		objects = append(objects, field)
 	}
 	return container.New(diagram, objects...)
+}
+
+func gamepadControlLabel(index int, language launcherLanguage) string {
+	control := gamepadControls[index]
+	switch control.name {
+	case "DPAD_UP":
+		return language.text("D-pad up", control.label)
+	case "DPAD_DOWN":
+		return language.text("D-pad down", control.label)
+	case "DPAD_LEFT":
+		return language.text("D-pad left", control.label)
+	case "DPAD_RIGHT":
+		return language.text("D-pad right", control.label)
+	}
+	return control.label
 }
 
 func (*gamepadDiagramLayout) MinSize([]fyne.CanvasObject) fyne.Size {

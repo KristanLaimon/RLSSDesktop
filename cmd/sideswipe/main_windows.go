@@ -55,7 +55,7 @@ func (l launcher) command(ctx context.Context, args ...string) *exec.Cmd {
 		"LUNARIA_CACHE_DIR="+filepath.Join(l.data, "cache", "packages"),
 		"LUNARIA_CONF="+filepath.Join(l.data, "lunaria.conf"),
 		"LUNARIA_GUEST_LIBC=0", "LUNARIA_A64_FASTMEM=1", "LUNARIA_SIDESWIPE_ASTC=1",
-		"LUNARIA_COMPOSITOR=0", "LUNARIA_LOCALE=es-MX", "LUNARIA_TIMER_1MS=1",
+		"LUNARIA_COMPOSITOR=0", "LUNARIA_TIMER_1MS=1",
 		"LUNARIA_EPIC_BROWSER=1", "LUNARIA_EPIC_RETURN=1", "LUNARIA_RESIZE_MODE=fit",
 		"LUNARIA_PROFILE_PROMPT=0")
 	return cmd
@@ -68,8 +68,8 @@ func (l launcher) gamepads() ([]string, map[string]string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	labels := []string{"Automático"}
-	slots := map[string]string{"Automático": ""}
+	var labels []string
+	slots := make(map[string]string)
 	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
 		fields := strings.SplitN(strings.TrimSuffix(line, "\r"), "\t", 3)
 		if len(fields) == 3 && fields[1] == "1" {
@@ -85,7 +85,7 @@ func main() {
 	application := app.NewWithID("")
 	window := application.NewWindow("RLSSDesk")
 	window.Resize(fyne.NewSize(890, 725))
-	window.SetContent(widget.NewLabel("Preparando Lunaria…"))
+	window.SetContent(widget.NewLabel("Preparing Lunaria…"))
 	go func() {
 		executable, err := os.Executable()
 		base := filepath.Join(filepath.Dir(executable), "RLSSDesk-data")
@@ -100,8 +100,10 @@ func main() {
 		}
 		fyne.Do(func() {
 			if err != nil {
-				window.SetContent(widget.NewLabel("No se pudo preparar Lunaria."))
-				dialog.ShowError(err, window)
+				window.SetContent(widget.NewLabel(preferences.Language.text("Could not prepare Lunaria.", "No se pudo preparar Lunaria.")))
+				message := dialog.NewError(err, window)
+				message.SetDismissText(preferences.Language.text("Close", "Cerrar"))
+				message.Show()
 				return
 			}
 			showSettings(window, preferencesPath, preferences, l)
@@ -111,6 +113,12 @@ func main() {
 }
 
 func showSettings(window fyne.Window, preferencesPath string, prefs launcherPreferences, l launcher) {
+	text := func(en, es string) string { return prefs.Language.text(en, es) }
+	showError := func(err error) {
+		message := dialog.NewError(err, window)
+		message.SetDismissText(text("Close", "Cerrar"))
+		message.Show()
+	}
 	executableDir := filepath.Dir(filepath.Dir(preferencesPath))
 	apk := prefs.APK
 	if apk != "" && filepath.IsLocal(apk) {
@@ -121,23 +129,26 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	var play *widget.Button
 	updateAPK := func() {
 		if apk == "" {
-			apkLabel.SetText("Selecciona el APK de Sideswipe")
+			apkLabel.SetText(text("Select the Sideswipe APK", "Selecciona el APK de Sideswipe"))
 			play.Disable()
 		} else {
 			apkLabel.SetText(filepath.Base(apk))
 			play.Enable()
 		}
 	}
-	browse := widget.NewButton("Elegir APK…", func() {
+	browse := widget.NewButton("", func() {
 		picker := dialog.NewFileOpen(func(file fyne.URIReadCloser, err error) {
 			if err != nil {
-				dialog.ShowError(err, window)
+				showError(err)
 			} else if file != nil {
 				apk = file.URI().Path()
 				_ = file.Close()
 				updateAPK()
 			}
 		}, window)
+		picker.SetTitleText(text("Choose a Sideswipe APK", "Elegir un APK de Sideswipe"))
+		picker.SetConfirmText(text("Open", "Abrir"))
+		picker.SetDismissText(text("Cancel", "Cancelar"))
 		picker.SetFilter(storage.NewExtensionFileFilter([]string{".apk", ".APK"}))
 		picker.Show()
 	})
@@ -146,7 +157,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	fps.Validator = func(value string) error {
 		n, err := strconv.Atoi(value)
 		if err != nil || n < 30 || n > 180 {
-			return fmt.Errorf("Introduce un valor entre 30 y 180 FPS")
+			return errors.New(text("Enter a value from 30 to 180 FPS", "Introduce un valor entre 30 y 180 FPS"))
 		}
 		return nil
 	}
@@ -157,22 +168,39 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	quality := widget.NewSelect(labels, nil)
 	quality.SetSelectedIndex(0)
 	quality.SetSelected(prefs.Quality)
-	performance := widget.NewSelect([]string{"Equilibrado", "Paralelo"}, nil)
+	performanceKeys := []string{"Equilibrado", "Paralelo"}
+	performance := widget.NewSelect(performanceKeys, nil)
 	performance.SetSelectedIndex(0)
 	performance.SetSelected(prefs.Performance)
-	overlay := widget.NewCheck("Mostrar contador de FPS", nil)
+	overlay := widget.NewCheck("", nil)
 	overlay.SetChecked(prefs.ShowFPS)
+	languageSelect := widget.NewSelect([]string{"English", "Español"}, nil)
+	languageSelect.SetSelected(text("English", "Español"))
 
-	pads := widget.NewSelect([]string{"Automático"}, nil)
-	pads.SetSelectedIndex(0)
-	slots := map[string]string{"Automático": ""}
+	pads := widget.NewSelect(nil, nil)
+	slots := make(map[string]string)
+	var detectedLabels []string
+	refreshPads := func() {
+		selected := pads.Selected
+		pads.SetOptions(append([]string{text("Automatic", "Automático")}, detectedLabels...))
+		pads.SetSelectedIndex(0)
+		if _, found := slots[selected]; found {
+			pads.SetSelected(selected)
+		}
+	}
 	closing := false
 	padStatus := widget.NewLabel("")
+	var padMessage [2]string
+	setPadStatus := func(en, es string) {
+		padMessage = [2]string{en, es}
+		padStatus.SetText(text(en, es))
+	}
 	status := widget.NewLabel("")
 	status.Wrapping = fyne.TextWrapWord
-	scan := widget.NewButton("Detectar mandos", nil)
-	configurePad := widget.NewButton("Configurar botones…", func() {
-		showGamepadMapping(window, prefs.GamepadMapping, pads.Selected, func(mapping string) error {
+	var failureLog string
+	scan := widget.NewButton("", nil)
+	configurePad := widget.NewButton("", func() {
+		showGamepadMapping(window, prefs.Language, prefs.GamepadMapping, pads.Selected, func(mapping string) error {
 			updated := prefs
 			updated.GamepadMapping = mapping
 			if err := updated.save(preferencesPath); err != nil {
@@ -184,8 +212,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	})
 	scan.OnTapped = func() {
 		scan.Disable()
-		padStatus.SetText("Buscando mandos…")
-		selected := pads.Selected
+		setPadStatus("Looking for controllers…", "Buscando mandos…")
 		go func() {
 			labels, detected, err := l.gamepads()
 			fyne.Do(func() {
@@ -194,17 +221,15 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				}
 				scan.Enable()
 				if err != nil {
-					padStatus.SetText("No se pudieron consultar los mandos")
+					setPadStatus("Could not detect controllers", "No se pudieron consultar los mandos")
 					return
 				}
-				slots = detected
-				pads.SetOptions(labels)
-				pads.SetSelectedIndex(0)
-				pads.SetSelected(selected)
-				if len(labels) == 1 {
-					padStatus.SetText("No hay mandos compatibles conectados")
+				detectedLabels, slots = labels, detected
+				refreshPads()
+				if len(labels) == 0 {
+					setPadStatus("No compatible controllers connected", "No hay mandos compatibles conectados")
 				} else {
-					padStatus.SetText("")
+					setPadStatus("", "")
 				}
 			})
 		}()
@@ -224,20 +249,23 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		window.SetCloseIntercept(nil)
 		window.Close()
 	})
-	play = widget.NewButton("Jugar", func() {
+	play = widget.NewButton("", func() {
 		if err := fps.Validate(); err != nil {
-			dialog.ShowError(err, window)
+			showError(err)
 			return
 		}
 		if !strings.EqualFold(filepath.Ext(apk), ".apk") || !filepath.IsAbs(apk) {
-			dialog.ShowError(fmt.Errorf("Selecciona un archivo APK de Sideswipe"), window)
+			showError(errors.New(text("Select a Sideswipe APK file", "Selecciona un archivo APK de Sideswipe")))
 			return
 		}
 		play.Disable()
 		browse.Disable()
-		status.SetText("Comprobando APK…")
+		languageSelect.Disable()
+		failureLog = ""
+		status.SetText(text("Checking APK…", "Comprobando APK…"))
 		appliedPath, appliedFPS, appliedOverlay := apk, fps.Text, overlay.Checked
-		appliedQuality, appliedPerformance := quality.Selected, performance.Selected
+		appliedLanguage := prefs.Language
+		appliedPerformance := performanceKeys[performance.SelectedIndex()]
 		size := renderSizes[quality.SelectedIndex()]
 		slot := slots[pads.Selected]
 		mapping := prefs.GamepadMapping
@@ -257,14 +285,14 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 			if checkErr == nil {
 				mods, modsErr = listLuaMods(filepath.Join(executableDir, "mods"))
 				gameLog, gameLogErr = os.CreateTemp(filepath.Dir(l.data), "lunaria-*.log")
-				matchLog = newSideswipeMatchLog(l.data)
+				matchLog = newSideswipeMatchLog(l.data, appliedLanguage)
 				if len(mods) != 0 && gameLogErr == nil {
 					session, modsErr = prepareLuaMods(mods, gameLog.Name(), requestedFPS)
 				}
 				if err := applySideswipeFrameLimit(l.data, requestedFPS); err != nil {
-					frameLimitErr = fmt.Errorf("No se pudo aplicar el objetivo de %d FPS: %w", requestedFPS, err)
+					frameLimitErr = fmt.Errorf(appliedLanguage.text("Could not apply the %d FPS target: %w", "No se pudo aplicar el objetivo de %d FPS: %w"), requestedFPS, err)
 				} else if session != nil {
-					session.logger.Printf("[FPS] Objetivo de %d FPS aplicado al perfil de Sideswipe", requestedFPS)
+					session.logger.Printf(appliedLanguage.text("[FPS] Applied the %d FPS target to the Sideswipe profile", "[FPS] Objetivo de %d FPS aplicado al perfil de Sideswipe"), requestedFPS)
 				}
 			}
 			fyne.Do(func() {
@@ -280,8 +308,9 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				if checkErr != nil {
 					status.SetText("")
 					browse.Enable()
+					languageSelect.Enable()
 					updateAPK()
-					dialog.ShowError(fmt.Errorf("No se pudo abrir el APK de Sideswipe.\n%s", strings.TrimSpace(string(output))), window)
+					showError(fmt.Errorf(text("Could not open the Sideswipe APK.\n%s", "No se pudo abrir el APK de Sideswipe.\n%s"), strings.TrimSpace(string(output))))
 					return
 				}
 				cmd := l.command(context.Background(), "--profile", "default", appliedPath)
@@ -294,6 +323,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 					showFPS = "1"
 				}
 				cmd.Env = append(cmd.Env, "LUNARIA_GAMEPAD_SLOT="+slot, "LUNARIA_REFRESH_HZ="+strconv.Itoa(requestedFPS),
+					"LUNARIA_LOCALE="+appliedLanguage.gameLocale(),
 					"LUNARIA_GAMEPAD_MAPPING="+mapping,
 					"LUNARIA_A64_ENGINES="+engines, "LUNARIA_SHOW_FPS="+showFPS, "LUNARIA_RLSSDESK_PRESENCE=1")
 				if requestedFPS > 60 && os.Getenv("LUNARIA_A64_SLICE_MS") == "" {
@@ -320,11 +350,12 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 					}
 					status.SetText("")
 					browse.Enable()
+					languageSelect.Enable()
 					updateAPK()
-					dialog.ShowError(fmt.Errorf("No se pudo iniciar Lunaria: %w", err), window)
+					showError(fmt.Errorf(text("Could not start Lunaria: %w", "No se pudo iniciar Lunaria: %w"), err))
 					return
 				}
-				status.SetText("Sideswipe en ejecución")
+				status.SetText(text("Sideswipe is running", "Sideswipe en ejecución"))
 				activityContext, cancelActivity := context.WithCancel(context.Background())
 				var matches chan sideswipeMatch
 				if session != nil {
@@ -338,18 +369,18 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				}
 				stopDiscord = finishPresence
 				if modsErr != nil {
-					dialog.ShowError(modsErr, window)
+					showError(modsErr)
 				}
 				prefs.APK = appliedPath
 				if relative, err := filepath.Rel(executableDir, appliedPath); err == nil && filepath.IsLocal(relative) {
 					prefs.APK = relative
 				}
-				prefs.Quality = appliedQuality
+				prefs.Quality = size.label
 				prefs.Performance = appliedPerformance
 				prefs.ShowFPS = appliedOverlay
 				prefs.FPS = requestedFPS
 				if err := prefs.save(preferencesPath); err != nil {
-					dialog.ShowError(err, window)
+					showError(err)
 				}
 				go func() {
 					err := cmd.Wait()
@@ -362,11 +393,13 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 						job = nil
 						stopDiscord = nil
 						browse.Enable()
+						languageSelect.Enable()
 						updateAPK()
 						if err == nil {
 							status.SetText("")
 						} else {
-							status.SetText("Lunaria terminó con un error. Registro: " + gameLog.Name())
+							failureLog = gameLog.Name()
+							status.SetText(text("Lunaria exited with an error. Log: ", "Lunaria terminó con un error. Registro: ") + failureLog)
 						}
 					})
 				}()
@@ -374,21 +407,27 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		}()
 	})
 	play.Importance = widget.HighImportance
-	updateAPK()
-
-	form := widget.NewForm(
-		widget.NewFormItem("APK", container.NewBorder(nil, nil, nil, browse, apkLabel)),
-		widget.NewFormItem("Objetivo de FPS", fps),
-		widget.NewFormItem("Resolución de renderizado", quality),
-		widget.NewFormItem("Motores de traducción", performance),
-		widget.NewFormItem("Mando", container.NewVBox(
-			container.NewBorder(nil, nil, nil, scan, pads), padStatus, configurePad)),
-		widget.NewFormItem("", overlay),
-	)
-	author := widget.NewHyperlink("Ported by @KristanLaimon", &url.URL{
+	fields := []struct {
+		en, es string
+		input  fyne.CanvasObject
+	}{
+		{"Language", "Idioma", languageSelect},
+		{"APK", "APK", container.NewBorder(nil, nil, nil, browse, apkLabel)},
+		{"FPS target", "Objetivo de FPS", fps},
+		{"Render resolution", "Resolución de renderizado", quality},
+		{"Translation engines", "Motores de traducción", performance},
+		{"Controller", "Mando", container.NewVBox(container.NewBorder(nil, nil, nil, scan, pads), padStatus, configurePad)},
+		{"", "", overlay},
+	}
+	items := make([]*widget.FormItem, len(fields))
+	for index, field := range fields {
+		items[index] = widget.NewFormItem(text(field.en, field.es), field.input)
+	}
+	form := widget.NewForm(items...)
+	author := widget.NewHyperlink("", &url.URL{
 		Scheme: "https", Host: "github.com", Path: "/KristanLaimon",
 	})
-	clan := widget.NewHyperlink("Join us in KL! (Kings of Logic, RLSS Clan) (Spanish/English Clan)", &url.URL{
+	clan := widget.NewHyperlink("", &url.URL{
 		Scheme: "https", Host: "www.kingsoflogic.site", Path: "/es",
 	})
 	clan.Alignment = fyne.TextAlignCenter
@@ -398,5 +437,49 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	authorCredit := container.NewCenter(container.NewHBox(fox, container.NewCenter(author)))
 	footer := container.NewVBox(status, authorCredit, clan, play)
 	window.SetContent(container.NewPadded(container.NewBorder(nil, footer, nil, nil, container.NewVScroll(form))))
+	applyLanguage := func() {
+		for index, field := range fields {
+			items[index].Text = text(field.en, field.es)
+		}
+		qualityIndex, performanceIndex := quality.SelectedIndex(), performance.SelectedIndex()
+		labels[0] = text("Default", "Predeterminada")
+		quality.SetOptions(labels)
+		quality.SetSelectedIndex(qualityIndex)
+		performance.SetOptions([]string{text("Balanced", "Equilibrado"), text("Parallel", "Paralelo")})
+		performance.SetSelectedIndex(performanceIndex)
+		browse.SetText(text("Choose APK…", "Elegir APK…"))
+		play.SetText(text("Play", "Jugar"))
+		scan.SetText(text("Detect controllers", "Detectar mandos"))
+		configurePad.SetText(text("Configure buttons…", "Configurar botones…"))
+		overlay.SetText(text("Show FPS counter", "Mostrar contador de FPS"))
+		padStatus.SetText(text(padMessage[0], padMessage[1]))
+		if failureLog != "" {
+			status.SetText(text("Lunaria exited with an error. Log: ", "Lunaria terminó con un error. Registro: ") + failureLog)
+		}
+		author.SetText(text("Ported by @KristanLaimon", "Portado por @KristanLaimon"))
+		clan.SetText(text("Join us in KL! (Kings of Logic, RLSS Clan) (Spanish/English Clan)", "¡Únete a KL! (Kings of Logic, clan de RLSS) (español e inglés)"))
+		form.Refresh()
+		refreshPads()
+		updateAPK()
+	}
+	languageSelect.OnChanged = func(selected string) {
+		language := english
+		if selected == "Español" {
+			language = spanish
+		}
+		if language == prefs.Language {
+			return
+		}
+		updated := prefs
+		updated.Language = language
+		if err := updated.save(preferencesPath); err != nil {
+			languageSelect.SetSelected(text("English", "Español"))
+			showError(err)
+			return
+		}
+		prefs = updated
+		applyLanguage()
+	}
+	applyLanguage()
 	scan.OnTapped()
 }

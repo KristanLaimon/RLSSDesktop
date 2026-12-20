@@ -14,7 +14,10 @@ runtime files, excluding the game's APK and local game data.
 
 Open `RLSSDesk.exe` and select your Rocket League Sideswipe ARM64 APK. Set the
 FPS, resolution, performance profile and controller in the Fyne window, then
-click **Jugar**. Closing RLSSDesk ends Lunaria. RLSSDesk creates
+click **Play**. English is the default. Choose **English** or **Español** under
+**Language** to update the launcher immediately. The saved choice applies to
+Sideswipe and Discord activity the next time you start the game.
+Closing RLSSDesk ends Lunaria. RLSSDesk creates
 `RLSSDesk-data` beside the executable, regardless of where it is launched from:
 
 - `runtime/` holds the bundled Lunaria runtime, unpacked once per version.
@@ -32,19 +35,19 @@ folder from `%LOCALAPPDATA%\RLSSDesk` and `preferences.json` from
 `%USERPROFILE%\AppData\Roaming\fyne\rlssdesk` into `RLSSDesk-data`. Copy any
 old `lunaria-*.log` files there if you want to keep them with the installation.
 
-Open **Configurar botones…** under **Mando** to remap the controller used by
+Open **Configure buttons…** under **Controller** to remap the controller used by
 Sideswipe. The Xbox controller image shows which button each field controls.
 Each field names the in-game output and accepts one or more physical
 sources separated by commas. For example, set **B** to `Y, RT` to let either
 physical input press B. Empty fields keep their original behavior. The menu
 saves one mapping and applies it to the selected or automatically detected
-controller the next time you click **Jugar**. Lunaria remaps GLFW input
+controller the next time you click **Play**. Lunaria remaps GLFW input
 internally, so ViGEmBus is unnecessary.
 
 ## Lua mods
 
 RLSSDesk loads `.lua` files from `mods/` beside `RLSSDesk.exe` when you click
-**Jugar**. The portable build installs [the render statistics example](mods/stats.lua)
+**Play**. The portable build installs [the render statistics example](mods/stats.lua)
 in `dist/mods/`. On upgrade it moves `fps.lua` to `stats.lua` if that name is
 available. Move or rename a script so it no longer ends in `.lua` to disable it
 for the next run.
@@ -56,8 +59,8 @@ the session's `RLSSDesk-data/lunaria-*.mods.log`. Each script has its own Lua
 5.1 environment with the base, string, table and math functions. A callback
 that errors or times out is disabled for that session.
 
-**Objetivo de FPS** defaults to 60 and accepts 30–180. The launcher applies it
-to Sideswipe and Lunaria's virtual display when you click **Jugar**. On the
+**FPS target** defaults to 60 and accepts 30–180. The launcher applies it
+to Sideswipe and Lunaria's virtual display when you click **Play**. On the
 direct rendering path, targets above 60 can render independently of the
 monitor's refresh rate. The statistics mod reports measured frame rates, which
 depend on the scene, resolution and hardware. Use the 640 × 360 render size to reduce

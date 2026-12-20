@@ -9,16 +9,17 @@ import (
 )
 
 type launcherPreferences struct {
-	APK            string `json:"apk"`
-	FPS            int    `json:"fps"`
-	Quality        string `json:"quality"`
-	Performance    string `json:"performance"`
-	ShowFPS        bool   `json:"show-fps"`
-	GamepadMapping string `json:"gamepad-mapping"`
+	APK            string           `json:"apk"`
+	Language       launcherLanguage `json:"language"`
+	FPS            int              `json:"fps"`
+	Quality        string           `json:"quality"`
+	Performance    string           `json:"performance"`
+	ShowFPS        bool             `json:"show-fps"`
+	GamepadMapping string           `json:"gamepad-mapping"`
 }
 
 func loadLauncherPreferences(path string) (launcherPreferences, error) {
-	prefs := launcherPreferences{FPS: 60, ShowFPS: true}
+	prefs := launcherPreferences{Language: english, FPS: 60, ShowFPS: true}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return prefs, nil
@@ -26,8 +27,11 @@ func loadLauncherPreferences(path string) (launcherPreferences, error) {
 	if err == nil {
 		err = json.Unmarshal(data, &prefs)
 	}
+	if prefs.Language != spanish {
+		prefs.Language = english
+	}
 	if err != nil {
-		return prefs, fmt.Errorf("No se pudo leer la configuración %s: %w", path, err)
+		return prefs, fmt.Errorf(prefs.Language.text("Could not read the settings at %s: %w", "No se pudo leer la configuración %s: %w"), path, err)
 	}
 	return prefs, nil
 }
@@ -35,7 +39,7 @@ func loadLauncherPreferences(path string) (launcherPreferences, error) {
 func (prefs launcherPreferences) save(path string) error {
 	err := prefs.write(path)
 	if err != nil {
-		return fmt.Errorf("No se pudo guardar la configuración %s: %w", path, err)
+		return fmt.Errorf(prefs.Language.text("Could not save the settings at %s: %w", "No se pudo guardar la configuración %s: %w"), path, err)
 	}
 	return nil
 }

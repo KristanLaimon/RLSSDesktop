@@ -72,7 +72,7 @@ func startDiscordPresence(ctx context.Context, matchLog *sideswipeMatchLog, matc
 			if match.state == "menu" && len(matchLog.menuWidgets) > 0 {
 				match.state = matchLog.menuWidgets[len(matchLog.menuWidgets)-1].state
 			}
-			activity := discordActivityForMatch(match, now)
+			activity := discordActivityForMatch(match, now, matchLog.language)
 			if !now.Before(retryAfter) && (conn == nil || activity != sent || now.Sub(lastSent) >= 15*time.Second) {
 				connecting := conn == nil
 				var err error
@@ -93,10 +93,10 @@ func startDiscordPresence(ctx context.Context, matchLog *sideswipeMatchLog, matc
 					retryAfter = now.Add(15 * time.Second)
 				} else {
 					if connecting {
-						logger.Print("Rich Presence conectado")
+						logger.Print(matchLog.language.text("Rich Presence connected", "Rich Presence conectado"))
 					}
 					if activity.Details != sent.Details {
-						logger.Printf("Actividad: %s", activity.Details)
+						logger.Printf("%s: %s", matchLog.language.text("Activity", "Actividad"), activity.Details)
 					}
 					sent, lastSent = activity, now
 				}
@@ -111,28 +111,28 @@ func startDiscordPresence(ctx context.Context, matchLog *sideswipeMatchLog, matc
 	return stopped
 }
 
-func discordActivityForMatch(match sideswipeMatch, now time.Time) discordActivity {
-	activity := discordActivity{Details: "Iniciando Sideswipe"}
+func discordActivityForMatch(match sideswipeMatch, now time.Time, language launcherLanguage) discordActivity {
+	activity := discordActivity{Details: language.text("Starting Sideswipe", "Iniciando Sideswipe")}
 	switch match.state {
 	case "menu":
-		activity.Details = "En el menú"
+		activity.Details = language.text("In the menu", "En el menú")
 	case "garage":
-		activity.Details = "Modifying car"
+		activity.Details = language.text("Modifying car", "Personalizando el coche")
 	case "store":
-		activity.Details = "In the store"
+		activity.Details = language.text("In the store", "En la tienda")
 	case "season_pass":
-		activity.Details = "In the season pass"
+		activity.Details = language.text("In the season pass", "En el pase de temporada")
 	case "training":
-		activity.Details = "En entrenamiento"
+		activity.Details = language.text("In training", "En entrenamiento")
 	case "loading":
-		activity.Details, activity.State = "Cargando partida", match.mode
+		activity.Details, activity.State = language.text("Loading match", "Cargando partida"), match.mode
 	case "in_match":
-		activity.Details, activity.State = "En partida", match.mode
+		activity.Details, activity.State = language.text("In a match", "En partida"), match.mode
 		if match.score != "" {
 			activity.State += " · " + match.score
 		}
 		if match.overtime {
-			activity.State += " · Tiempo adicional"
+			activity.State += " · " + language.text("Overtime", "Tiempo adicional")
 		}
 		if match.ends.After(now) {
 			activity.EndTimestamp = match.ends.Unix()

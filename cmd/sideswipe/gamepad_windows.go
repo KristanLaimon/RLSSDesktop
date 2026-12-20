@@ -10,7 +10,8 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
-func showGamepadMapping(window fyne.Window, mapping, selected string, saveMapping func(string) error) {
+func showGamepadMapping(window fyne.Window, language launcherLanguage, mapping, selected string, saveMapping func(string) error) {
+	text := language.text
 	saved := make(map[string]string)
 	for _, assignment := range strings.Split(mapping, ";") {
 		if output, sources, ok := strings.Cut(assignment, "="); ok {
@@ -25,22 +26,25 @@ func showGamepadMapping(window fyne.Window, mapping, selected string, saveMappin
 		entries[i] = entry
 	}
 
-	controller := widget.NewLabel("Mando · " + selected)
+	controller := widget.NewLabel(text("Controller · ", "Mando · ") + selected)
 	controller.Wrapping = fyne.TextWrapWord
-	instructions := widget.NewLabel("Escribe los botones físicos que activan cada salida (por ejemplo, Y, RT). Un campo vacío conserva el botón original. Los cambios se aplican al iniciar el juego.")
+	instructions := widget.NewLabel(text(
+		"Enter the physical buttons that trigger each output (for example, Y, RT). Leave a field blank to keep the original button. Changes apply the next time you start the game.",
+		"Escribe los botones físicos que activan cada salida (por ejemplo, Y, RT). Un campo vacío conserva el botón original. Los cambios se aplican al iniciar el juego.",
+	))
 	instructions.Wrapping = fyne.TextWrapWord
 	feedback := widget.NewLabel("")
 	feedback.Wrapping = fyne.TextWrapWord
 	feedback.Hide()
-	diagram := container.NewScroll(newGamepadDiagram(entries))
-	editor := dialog.NewCustomWithoutButtons("Configurar botones",
+	diagram := container.NewScroll(newGamepadDiagram(entries, language))
+	editor := dialog.NewCustomWithoutButtons(text("Configure buttons", "Configurar botones"),
 		container.NewBorder(container.NewVBox(controller, instructions), feedback, nil, nil, diagram), window)
-	save := widget.NewButton("Guardar", func() {
+	save := widget.NewButton(text("Save", "Guardar"), func() {
 		var assignments []string
 		for i, entry := range entries {
-			sources, err := normalizeGamepadSources(entry.Text)
+			sources, err := normalizeGamepadSources(entry.Text, language)
 			if err != nil {
-				feedback.SetText(gamepadControls[i].label + " · " + err.Error())
+				feedback.SetText(gamepadControlLabel(i, language) + " · " + err.Error())
 				feedback.Show()
 				window.Canvas().Focus(entry)
 				return
@@ -58,20 +62,20 @@ func showGamepadMapping(window fyne.Window, mapping, selected string, saveMappin
 	})
 	save.Importance = widget.HighImportance
 	editor.SetButtons([]fyne.CanvasObject{
-		widget.NewButton("Restablecer", func() {
+		widget.NewButton(text("Reset", "Restablecer"), func() {
 			for _, entry := range entries {
 				entry.SetText("")
 			}
 			feedback.Hide()
 		}),
-		widget.NewButton("Cancelar", editor.Hide),
+		widget.NewButton(text("Cancel", "Cancelar"), editor.Hide),
 		save,
 	})
 	editor.Resize(window.Canvas().Size().Subtract(fyne.NewSize(32, 32)))
 	editor.Show()
 }
 
-func normalizeGamepadSources(value string) (string, error) {
+func normalizeGamepadSources(value string, language launcherLanguage) (string, error) {
 	if strings.TrimSpace(value) == "" {
 		return "", nil
 	}
@@ -86,7 +90,7 @@ func normalizeGamepadSources(value string) (string, error) {
 			}
 		}
 		if !found {
-			return "", fmt.Errorf("botón físico inválido %q", source)
+			return "", fmt.Errorf(language.text("invalid physical button %q", "botón físico inválido %q"), source)
 		}
 		sources[i] = name
 	}

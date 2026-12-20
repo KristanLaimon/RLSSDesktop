@@ -67,42 +67,42 @@ func TestDiscordActivityRPC(t *testing.T) {
 
 func TestDiscordPresenceUsesLocalMatchClock(t *testing.T) {
 	start := time.Unix(1700000000, 0)
-	game := newSideswipeMatchLog(t.TempDir())
+	game := newSideswipeMatchLog(t.TempDir(), spanish)
 	game.observe("LogLoad: LoadMap: 192.0.2.1:9027/Game/RL2D/Maps/Arenas/Stadium?SessionID=test?game=BP_Soccar_C", start)
 	game.observe("LogPlayerController_RL: Warning: Map intro finished", start)
 	friendUpdate := "LogOnline: OSS: EOSSDK-LogEOSPresence: Received presence update. LocalUserId=[local] PresenceUserId=[friend] RichText=[Doubles 1:1 [1:14 remaining]]"
 	game.observe(friendUpdate, start)
-	if activity := discordActivityForMatch(game.match, start); activity.EndTimestamp != 0 || activity.State != "Fútbol en línea" {
+	if activity := discordActivityForMatch(game.match, start, spanish); activity.EndTimestamp != 0 || activity.State != "Fútbol en línea" {
 		t.Fatalf("the intro and friends must not start a timer: %+v", activity)
 	}
 	const localUpdate = "LogOnline: OSS: EOSSDK-LogEOSPresence: Updating Presence to Online. LocalUserId=[local] RichText="
 	now := start.Add(time.Minute)
 	game.observe(localUpdate+"[Dobles 2:1 [1:19 quedan]]", now)
-	if activity := discordActivityForMatch(game.match, now); activity.EndTimestamp != now.Unix()+79 || activity.State != "Dobles · 2:1" {
+	if activity := discordActivityForMatch(game.match, now, spanish); activity.EndTimestamp != now.Unix()+79 || activity.State != "Dobles · 2:1" {
 		t.Fatalf("unexpected local scoreboard: %+v", activity)
 	}
-	if activity := discordActivityForMatch(game.match, now.Add(80*time.Second)); activity.EndTimestamp != 0 {
+	if activity := discordActivityForMatch(game.match, now.Add(80*time.Second), spanish); activity.EndTimestamp != 0 {
 		t.Fatalf("stale countdown: %+v", activity)
 	}
 	game.observeRuntime("[rlssdesk-clock-v1] ready", now)
 	game.observeRuntime("[rlssdesk-clock-v1] Dobles 2:2 [0:18 quedan]", now)
-	if activity := discordActivityForMatch(game.match, now); activity.EndTimestamp != now.Unix()+18 {
+	if activity := discordActivityForMatch(game.match, now, spanish); activity.EndTimestamp != now.Unix()+18 {
 		t.Fatalf("unexpected clock from the native hook: %+v", activity)
 	}
 	game.observeRuntime("[rlssdesk-clock-v1] Dobles 2:2 [Tiempo adicional]", now)
 	game.observe(localUpdate+"[Dobles 2:1 [1:19 quedan]]", now)
-	if activity := discordActivityForMatch(game.match, now); activity.EndTimestamp != 0 || activity.State != "Dobles · 2:2 · Tiempo adicional" {
+	if activity := discordActivityForMatch(game.match, now, spanish); activity.EndTimestamp != 0 || activity.State != "Dobles · 2:2 · Tiempo adicional" {
 		t.Fatalf("unexpected overtime: %+v", activity)
 	}
 	game.observe("LogNet: World NetDriver shutdown IpNetDriver_1 [GameNetDriver]", now)
 	game.observeRuntime("[rlssdesk-clock-v1] Dobles 2:2 [0:00 quedan]", now)
-	if activity := discordActivityForMatch(game.match, now); activity.Details != "En el menú" || activity.State != "" || activity.EndTimestamp != 0 {
+	if activity := discordActivityForMatch(game.match, now, spanish); activity.Details != "En el menú" || activity.State != "" || activity.EndTimestamp != 0 {
 		t.Fatalf("a late scoreboard must not resurrect the match: %+v", activity)
 	}
 }
 
 func TestDiscordPresenceTracksWidgetLifecycle(t *testing.T) {
-	game := newSideswipeMatchLog(t.TempDir())
+	game := newSideswipeMatchLog(t.TempDir(), english)
 	for _, transition := range []struct{ event, screen string }{
 		{"+ 10 garage", "garage"},
 		{"+ 11 garage", "garage"},
@@ -127,12 +127,33 @@ func TestDiscordPresenceTracksWidgetLifecycle(t *testing.T) {
 }
 
 func TestDiscordPresenceMenuActivities(t *testing.T) {
-	for state, details := range map[string]string{
-		"menu": "En el menú", "garage": "Modifying car", "store": "In the store", "season_pass": "In the season pass",
+	for _, test := range []struct{ state, en, es string }{
+		{"menu", "In the menu", "En el menú"},
+		{"garage", "Modifying car", "Personalizando el coche"},
+		{"store", "In the store", "En la tienda"},
+		{"season_pass", "In the season pass", "En el pase de temporada"},
+		{"training", "In training", "En entrenamiento"},
+		{"loading", "Loading match", "Cargando partida"},
+		{"starting", "Starting Sideswipe", "Iniciando Sideswipe"},
 	} {
-		activity := discordActivityForMatch(sideswipeMatch{state: state}, time.Now())
-		if activity.Details != details || activity.EndTimestamp != 0 {
-			t.Errorf("%s: %+v", state, activity)
+		for _, language := range []launcherLanguage{english, spanish} {
+			activity := discordActivityForMatch(sideswipeMatch{state: test.state}, time.Now(), language)
+			if activity.Details != language.text(test.en, test.es) || activity.EndTimestamp != 0 {
+				t.Errorf("%s in %s: %+v", test.state, language, activity)
+			}
 		}
+	}
+}
+
+func TestEnglishPresenceUsesEnglishGameMode(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	game := newSideswipeMatchLog(t.TempDir(), english)
+	game.observe("LogLoad: LoadMap: 192.0.2.1:9027/Game/RL2D/Maps/Arenas/Stadium?SessionID=test?game=BP_Hoops_C", now)
+	if activity := discordActivityForMatch(game.match, now, english); activity.Details != "Loading match" || activity.State != "Hoops" {
+		t.Fatalf("unexpected English loading activity: %+v", activity)
+	}
+	game.observeRuntime("[rlssdesk-clock-v1] Doubles 2:2 [Overtime]", now)
+	if activity := discordActivityForMatch(game.match, now, english); activity.Details != "In a match" || activity.State != "Doubles · 2:2 · Overtime" {
+		t.Fatalf("unexpected English match activity: %+v", activity)
 	}
 }

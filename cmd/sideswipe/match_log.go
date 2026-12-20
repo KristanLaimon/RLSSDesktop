@@ -17,6 +17,7 @@ const sideswipeUESaved = "UE4Game/RL2D/RL2D/Saved"
 
 type sideswipeMatch struct {
 	state, mode, score string
+	online             bool
 	overtime           bool
 	ends               time.Time
 }
@@ -28,6 +29,7 @@ var sideswipeClock = regexp.MustCompile(`^(\d{1,2}):([0-5]\d)(?: |$)`)
 type sideswipeMatchLog struct {
 	game          sideswipeLogTail
 	runtime       sideswipeLogTail
+	language      launcherLanguage
 	playlistNames map[string]string
 	match         sideswipeMatch
 	menuWidgets   []sideswipeMenuWidget
@@ -45,11 +47,11 @@ type sideswipeLogTail struct {
 	offset int64
 }
 
-func newSideswipeMatchLog(data string) *sideswipeMatchLog {
+func newSideswipeMatchLog(data string, language launcherLanguage) *sideswipeMatchLog {
 	path := filepath.Join(data, sideswipeSaved, "external/files", sideswipeUESaved, "Logs/RL2D.log")
 	log := &sideswipeMatchLog{
 		game: sideswipeLogTail{path: path}, playlistNames: make(map[string]string),
-		match: sideswipeMatch{state: "starting"},
+		match: sideswipeMatch{state: "starting"}, language: language,
 	}
 	if file, err := os.Open(path); err == nil {
 		if info, err := file.Stat(); err == nil {
@@ -124,21 +126,22 @@ func (log *sideswipeMatchLog) observe(line string, now time.Time) {
 		case strings.Contains(mapURL, "/Maps/Tutorials/"):
 			log.match.state = "training"
 		case strings.Contains(mapURL, "/Maps/Arenas/"):
-			log.match = sideswipeMatch{state: "loading", mode: "Partida local"}
+			log.match = sideswipeMatch{state: "loading", mode: log.language.text("Local match", "Partida local")}
 			if !strings.HasPrefix(mapURL, "/") && strings.Contains(mapURL, "?SessionID=") {
-				log.match.mode = "Partida en línea"
+				log.match.online = true
+				log.match.mode = log.language.text("Online match", "Partida en línea")
 				if _, game, found := strings.Cut(mapURL, "?game="); found {
 					switch {
 					case strings.Contains(game, "Heatseeker"):
 						log.match.mode = "Heatseeker"
 					case strings.Contains(game, "Hoops"):
-						log.match.mode = "Aros"
+						log.match.mode = log.language.text("Hoops", "Aros")
 					case strings.Contains(game, "Volleyball"):
-						log.match.mode = "Voleibol"
+						log.match.mode = log.language.text("Volleyball", "Voleibol")
 					case strings.Contains(game, "Squash"):
 						log.match.mode = "Squash"
 					case strings.Contains(game, "Soccar"):
-						log.match.mode = "Fútbol en línea"
+						log.match.mode = log.language.text("Online Soccar", "Fútbol en línea")
 					}
 				}
 			}
@@ -146,7 +149,7 @@ func (log *sideswipeMatchLog) observe(line string, now time.Time) {
 		return
 	}
 	if _, id, ok := strings.Cut(line, "LogGameModeBase_RL: Using playlist "); ok && log.match.state == "loading" {
-		if id == "9" && log.match.mode == "Partida local" {
+		if id == "9" && !log.match.online {
 			log.match = sideswipeMatch{state: "training"}
 		} else if name := log.playlistNames[id]; name != "" {
 			log.match.mode = name

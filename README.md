@@ -14,8 +14,23 @@ runtime files, excluding the game's APK and local game data.
 
 Open `RLSSDesk.exe` and select your Rocket League Sideswipe ARM64 APK. Set the
 FPS, resolution, performance profile and controller in the Fyne window, then
-click **Jugar**. Closing RLSSDesk ends Lunaria. The bundled runtime is unpacked
-on first launch to `%LOCALAPPDATA%\RLSSDesk`. Game data and logs are kept there.
+click **Jugar**. Closing RLSSDesk ends Lunaria. RLSSDesk creates
+`RLSSDesk-data` beside the executable, regardless of where it is launched from:
+
+- `runtime/` holds the bundled Lunaria runtime, unpacked once per version.
+- `game/` holds game profiles, settings, and the extracted APK cache under
+  `cache/packages/`.
+- `preferences.json` holds launcher settings, including controller mappings.
+- `lunaria-*.log` contains the logs from each game launch.
+
+Move the executable and `RLSSDesk-data` together. Keep the APK beside the EXE
+or in one of its subfolders so its saved path moves with the installation.
+Lunaria may rebuild the extracted APK cache when the APK path changes.
+
+To bring over data from an older release, close RLSSDesk and copy the `game`
+folder from `%LOCALAPPDATA%\RLSSDesk` and `preferences.json` from
+`%USERPROFILE%\AppData\Roaming\fyne\rlssdesk` into `RLSSDesk-data`. Copy any
+old `lunaria-*.log` files there if you want to keep them with the installation.
 
 Open **Configurar botones…** under **Mando** to remap the controller used by
 Sideswipe. The Xbox controller image shows which button each field controls.

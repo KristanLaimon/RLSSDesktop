@@ -8,6 +8,7 @@ PROMPT.md
 /gnurx-compat/
 /lunaria/
 /dist/
+RLSSDesk-data/
 /cmd/sideswipe/payload/runtime.zip
 /cmd/sideswipe/payload/.runtime-*.tmp
 /msys64/

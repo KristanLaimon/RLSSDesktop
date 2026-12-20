@@ -50,6 +50,7 @@ func (l launcher) command(ctx context.Context, args ...string) *exec.Cmd {
 	cmd.Env = append(cmd.Environ(),
 		"SSL_CERT_FILE="+filepath.Join(l.runtime, "cert.pem"),
 		"LUNARIA_DATA_ROOT="+l.data,
+		"LUNARIA_CACHE_DIR="+filepath.Join(l.data, "cache", "packages"),
 		"LUNARIA_CONF="+filepath.Join(l.data, "lunaria.conf"),
 		"LUNARIA_GUEST_LIBC=0", "LUNARIA_A64_FASTMEM=1", "LUNARIA_SIDESWIPE_ASTC=1",
 		"LUNARIA_COMPOSITOR=0", "LUNARIA_LOCALE=es-MX", "LUNARIA_TIMER_1MS=1",
@@ -79,16 +80,20 @@ func (l launcher) gamepads() ([]string, map[string]string, error) {
 }
 
 func main() {
-	application := app.NewWithID("rlssdesk")
+	application := app.NewWithID("")
 	window := application.NewWindow("RLSSDesk")
 	window.Resize(fyne.NewSize(890, 725))
 	window.SetContent(widget.NewLabel("Preparando Lunaria…"))
 	go func() {
-		cache, err := os.UserCacheDir()
-		var l launcher
+		executable, err := os.Executable()
+		base := filepath.Join(filepath.Dir(executable), "RLSSDesk-data")
+		preferencesPath := filepath.Join(base, "preferences.json")
+		var preferences launcherPreferences
+		l := launcher{data: filepath.Join(base, "game")}
 		if err == nil {
-			base := filepath.Join(cache, "RLSSDesk")
-			l.data = filepath.Join(base, "game")
+			preferences, err = loadLauncherPreferences(preferencesPath)
+		}
+		if err == nil {
 			l.runtime, err = prepareRuntime(filepath.Join(base, "runtime"))
 		}
 		fyne.Do(func() {
@@ -97,14 +102,18 @@ func main() {
 				dialog.ShowError(err, window)
 				return
 			}
-			showSettings(window, application.Preferences(), l)
+			showSettings(window, preferencesPath, preferences, l)
 		})
 	}()
 	window.ShowAndRun()
 }
 
-func showSettings(window fyne.Window, prefs fyne.Preferences, l launcher) {
-	apk := prefs.String("apk")
+func showSettings(window fyne.Window, preferencesPath string, prefs launcherPreferences, l launcher) {
+	executableDir := filepath.Dir(filepath.Dir(preferencesPath))
+	apk := prefs.APK
+	if apk != "" && filepath.IsLocal(apk) {
+		apk = filepath.Join(executableDir, apk)
+	}
 	apkLabel := widget.NewLabel("")
 	apkLabel.Truncation = fyne.TextTruncateEllipsis
 	var play *widget.Button
@@ -131,7 +140,7 @@ func showSettings(window fyne.Window, prefs fyne.Preferences, l launcher) {
 		picker.Show()
 	})
 	fps := widget.NewEntry()
-	fps.SetText(strconv.Itoa(prefs.IntWithFallback("fps", 60)))
+	fps.SetText(strconv.Itoa(prefs.FPS))
 	fps.Validator = func(value string) error {
 		n, err := strconv.Atoi(value)
 		if err != nil || n < 30 || n > 180 {
@@ -145,12 +154,12 @@ func showSettings(window fyne.Window, prefs fyne.Preferences, l launcher) {
 	}
 	quality := widget.NewSelect(labels, nil)
 	quality.SetSelectedIndex(0)
-	quality.SetSelected(prefs.String("quality"))
+	quality.SetSelected(prefs.Quality)
 	performance := widget.NewSelect([]string{"Equilibrado", "Paralelo"}, nil)
 	performance.SetSelectedIndex(0)
-	performance.SetSelected(prefs.String("performance"))
+	performance.SetSelected(prefs.Performance)
 	overlay := widget.NewCheck("Mostrar contador de FPS", nil)
-	overlay.SetChecked(prefs.BoolWithFallback("show-fps", true))
+	overlay.SetChecked(prefs.ShowFPS)
 
 	pads := widget.NewSelect([]string{"Automático"}, nil)
 	pads.SetSelectedIndex(0)
@@ -161,7 +170,15 @@ func showSettings(window fyne.Window, prefs fyne.Preferences, l launcher) {
 	status.Wrapping = fyne.TextWrapWord
 	scan := widget.NewButton("Detectar mandos", nil)
 	configurePad := widget.NewButton("Configurar botones…", func() {
-		showGamepadMapping(window, prefs, pads.Selected)
+		showGamepadMapping(window, prefs.GamepadMapping, pads.Selected, func(mapping string) error {
+			updated := prefs
+			updated.GamepadMapping = mapping
+			if err := updated.save(preferencesPath); err != nil {
+				return err
+			}
+			prefs = updated
+			return nil
+		})
 	})
 	scan.OnTapped = func() {
 		scan.Disable()
@@ -217,7 +234,7 @@ func showSettings(window fyne.Window, prefs fyne.Preferences, l launcher) {
 		appliedQuality, appliedPerformance := quality.Selected, performance.Selected
 		size := renderSizes[quality.SelectedIndex()]
 		slot := slots[pads.Selected]
-		mapping := prefs.String(gamepadMappingPreference)
+		mapping := prefs.GamepadMapping
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			check := l.command(ctx, "--check-apk", appliedPath)
@@ -263,12 +280,17 @@ func showSettings(window fyne.Window, prefs fyne.Preferences, l launcher) {
 					return
 				}
 				status.SetText("Sideswipe en ejecución")
-				prefs.SetString("apk", appliedPath)
-				prefs.SetString("quality", appliedQuality)
-				prefs.SetString("performance", appliedPerformance)
-				prefs.SetBool("show-fps", appliedOverlay)
-				n, _ := strconv.Atoi(appliedFPS)
-				prefs.SetInt("fps", n)
+				prefs.APK = appliedPath
+				if relative, err := filepath.Rel(executableDir, appliedPath); err == nil && filepath.IsLocal(relative) {
+					prefs.APK = relative
+				}
+				prefs.Quality = appliedQuality
+				prefs.Performance = appliedPerformance
+				prefs.ShowFPS = appliedOverlay
+				prefs.FPS, _ = strconv.Atoi(appliedFPS)
+				if err := prefs.save(preferencesPath); err != nil {
+					dialog.ShowError(err, window)
+				}
 				go func() {
 					err := cmd.Wait()
 					fyne.Do(func() {

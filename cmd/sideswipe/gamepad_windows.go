@@ -10,11 +10,9 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
-const gamepadMappingPreference = "gamepad-mapping"
-
-func showGamepadMapping(window fyne.Window, prefs fyne.Preferences, selected string) {
+func showGamepadMapping(window fyne.Window, mapping, selected string, saveMapping func(string) error) {
 	saved := make(map[string]string)
-	for _, assignment := range strings.Split(prefs.String(gamepadMappingPreference), ";") {
+	for _, assignment := range strings.Split(mapping, ";") {
 		if output, sources, ok := strings.Cut(assignment, "="); ok {
 			saved[output] = sources
 		}
@@ -51,7 +49,11 @@ func showGamepadMapping(window fyne.Window, prefs fyne.Preferences, selected str
 				assignments = append(assignments, gamepadControls[i].name+"="+sources)
 			}
 		}
-		prefs.SetString(gamepadMappingPreference, strings.Join(assignments, ";"))
+		if err := saveMapping(strings.Join(assignments, ";")); err != nil {
+			feedback.SetText(err.Error())
+			feedback.Show()
+			return
+		}
 		editor.Hide()
 	})
 	save.Importance = widget.HighImportance

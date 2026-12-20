@@ -1,0 +1,55 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+type launcherPreferences struct {
+	APK            string `json:"apk"`
+	FPS            int    `json:"fps"`
+	Quality        string `json:"quality"`
+	Performance    string `json:"performance"`
+	ShowFPS        bool   `json:"show-fps"`
+	GamepadMapping string `json:"gamepad-mapping"`
+}
+
+func loadLauncherPreferences(path string) (launcherPreferences, error) {
+	prefs := launcherPreferences{FPS: 60, ShowFPS: true}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return prefs, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &prefs)
+	}
+	if err != nil {
+		return prefs, fmt.Errorf("No se pudo leer la configuración %s: %w", path, err)
+	}
+	return prefs, nil
+}
+
+func (prefs launcherPreferences) save(path string) error {
+	err := prefs.write(path)
+	if err != nil {
+		return fmt.Errorf("No se pudo guardar la configuración %s: %w", path, err)
+	}
+	return nil
+}
+
+func (prefs launcherPreferences) write(path string) error {
+	file, err := os.CreateTemp(filepath.Dir(path), ".preferences-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+
+	writeErr := json.NewEncoder(file).Encode(prefs)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
+}

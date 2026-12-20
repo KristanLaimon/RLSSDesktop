@@ -4,6 +4,7 @@ go 1.26.0
 
 require (
 	fyne.io/fyne/v2 v2.7.4
+	github.com/Microsoft/go-winio v0.6.2
 	github.com/aperturerobotics/go-winjob v0.0.0-20261024222822-b7a5589690d2
 	github.com/yuin/gopher-lua v1.1.1
 	golang.org/x/sys v0.49.0

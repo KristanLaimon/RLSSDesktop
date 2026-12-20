@@ -242,11 +242,35 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 			cancel()
 			var mods []string
 			var modsErr error
+			var session *modSession
+			var gameLog *os.File
+			var gameLogErr error
+			var matchLog *sideswipeMatchLog
+			refreshFPS := appliedFPS
 			if checkErr == nil {
 				mods, modsErr = listLuaMods(filepath.Join(executableDir, "mods"))
+				gameLog, gameLogErr = os.CreateTemp(filepath.Dir(l.data), "lunaria-*.log")
+				if len(mods) != 0 && gameLogErr == nil {
+					requestedFPS, _ := strconv.Atoi(appliedFPS)
+					session, modsErr = prepareLuaMods(mods, gameLog.Name(), requestedFPS)
+					matchLog = newSideswipeMatchLog(l.data)
+					if session != nil && session.frameRate != 0 {
+						limit := session.frameRate
+						if modsErr = applySideswipeFrameLimit(l.data, limit); modsErr == nil {
+							refreshFPS = strconv.Itoa(limit)
+							session.logger.Printf("[FPS] Solicitados %d FPS en GameUserSettings.ini", limit)
+						}
+					}
+				}
 			}
 			fyne.Do(func() {
 				if closing {
+					if gameLog != nil {
+						_ = gameLog.Close()
+					}
+					if session != nil {
+						session.close()
+					}
 					return
 				}
 				if checkErr != nil {
@@ -265,22 +289,25 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				if appliedOverlay {
 					showFPS = "1"
 				}
-				cmd.Env = append(cmd.Env, "LUNARIA_GAMEPAD_SLOT="+slot, "LUNARIA_REFRESH_HZ="+appliedFPS,
+				cmd.Env = append(cmd.Env, "LUNARIA_GAMEPAD_SLOT="+slot, "LUNARIA_REFRESH_HZ="+refreshFPS,
 					"LUNARIA_GAMEPAD_MAPPING="+mapping,
 					"LUNARIA_A64_ENGINES="+engines, "LUNARIA_SHOW_FPS="+showFPS)
 				if size.width != 0 {
 					cmd.Env = append(cmd.Env, fmt.Sprintf("LUNARIA_WIDTH=%d", size.width), fmt.Sprintf("LUNARIA_HEIGHT=%d", size.height))
 				}
-				if len(mods) != 0 {
+				if session != nil {
 					cmd.Env = append(cmd.Env, "LUNARIA_RLSSDESK_RENDER_STATS=1")
 				}
-				log, err := os.CreateTemp(filepath.Dir(l.data), "lunaria-*.log")
+				err := gameLogErr
 				if err == nil {
-					cmd.Stdout, cmd.Stderr = log, log
+					cmd.Stdout, cmd.Stderr = gameLog, gameLog
 					job, err = winjob.Start(cmd, winjob.WithKillOnJobClose())
-					_ = log.Close()
+					_ = gameLog.Close()
 				}
 				if err != nil {
+					if session != nil {
+						session.close()
+					}
 					status.SetText("")
 					browse.Enable()
 					updateAPK()
@@ -289,17 +316,11 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				}
 				status.SetText("Sideswipe en ejecución")
 				gameDone := make(chan struct{})
-				if len(mods) != 0 {
-					go func() {
-						if err := runLuaMods(mods, log.Name(), gameDone); err != nil {
-							fyne.Do(func() {
-								if !closing {
-									dialog.ShowError(err, window)
-								}
-							})
-						}
-					}()
-				} else if modsErr != nil {
+				if session != nil {
+					session.publishPresence = startDiscordPresence(gameDone, session.logger)
+					go session.run(gameLog.Name(), matchLog, gameDone)
+				}
+				if modsErr != nil {
 					dialog.ShowError(modsErr, window)
 				}
 				prefs.APK = appliedPath
@@ -327,7 +348,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 						if err == nil {
 							status.SetText("")
 						} else {
-							status.SetText("Lunaria terminó con un error. Registro: " + log.Name())
+							status.SetText("Lunaria terminó con un error. Registro: " + gameLog.Name())
 						}
 					})
 				}()

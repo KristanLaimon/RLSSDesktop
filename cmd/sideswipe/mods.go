@@ -18,6 +18,7 @@ import (
 
 const (
 	renderStatsEvent  = "render.stats"
+	matchStateEvent   = "match.state"
 	renderStatsMarker = "[rlssdesk-render-v1] "
 	luaCallTimeout    = 250 * time.Millisecond
 )
@@ -25,7 +26,21 @@ const (
 type luaMod struct {
 	name      string
 	state     *lua.LState
-	callbacks []*lua.LFunction
+	callbacks map[string][]*lua.LFunction
+}
+
+type modSession struct {
+	mods            []*luaMod
+	log             *os.File
+	logger          *log.Logger
+	frameRate       int
+	publishPresence func(discordActivity)
+}
+
+type discordActivity struct {
+	applicationID  string
+	Details, State string
+	Timestamps     struct{ End int64 }
 }
 
 type renderStats struct {
@@ -49,60 +64,105 @@ func listLuaMods(dir string) ([]string, error) {
 	return paths, nil
 }
 
-func runLuaMods(paths []string, gameLog string, gameDone <-chan struct{}) error {
-	input, err := os.Open(gameLog)
-	if err != nil {
-		return fmt.Errorf("No se pudo leer la telemetría de Lunaria: %w", err)
-	}
-	defer input.Close()
+func prepareLuaMods(paths []string, gameLog string, requestedFPS int) (*modSession, error) {
 	outputPath := strings.TrimSuffix(gameLog, filepath.Ext(gameLog)) + ".mods.log"
 	output, err := os.OpenFile(outputPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return fmt.Errorf("No se pudo crear el registro de mods: %w", err)
+		return nil, fmt.Errorf("No se pudo crear el registro de mods: %w", err)
 	}
-	defer output.Close()
-	logger := log.New(output, "", log.Ltime)
+	session := &modSession{log: output, logger: log.New(output, "", log.Ltime)}
 
-	var mods []*luaMod
 	for _, path := range paths {
-		mod, err := loadLuaMod(path, logger)
+		mod, frameRate, err := session.loadLuaMod(path, requestedFPS)
 		if err != nil {
-			logger.Printf("[%s] %v", filepath.Base(path), err)
+			session.logger.Printf("[%s] %v", filepath.Base(path), err)
 			continue
 		}
-		defer mod.state.Close()
-		if len(mod.callbacks) != 0 {
-			mods = append(mods, mod)
+		session.mods = append(session.mods, mod)
+		if frameRate != 0 {
+			session.frameRate = frameRate
 		}
 	}
-	if len(mods) == 0 {
-		return nil
-	}
-
-	received := false
-	lines := bufio.NewScanner(gameLogReader{file: input, done: gameDone})
-	lines.Buffer(make([]byte, 4096), 1024*1024)
-	for lines.Scan() {
-		stats, ok := parseRenderStats(lines.Text())
-		if !ok {
-			continue
-		}
-		received = true
-		for _, mod := range mods {
-			mod.dispatchRenderStats(stats, logger)
-		}
-	}
-	if err := lines.Err(); err != nil {
-		logger.Printf("Error al leer la telemetría: %v", err)
-	} else if !received {
-		logger.Print("Lunaria no emitió muestras de renderizado durante esta sesión.")
-	}
-	return nil
+	return session, nil
 }
 
-func loadLuaMod(path string, logger *log.Logger) (*luaMod, error) {
+func (session *modSession) close() {
+	for _, mod := range session.mods {
+		mod.state.Close()
+	}
+	_ = session.log.Close()
+}
+
+func (session *modSession) run(gameLog string, matchLog *sideswipeMatchLog, gameDone <-chan struct{}) {
+	defer session.close()
+	matchEnabled, renderEnabled := false, false
+	for _, mod := range session.mods {
+		matchEnabled = matchEnabled || len(mod.callbacks[matchStateEvent]) != 0
+		renderEnabled = renderEnabled || len(mod.callbacks[renderStatsEvent]) != 0
+	}
+	var render <-chan renderStats
+	stopped := gameDone
+	if renderEnabled {
+		input, err := os.Open(gameLog)
+		if err != nil {
+			session.logger.Printf("Error al abrir la telemetría de Lunaria: %v", err)
+		} else {
+			pending := make(chan renderStats)
+			render = pending
+			go func() {
+				defer close(pending)
+				defer input.Close()
+				lines := bufio.NewScanner(gameLogReader{file: input, done: gameDone})
+				lines.Buffer(make([]byte, 4096), 1024*1024)
+				for lines.Scan() {
+					if stats, ok := parseRenderStats(lines.Text()); ok {
+						pending <- stats
+					}
+				}
+				if err := lines.Err(); err != nil {
+					session.logger.Printf("Error al leer la telemetría: %v", err)
+				}
+			}()
+		}
+	}
+	var ticks <-chan time.Time
+	if matchEnabled && matchLog != nil {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		ticks = ticker.C
+	}
+	for render != nil || ticks != nil {
+		select {
+		case <-stopped:
+			stopped, ticks = nil, nil
+		case stats, ok := <-render:
+			if !ok {
+				render = nil
+				continue
+			}
+			session.dispatch(renderStatsEvent, map[string]lua.LValue{
+				"fps":     lua.LNumber(float64(stats.samples) * 1e9 / float64(stats.totalNs)),
+				"p95Ms":   lua.LNumber(float64(stats.p95Ns) / 1e6),
+				"maxMs":   lua.LNumber(float64(stats.maxNs) / 1e6),
+				"samples": lua.LNumber(stats.samples),
+			})
+		case now := <-ticks:
+			matchLog.update(now)
+			match := matchLog.match
+			fields := map[string]lua.LValue{
+				"state": lua.LString(match.state), "mode": lua.LString(match.mode),
+			}
+			if match.ends.After(now) {
+				fields["estimatedEndTimestamp"] = lua.LNumber(match.ends.Unix())
+			}
+			session.dispatch(matchStateEvent, fields)
+		}
+	}
+}
+
+func (session *modSession) loadLuaMod(path string, requestedFPS int) (*luaMod, int, error) {
 	state := lua.NewState(lua.Options{SkipOpenLibs: true})
-	mod := &luaMod{name: filepath.Base(path), state: state}
+	mod := &luaMod{name: filepath.Base(path), state: state, callbacks: make(map[string][]*lua.LFunction)}
 	for _, library := range []struct {
 		name string
 		open lua.LGFunction
@@ -124,19 +184,51 @@ func loadLuaMod(path string, logger *log.Logger) (*luaMod, error) {
 		for i := 1; i <= l.GetTop(); i++ {
 			values = append(values, l.ToStringMeta(l.Get(i)).String())
 		}
-		logger.Printf("[%s] %s", mod.name, strings.Join(values, "\t"))
+		session.logger.Printf("[%s] %s", mod.name, strings.Join(values, "\t"))
 		return 0
 	}))
 	registering := true
+	frameRate := 0
 	api := state.NewTable()
+	state.SetField(api, "requestedFPS", lua.LNumber(requestedFPS))
+	state.SetField(api, "setFrameRateLimit", state.NewFunction(func(l *lua.LState) int {
+		limit := l.CheckNumber(1)
+		if !registering || limit < 30 || limit > 180 || limit != lua.LNumber(int(limit)) {
+			l.ArgError(1, "select an integer from 30 to 180 when the mod loads")
+		}
+		frameRate = int(limit)
+		return 0
+	}))
+	state.SetField(api, "discordPresence", state.NewFunction(func(l *lua.LState) int {
+		id := l.CheckString(1)
+		_, err := strconv.ParseUint(id, 10, 64)
+		if err != nil || len(id) < 17 || len(id) > 20 {
+			l.ArgError(1, "expected a Discord Application ID")
+		}
+		activity := discordActivity{applicationID: id, Details: l.CheckString(2), State: l.OptString(3, "")}
+		if len(activity.Details) < 2 || len(activity.Details) > 128 {
+			l.ArgError(2, "expected 2 to 128 bytes")
+		}
+		if activity.State != "" && (len(activity.State) < 2 || len(activity.State) > 128) {
+			l.ArgError(3, "expected 2 to 128 bytes")
+		}
+		if end := l.OptInt64(4, 0); end > 0 {
+			activity.Timestamps.End = end
+		}
+		if !registering && session.publishPresence != nil {
+			session.publishPresence(activity)
+		}
+		return 0
+	}))
 	state.SetField(api, "on", state.NewFunction(func(l *lua.LState) int {
 		if !registering {
 			l.RaiseError("register callbacks when the mod loads")
 		}
-		if name := l.CheckString(1); name != renderStatsEvent {
+		name := l.CheckString(1)
+		if name != renderStatsEvent && name != matchStateEvent {
 			l.ArgError(1, "unsupported event: "+name)
 		}
-		mod.callbacks = append(mod.callbacks, l.CheckFunction(2))
+		mod.callbacks[name] = append(mod.callbacks[name], l.CheckFunction(2))
 		return 0
 	}))
 	state.SetGlobal("sideswipe", api)
@@ -145,22 +237,28 @@ func loadLuaMod(path string, logger *log.Logger) (*luaMod, error) {
 	state.SetContext(ctx)
 	if err := state.DoFile(path); err != nil {
 		state.Close()
-		return nil, err
+		return nil, 0, err
 	}
 	state.RemoveContext()
 	registering = false
-	return mod, nil
+	return mod, frameRate, nil
 }
 
-func (mod *luaMod) dispatchRenderStats(stats renderStats, logger *log.Logger) {
+func (session *modSession) dispatch(name string, fields map[string]lua.LValue) {
+	for _, mod := range session.mods {
+		mod.dispatch(name, fields, session.logger)
+	}
+}
+
+func (mod *luaMod) dispatch(name string, fields map[string]lua.LValue, logger *log.Logger) {
 	state := mod.state
-	active := mod.callbacks[:0]
-	for _, callback := range mod.callbacks {
+	callbacks := mod.callbacks[name]
+	active := callbacks[:0]
+	for _, callback := range callbacks {
 		event := state.NewTable()
-		state.SetField(event, "fps", lua.LNumber(float64(stats.samples)*1e9/float64(stats.totalNs)))
-		state.SetField(event, "p95Ms", lua.LNumber(float64(stats.p95Ns)/1e6))
-		state.SetField(event, "maxMs", lua.LNumber(float64(stats.maxNs)/1e6))
-		state.SetField(event, "samples", lua.LNumber(stats.samples))
+		for key, value := range fields {
+			state.SetField(event, key, value)
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), luaCallTimeout)
 		state.SetContext(ctx)
 		err := state.CallByParam(lua.P{Fn: callback, Protect: true}, event)
@@ -172,8 +270,8 @@ func (mod *luaMod) dispatchRenderStats(stats renderStats, logger *log.Logger) {
 		}
 		active = append(active, callback)
 	}
-	clear(mod.callbacks[len(active):])
-	mod.callbacks = active
+	clear(callbacks[len(active):])
+	mod.callbacks[name] = active
 }
 
 func parseRenderStats(line string) (renderStats, bool) {

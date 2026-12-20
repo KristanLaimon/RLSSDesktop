@@ -90,8 +90,11 @@ try {
     & go build -trimpath -ldflags '-H=windowsgui' -o dist/RLSSDesk.exe ./cmd/sideswipe
     if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar RLSSDesk ($LASTEXITCODE)." }
     [void](New-Item -ItemType Directory -Path dist/mods -Force)
-    if (-not (Test-Path -LiteralPath dist/mods/fps.lua)) {
-        Copy-Item -LiteralPath mods/fps.lua -Destination dist/mods/fps.lua
+    foreach ($mod in @('fps.lua', 'unlock_fps.lua', 'discord_presence.lua')) {
+        $destination = Join-Path 'dist/mods' $mod
+        if (-not (Test-Path -LiteralPath $destination)) {
+            Copy-Item -LiteralPath (Join-Path 'mods' $mod) -Destination $destination
+        }
     }
     Get-Item -LiteralPath dist/RLSSDesk.exe
 } finally {

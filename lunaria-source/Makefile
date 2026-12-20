@@ -13,7 +13,7 @@
 #       guestlib, artlib
 #   4.  Cross toolchain convenience targets (x86, x86_64, armeabi, ...)
 #   5.  Guest runtime libraries (libdl, libpthread, libc, libjvm, ...)
-#   6.  Host objects, the lunaria link, install / clean / luna-browser
+#   6.  Host objects, the lunaria link, install / clean
 #   7.  Dalvik bytecode emulator and its guest ABI tests
 #   8.  dynarmic A32 JIT sub-build
 #   9.  Guest and host tests (keymap, sched, host-*, unicode, GMS, ...)
@@ -627,7 +627,7 @@ runtime/libOpenSLES.so: src/trace.h
 # ICU compile/link flags or an ICU package dependency to implement DVM APIs.
 PATH_GEOMETRY_SRC = src/dvm/dvm_path.c
 PATH_GEOMETRY_HDR = src/luna_poly_ops.h
-DVM_SRC = src/apkpure.c src/dvm/calendar.c $(PATH_GEOMETRY_SRC) src/luna_unicode.c src/dvm/dex.c src/dvm/dvm.c src/dvm/dvm_runtime.c src/dvm/dvm_jni.c \
+DVM_SRC = src/dvm/calendar.c $(PATH_GEOMETRY_SRC) src/luna_unicode.c src/dvm/dex.c src/dvm/dvm.c src/dvm/dvm_runtime.c src/dvm/dvm_jni.c \
           src/dvm/dvm_net.c src/dvm/dvm_media.c src/dvm/regex.c src/dvm/charset.c src/dvm/apk_signers.c src/dvm/dvm_sqlite.c \
           src/webview_cdp.c $(WEBVIEW_CDP_HOST_SRC)
 DVM_SRC += src/luna_process_ipc.c src/luna_certs.c
@@ -895,57 +895,7 @@ symlink-file-test: test/symlink_file_test.c src/lunaria_file.c src/lunaria_file.
 
 $(BUILD_DIR)/arm_exec.o: src/lunaria_file.h src/lib/inc/log_assert.h src/luna_windows_socket_options.h src/luna_astc.h src/luna_astc_upload.h src/luna_rlimit.h
 
-LD64_LLD ?= ld64.lld
-
-ifeq ($(LUNA_OS_NAME),Linux)
-IOS_OBJ = $(BUILD_DIR)/ios_macho.o $(BUILD_DIR)/ios_host.o $(BUILD_DIR)/ios_objc.o $(BUILD_DIR)/ios_foundation.o $(BUILD_DIR)/ios_cxx.o $(BUILD_DIR)/ios_uikit.o $(BUILD_DIR)/ios_gles1.o $(BUILD_DIR)/ios_gles.o $(BUILD_DIR)/ios_audio.o $(BUILD_DIR)/ios_metal_gl.o
-IOS_LIBS ?= $(shell pkg-config --libs libplist-2.0 glib-2.0)
-IOS_CPPFLAGS ?= $(shell pkg-config --cflags libplist-2.0 glib-2.0)
-$(BUILD_DIR)/ios_libcpp64.inc: src/ios_libcpp64.c | $(BUILD_DIR)
-	clang --target=arm64-apple-ios10.0 -std=c11 -ffreestanding -O2 -c $< -o $(BUILD_DIR)/ios_libcpp64.o
-	$(LD64_LLD) -arch arm64 -platform_version ios 10.0 10.0 -dylib -install_name /usr/lib/libc++.1.dylib $(BUILD_DIR)/ios_libcpp64.o -o $(BUILD_DIR)/ios_libcpp64.dylib
-	od -An -v -tu1 $(BUILD_DIR)/ios_libcpp64.dylib | awk '{for (i=1; i<=NF; i++) printf "%s,", $$i; print ""}' > $@.tmp
-	mv $@.tmp $@
-$(BUILD_DIR)/ios_macho.o: CPPFLAGS += -I$(BUILD_DIR)
-$(BUILD_DIR)/ios_macho.o: src/ios_macho.c src/lunaria_os.h $(BUILD_DIR)/ios_libcpp64.inc | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(CPPFLAGS) $(IOS_CPPFLAGS) -c $< -o $@
-$(BUILD_DIR)/ios_host.o: src/ios_host.c src/lunaria_os.h src/ios_host.h | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -c $< -o $@
-$(BUILD_DIR)/ios_objc.o: src/ios_objc.c src/ios_objc.h | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -c $< -o $@
-# Probe the target headers, including when pkg-config uses a cross sysroot.
-IOS_PLIST_DATE_FLAGS = $(shell printf '%s\n' '#include <plist/plist.h>' 'void probe(void) { (void)plist_new_unix_date; (void)plist_get_unix_date_val; }' | $(CC) $(CFLAGS) $(CPPFLAGS) $(IOS_CPPFLAGS) -x c -fsyntax-only - >/dev/null 2>&1 || echo -DLUNARIA_LEGACY_PLIST_DATE)
-
-$(BUILD_DIR)/ios_foundation.o: src/ios_foundation.c src/lunaria_os.h src/ios_objc.h | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(CPPFLAGS) $(IOS_PLIST_DATE_FLAGS) $(IOS_CPPFLAGS) -c $< -o $@
-$(BUILD_DIR)/ios_audio.o: src/ios_audio.c src/ios_host.h src/thirdparty/dr_mp3.h | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -c $< -o $@
-$(BUILD_DIR)/ios_gles1.o: src/ios_gles1.c src/ios_host.h | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -c $< -o $@
-$(BUILD_DIR)/ios_gles.o: src/ios_gles.c src/ios_gles_table.h src/ios_host.h | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -c $< -o $@
-$(BUILD_DIR)/ios_uikit.o: src/ios_uikit.c src/ios_host.h src/ios_objc.h src/ios_foundation.h | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(CPPFLAGS) $(IOS_PLIST_DATE_FLAGS) $(IOS_CPPFLAGS) -c $< -o $@
-$(BUILD_DIR)/ios_cxx.o: src/ios_cxx.c src/ios_host.h | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -c $< -o $@
-$(BUILD_DIR)/ios_metal_gl.o: src/ios_metal_gl.c src/lunaria_os.h src/ios_metal.h | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -c $< -o $@
-$(BUILD_DIR)/ios_macho.o: src/ios_metal.h
-$(BUILD_DIR)/ios_host.o: src/ios_objc.h
-$(BUILD_DIR)/ios_macho.o: src/ios_host.h src/ios_objc.h
-$(BUILD_DIR)/loader.o $(BUILD_DIR)/luna_boot.o: CPPFLAGS += -DLUNARIA_IOS
-
-# Host Metal runs inside the ARM64 iOS guest: a dylib built with clang and ld64.lld, which dyld
-# inserts (DYLD_INSERT_LIBRARIES) into the app and which replaces the system's Metal device.
-IOS_METAL = syslib-ios/arm64/usr/lib/libMetalHost.dylib
-$(IOS_METAL): src/ios_metal.c src/ios_metal.h | $(BUILD_DIR)
-	-@mkdir -p $(dir $@)
-	-clang --target=arm64-apple-ios10.0 -ffreestanding -nostdinc -isystem $$(clang -print-resource-dir)/include -O2 -Wall -Wextra -c $< -o $(BUILD_DIR)/ios_metal_guest.o
-	-printf -- '--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-ios ]\ninstall-name: /System/Library/Frameworks/Metal.framework/Metal\ncurrent-version: 1\nexports:\n  - targets: [ arm64-ios ]\n    symbols: [ _MTLCreateSystemDefaultDevice ]\n...\n' > $(BUILD_DIR)/Metal.tbd
-	-$(LD64_LLD) -arch arm64 -platform_version ios 10.0 10.0 -dylib -undefined dynamic_lookup -install_name /usr/lib/libMetalHost.dylib $(BUILD_DIR)/ios_metal_guest.o $(BUILD_DIR)/Metal.tbd -o $@
-host-all: $(IOS_METAL)
-endif
-LUNARIA_OBJECTS = $(IOS_OBJ) $(BUILD_DIR)/apk.o $(BUILD_DIR)/loader.o $(BUILD_DIR)/arm_exec.o $(BUILD_DIR)/luna_vulkan.o $(BUILD_DIR)/luna_media_codec.o $(BUILD_DIR)/luna_qfkey.o $(BUILD_DIR)/binary128.o $(BUILD_DIR)/linker64.o $(BUILD_DIR)/arm.o $(BUILD_DIR)/stb_vorbis.o $(BUILD_DIR)/luna_host.o $(LUNA_OS_OBJ) $(LUNA_FNM_OBJ)
+LUNARIA_OBJECTS = $(BUILD_DIR)/apk.o $(BUILD_DIR)/loader.o $(BUILD_DIR)/arm_exec.o $(BUILD_DIR)/luna_vulkan.o $(BUILD_DIR)/luna_media_codec.o $(BUILD_DIR)/luna_qfkey.o $(BUILD_DIR)/binary128.o $(BUILD_DIR)/linker64.o $(BUILD_DIR)/arm.o $(BUILD_DIR)/stb_vorbis.o $(BUILD_DIR)/luna_host.o $(LUNA_OS_OBJ) $(LUNA_FNM_OBJ)
 ifneq (,$(filter src/lunaria_windows.c,$(LUNA_OS_SRC)))
 WINDOWS_STUBS = ANDROID LOG OPENSLES MEDIANDK
 WINDOWS_STUB_OBJECTS = $(addprefix $(BUILD_DIR)/stub_,$(addsuffix .o,$(WINDOWS_STUBS)))
@@ -989,7 +939,7 @@ $(LUNARIA_BIN): $(LUNARIA_OBJECTS) $(ASTC_OBJECT) $(HOST_LINK_ALIASES) $(libs)
 	$(CXX) -std=c++20 $(WINDOWS_CRT_FLAGS) $(WINDOWS_ENTRY_FLAGS) $(OPTFLAGS) $(HOST_EXPORT) \
 	    $(SANITIZE) \
 	    $(LUNARIA_LIBDIRS) $(HOST_RPATH) $(LDFLAGS) \
-	    $(IOS_OBJ) $(IOS_LIBS) $(BUILD_DIR)/apk.o $(BUILD_DIR)/loader.o $(BUILD_DIR)/arm_exec.o $(BUILD_DIR)/luna_vulkan.o $(BUILD_DIR)/luna_media_codec.o $(BUILD_DIR)/luna_qfkey.o $(BUILD_DIR)/binary128.o $(BUILD_DIR)/linker64.o $(BUILD_DIR)/arm.o $(BUILD_DIR)/stb_vorbis.o $(BUILD_DIR)/luna_host.o $(LUNA_OS_OBJ) $(LUNA_FNM_OBJ) \
+	    $(BUILD_DIR)/apk.o $(BUILD_DIR)/loader.o $(BUILD_DIR)/arm_exec.o $(BUILD_DIR)/luna_vulkan.o $(BUILD_DIR)/luna_media_codec.o $(BUILD_DIR)/luna_qfkey.o $(BUILD_DIR)/binary128.o $(BUILD_DIR)/linker64.o $(BUILD_DIR)/arm.o $(BUILD_DIR)/stb_vorbis.o $(BUILD_DIR)/luna_host.o $(LUNA_OS_OBJ) $(LUNA_FNM_OBJ) \
 	    $(DYNARMIC_LIBS) $(ASTC_OBJECT) $(ASTC_LIB) \
 	    $(WINDOWS_STUB_OBJECTS) \
 	    $(HOST_DL_LIBS) -lpthread $(HOST_JVM_LIB) \
@@ -1008,13 +958,6 @@ $(BUILD_DIR):
 	mkdir -p $@
 
 # The self-contained WebView engine (LUNARIA_WEB_ENGINE=luna).  An
-# independent project: it builds and runs on its own, see luna-browser/README.
-luna-browser:
-	$(MAKE) -C luna-browser LUNA_UI=$(abspath $(LUNA_UI_DIR))
-
-luna-browser-test: luna-browser test/test_webview_cdp_host
-	./test/test_webview_cdp_host luna-browser/luna-browser $${TMPDIR:-/tmp}/lunaria-luna-browser-test
-
 clean:
 	$(RM) $(bins) $(LUNARIA_OBJECTS) $(BUILD_DIR)/luna_overlay.o $(BUILD_DIR)/luna_boot.o libdl.so libpthread.so
 	@# runtime/framework-res is downloaded (scripts/install-framework.py), not built: keep it.
@@ -1154,10 +1097,10 @@ DVM_DEX ?=
 # through a real title's boot.
 # luna_ime.o comes along because the overlay presents through it: the input
 # method is part of the surface now, not a separate layer.
-test/test_boot_card: test/boot_card_test.c src/apkpure.c src/dvm/dvm_net.c src/luna_unicode.c $(DVM_HDR) $(LUNA_OS_OBJ) $(BUILD_DIR)/luna_input.o $(BUILD_DIR)/luna_overlay.o $(BUILD_DIR)/luna_boot.o $(BUILD_DIR)/luna_ime.o $(BUILD_DIR)/luna_qfkey.o \
+test/test_boot_card: test/boot_card_test.c src/dvm/dvm_net.c src/luna_unicode.c $(DVM_HDR) $(LUNA_OS_OBJ) $(BUILD_DIR)/luna_input.o $(BUILD_DIR)/luna_overlay.o $(BUILD_DIR)/luna_boot.o $(BUILD_DIR)/luna_ime.o $(BUILD_DIR)/luna_qfkey.o \
                      src/luna_boot.h
 	$(CC) -std=c11 -O2 -g $(CPPFLAGS) -D_GNU_SOURCE $(HOST_TEST_RPATH) \
-	    test/boot_card_test.c src/apkpure.c src/dvm/dvm_net.c src/luna_unicode.c $(LUNA_OS_OBJ) $(BUILD_DIR)/luna_input.o $(BUILD_DIR)/luna_overlay.o $(BUILD_DIR)/luna_boot.o $(BUILD_DIR)/luna_ime.o $(BUILD_DIR)/luna_qfkey.o \
+	    test/boot_card_test.c src/dvm/dvm_net.c src/luna_unicode.c $(LUNA_OS_OBJ) $(BUILD_DIR)/luna_input.o $(BUILD_DIR)/luna_overlay.o $(BUILD_DIR)/luna_boot.o $(BUILD_DIR)/luna_ime.o $(BUILD_DIR)/luna_qfkey.o \
 	    $(HOST_GL_LIBS) $(HOST_WINDOW_LIBS) $(HOST_AUDIO_LIBS) $(HOST_CRYPTO_LIBS) $(HOST_SYSTEM_DL_LIBS) -lm -o $@
 
 boot-card-test: test/test_boot_card
@@ -2783,19 +2726,6 @@ apk-launcher-test: $(LUNARIA_BIN)
 cross-worlds-default-test: $(LUNARIA_BIN)
 	python3 test/apk_launcher_test.py ./$(LUNARIA_BIN) --cross-worlds-default
 
-$(BUILD_DIR)/test_apkpure: test/apkpure_test.c src/apkpure.c src/luna_boot.h src/dvm/dvm_net.h $(LUNA_OS_OBJ)
-	$(CC) -std=c11 -D_GNU_SOURCE -g -O1 -Wall -Wextra $(CPPFLAGS) $(DVM_TEST_SAN) -Isrc \
-	    test/apkpure_test.c src/apkpure.c $(LUNA_OS_OBJ) -Wl,-rpath,$(abspath .deps/lib) $(HOST_SYSTEM_DL_LIBS) $(HOST_NATIVE_LIBS) $(HOST_WINDOW_LIBS) $(HOST_AUDIO_LIBS) $(HOST_GL_LIBS) -lm -o $@
-.PHONY: apkpure-test
-apkpure-test: $(BUILD_DIR)/test_apkpure
-	python3 test/apkpure_test.py $(BUILD_DIR)/test_apkpure
-
-# Optional UI fixture: run with --launcher <private cache directory> under Xvfb.
-test/test_apkpure_launcher: test/boot_card_test.c test/apkpure_launcher_transport.c src/apkpure.c $(BUILD_DIR)/luna_boot.o $(BUILD_DIR)/luna_overlay.o $(BUILD_DIR)/luna_input.o $(BUILD_DIR)/luna_ime.o $(BUILD_DIR)/luna_qfkey.o $(LUNA_OS_OBJ)
-	$(CC) -std=c11 -D_GNU_SOURCE -O1 -g $(CPPFLAGS) -Isrc test/boot_card_test.c test/apkpure_launcher_transport.c src/apkpure.c src/luna_unicode.c \
-	    $(BUILD_DIR)/luna_boot.o $(BUILD_DIR)/luna_overlay.o $(BUILD_DIR)/luna_input.o $(BUILD_DIR)/luna_ime.o $(BUILD_DIR)/luna_qfkey.o $(LUNA_OS_OBJ) \
-	    $(HOST_GL_LIBS) $(HOST_WINDOW_LIBS) $(HOST_AUDIO_LIBS) $(HOST_SYSTEM_DL_LIBS) -lm -o $@
-
 .PHONY: wformat-test
 $(eval $(call GUEST_ABI_TEST,asprintf,test/asprintf_test.c,$(ABI32_CC)))
 .PHONY: asprintf-test
@@ -3568,53 +3498,6 @@ test/test_dvm: test/date_parse_tests.h
 date-parse-test: test/test_dvm
 	./test/test_dvm --date-parse-test
 
-# Download a real Unity APK and extract libunity.so for static-analysis tests.
-# Source: Daggerfall Unity Android port (open source, MIT-licensed Unity wrapper)
-# https://github.com/Vwing/daggerfall-unity-android
-LIBUNITY_APK_URL = https://github.com/Vwing/daggerfall-unity-android/releases/download/v1.1.1.8/dfu-mono-32bit-v1.1.1.8_mods-supported.apk
-LIBUNITY_APK     = test/dfu-mono-32bit.apk
-
-fetch-libunity: $(LIBUNITY_APK)
-	unzip -jo $(LIBUNITY_APK) "lib/armeabi-v7a/*.so" -d test/
-	@printf 'Extracted ARM libraries to test/\n'
-
-$(LIBUNITY_APK):
-	curl -L "$(LIBUNITY_APK_URL)" -o $@
-
-# Auto-extract libunity.so if APK is already present, or download+extract
-test/libunity.so: $(LIBUNITY_APK)
-	unzip -jo $(LIBUNITY_APK) "lib/armeabi-v7a/libunity.so" -d test/
-
-# ---------------------------------------------------------------------------
-# Between-two-worlds (ShutovKS) — Unity IL2CPP ARM32 APK (MIT-licensed game)
-# https://github.com/ShutovKS/Between-two-worlds
-# ---------------------------------------------------------------------------
-BTW_APK_URL = https://github.com/ShutovKS/Between-two-worlds/releases/download/1.0.5/Android_1.0.5.apk
-BTW_APK     = test/btw-android.apk
-
-fetch-btw: $(BTW_APK)
-	unzip -p $(BTW_APK) "base/lib/armeabi-v7a/libunity.so" > test/btw_libunity.so
-	@printf 'Extracted btw libunity.so to test/btw_libunity.so\n'
-
-$(BTW_APK):
-	curl -L "$(BTW_APK_URL)" -o $@
-
-test/btw_libunity.so: $(BTW_APK)
-	unzip -p $< "base/lib/armeabi-v7a/libunity.so" > $@
-
-# ---------------------------------------------------------------------------
-# Blade & Soul Revolution (UnrealEngineAndroidSamples) — UE4 arm64 APK
-# https://github.com/Abhishrut/UnrealEngineAndroidSamples
-# ---------------------------------------------------------------------------
-BLADE_SOUL_APK_URL = https://raw.githubusercontent.com/Abhishrut/UnrealEngineAndroidSamples/main/Blade%20Soul%20Revolution_v2.00.146.1_apkpure.com.apk
-BLADE_SOUL_APK     = test/blade-soul.apk
-
-fetch-blade-soul: $(BLADE_SOUL_APK)
-	@printf 'Blade & Soul Revolution APK ready: $(BLADE_SOUL_APK)\n'
-
-$(BLADE_SOUL_APK):
-	curl -L --fail --retry 3 "$(BLADE_SOUL_APK_URL)" -o $@
-
 # ---------------------------------------------------------------------------
 # openh264 — the H.264 decoder behind android.media.MediaCodec
 #
@@ -3672,8 +3555,7 @@ $(FRAMEWORK_RES):
 	  && mv "$(FRAMEWORK_ZIP).part" "$(FRAMEWORK_ZIP)"; fi
 	python3 scripts/install-framework.py "$(FRAMEWORK_ZIP)"
 
-# Aggregate: download all sample APKs used for development / regression.
-fetch: fetch-libunity fetch-btw fetch-blade-soul fetch-openh264 fetch-framework
+fetch: fetch-openh264 fetch-framework
 
 # --- packaging ------------------------------------------------------------
 .PHONY: dist-cross-win
@@ -3741,7 +3623,7 @@ dist-stage: $(OPENH264_SO) $(FRAMEWORK_RES)
 	    SANITIZE= \
 	    DYNARMIC_IPO=ON
 
-dist-stage-build: $(LUNARIA_BIN) $(libs) dist-luna-browser
+dist-stage-build: $(LUNARIA_BIN) $(libs)
 	sh scripts/make-dist.sh "$(DIST_STAGE)" "$(DIST_OS)" "$(DIST_ARCH)" "$(LUNARIA_BIN)" "$(SYSLIB_DIR)" "$(OPENH264_SO)"
 ifeq ($(DIST_OS),windows)
 # Prefer full guest libs (libm/libc/libz + liblunaria_guest). libm/libc come
@@ -3762,21 +3644,6 @@ LB_DIST_VARS = LB_GL_LIBS="$(abspath $(MAC_DEPS)/lib/libEGL.dylib) $(abspath $(M
 else
 LB_DIST_VARS =
 endif
-.PHONY: dist-luna-browser
-# luna-browser is a POSIX program (dlopen, BSD sockets, poll, fork); it has no
-# Windows port, so a Windows distribution ships without it and the emulator
-# uses an installed Chromium-family browser for WebView.
-dist-luna-browser:
-ifeq ($(DIST_OS),windows)
-	@echo "dist-luna-browser: skipped (luna-browser has no Windows port)"
-else ifeq ($(MACOS_CROSS),1)
-	$(MAKE) -C luna-browser -B LB_WINDOW=0 LUNA_UI=$(abspath $(LUNA_UI_DIR)) \
-	    CFLAGS="$(DIST_OPTFLAGS) -std=c11 -D_GNU_SOURCE -DEGL_NO_PLATFORM_SPECIFIC_TYPES -I$(MAC_DEPS)/linux-abi -I$(MAC_DEPS)/khronos/include -I$(MAC_OPENSSL)/include" LDFLAGS="-Wl,-S -Wl,-headerpad_max_install_names" $(LB_DIST_VARS)
-else
-	-$(MAKE) -C luna-browser -B LB_WINDOW=0 LUNA_UI=$(abspath $(LUNA_UI_DIR)) \
-	    OPT="$(DIST_OPTFLAGS)" $(LB_DIST_VARS)
-endif
-
 .PHONY: syslib-for-dist
 syslib-for-dist:
 	@$(MAKE) syslib guestlib || { \
@@ -3843,12 +3710,12 @@ dist-clean:
 	$(RM) -r "$(BUILD_DIR)/dist"
 	$(RM) lunaria-*.tar.gz lunaria-*.dmg lunaria-*.zip
 
-.PHONY: llsc-test libc-test primary-mutex-test gl-map-test luna-browser luna-browser-test vulkan-test dist dist-stage dist-stage-build dist-mac dist-clean all pixels-test dl-test jit-speed syslib syslib-core artlib syslib-for-dist guestlib syslib-clean host-all macos-deps x86 x86_64 armeabi armeabi-v7a armeabi-v7a-neon arm64-v8a \
+.PHONY: llsc-test libc-test primary-mutex-test gl-map-test vulkan-test dist dist-stage dist-stage-build dist-mac dist-clean all pixels-test dl-test jit-speed syslib syslib-core artlib syslib-for-dist guestlib syslib-clean host-all macos-deps x86 x86_64 armeabi armeabi-v7a armeabi-v7a-neon arm64-v8a \
 	        clean install install-bin install-lib test net-test dvm-test http-chunked-test regex-test charset-test abi-test \
 	        posix-test boot-card-test surface-window-test binary128-test fd-callback-test \
 	        thread-start-test mutex-test heap-test heap-core-test icache-sync-test guestmem-test lock-test \
         gil-test \
-        fetch fetch-libunity fetch-btw fetch-blade-soul fetch-openh264 fetch-framework \
+        fetch fetch-openh264 fetch-framework \
         dynarmic-build
 
 .PHONY: binder-io-test

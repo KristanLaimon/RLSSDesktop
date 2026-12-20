@@ -11,12 +11,7 @@ here=Path(__file__).resolve().parents[1]
 libdir=stage/'lib';libdir.mkdir(exist_ok=True)
 deps=Path(os.environ.get('MAC_DEPS', here/'.deps'))
 search=[stage/'runtime',libdir,here/'runtime',deps/'lib',Path(os.environ.get('MAC_OPENSSL','/opt/homebrew/opt/openssl@3'))/'lib']
-browser=stage/'luna-browser'/'luna-browser'
 queue=[(stage/'lunaria',here/'lunaria')]
-# luna-browser is the WebView engine used when no Chrome is installed.  It is
-# an executable one directory below the bundle root, so ../lib and ../runtime
-# are where its bundled libraries are.
-if browser.is_file():queue.append((browser,here/'luna-browser'/'luna-browser'))
 queue.extend((p,here/'runtime'/p.name) for p in (stage/'runtime').iterdir() if p.is_file())
 # ANGLE loads its Vulkan driver through a manifest, so otool's dependency
 # closure cannot discover it. Ship the driver and its own dependency closure.

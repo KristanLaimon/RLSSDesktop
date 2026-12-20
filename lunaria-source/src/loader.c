@@ -3064,28 +3064,10 @@ main(int argc, const char *argv[])
             fd, null_path);
   }
 
-#ifdef LUNARIA_IOS
-  if ((argc == 3 || (argc == 4 && luna_streq(argv[3], "--mach-socket"))) &&
-      luna_streq(argv[1], "--ios-xpc-service")) {
-    extern int luna_ios_launch_service(const char *, int);
-    return luna_ios_launch_service(argv[2], argc == 4);
-  }
-#endif
   int launch = luna_apk_prepare(&argc, &argv);
   if (launch < 0 && argc == 2 && argv[1][0] != '-') luna_archive_show_failure();
   if (launch) return launch < 0 ? EXIT_FAILURE : EXIT_SUCCESS;
 
-#ifdef LUNARIA_IOS
-  if (argc == 2) {
-    const char *extension = strrchr(argv[1], '.');
-    if (extension && !strcasecmp(extension, ".ipa")) {
-      extern int luna_ios_launch(const char *);
-      int result = luna_ios_launch(argv[1]);
-      if (result) luna_archive_show_failure();
-      return result;
-    }
-  }
-#endif
   /* An app's stdin is /dev/null whatever the launcher's was: a tty or a pipe
    * that never closes would block the guest's first read(0) for ever.  Only
    * a launched package is an app process; a bare test module keeps its input. */

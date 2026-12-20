@@ -59,47 +59,8 @@ int luna_launcher_begin(const char *path);
 void luna_launcher_progress(const char *stage, const char *file, uint64_t bytes, uint64_t total);
 int luna_launcher_cancelled(void);
 void luna_launcher_archive_error(const char *detail);
-int luna_launcher_choose(const char *package, const char *const *profiles, const char *const *labels,
-                         size_t count, char *choice, size_t capacity);
-/* One setting the launcher screen offers next to the application: a key of
- * lunaria.conf, what to call it, and its value (filled in by the caller,
- * edited by the person, read back).  `folder` adds a Browse button that picks
- * a directory. */
-typedef struct luna_launcher_setting {
-  const char *key, *label, *hint;
-  int folder;
-  int compact;      /* shares a row with the neighbouring compact settings */
-  const char *const *choices; /* NULL-terminated values, or NULL for text */
-  const char *const *choice_labels; /* optional display names for choices */
-  char value[1024];
-} luna_launcher_setting;
-
-/* Started with no application: asks which to open and how this installation
- * is set up (path field, luna-ui's file dialog for Browse, drag-and-drop).
- * 0 with the application in `path` and `settings` as edited; -1 when
- * cancelled or there is no display to ask on. */
-int luna_launcher_pick(char *path, size_t capacity,
-                       luna_launcher_setting *settings, size_t count);
-int luna_launcher_pick_named(char *path, size_t capacity, const char *title,
-                             const char *note);
 void luna_launcher_end(int keep_window);
 void *luna_launcher_take_window(void);
-
-/* APKPure discovery and streaming downloads, using the host HTTP client. */
-#define APKPURE_RESULTS 8
-struct apkpure_result {
-  char package[256], title[256];
-};
-/* Return nonzero from progress to cancel. Called on the worker, never the UI. */
-typedef int (*apkpure_progress)(void *, uint64_t, uint64_t);
-int apkpure_package_valid(const char *name);
-int apkpure_search_url(const char *query, char *url, size_t capacity);
-int apkpure_parse_results(const char *html, struct apkpure_result *out, size_t capacity);
-int apkpure_search(const char *query, struct apkpure_result *out, size_t capacity,
-                   char *error, size_t error_size, apkpure_progress progress, void *context);
-int apkpure_download(const char *package, const char *directory, char *path, size_t capacity,
-                     char *error, size_t error_size, apkpure_progress progress, void *context);
-
 
 /* The running app's profile: what exists, which is in use, a fresh name, and
  * starting over under another (returns only when it could not). */
@@ -108,8 +69,6 @@ int luna_apk_profile_list(char (*names)[65], int max);
 int luna_apk_profile_new_name(char *out, size_t cap);
 int luna_apk_restart(const char *profile);
 int luna_apk_restart_device(const char *name);
-/* Starts over with no APK, showing the launcher screen. */
-int luna_apk_restart_launcher(void);
 /* Optional Google packages and their account settings share the current
  * installation's data root. Windows are opened in a separate process. */
 int luna_apk_google_services_installed(void);

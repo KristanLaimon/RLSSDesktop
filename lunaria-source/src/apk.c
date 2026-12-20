@@ -2748,56 +2748,6 @@ static int profiles_list(const char *root, const char *package)
   }
   return luna_directory_close(d);
 }
-static int profiles_choose(const char *root, const char *package, char *choice, size_t capacity)
-{
-  char dir[APK_PATH], relative[512];
-  snprintf(relative, sizeof relative, "profiles/%s", package);
-  if (path_join(dir, sizeof dir, root, relative)) return -1;
-  char **names = calloc(1, sizeof *names);
-  if (!names) return -1;
-  size_t count = 1;
-  names[0] = strdup("default");
-  int result = -1;
-  if (!names[0]) goto done;
-  luna_directory *d = luna_directory_open(dir);
-  if (!d && errno != ENOENT) goto done;
-  if (d) {
-    luna_directory_entry *entry;
-    while ((entry = luna_directory_read(d))) {
-      char path[APK_PATH];
-      if (!profile_valid(entry->d_name) || luna_streq(entry->d_name, "default")) continue;
-      if (path_join(path, sizeof path, dir, entry->d_name)) {
-        luna_directory_close(d);
-        goto done;
-      }
-      if (!directory(path)) continue;
-      char **grown = realloc(names, (count+1)*sizeof *names);
-      if (!grown) {
-        luna_directory_close(d);
-        goto done;
-      }
-      names= grown;
-      names[count] = strdup(entry->d_name);
-      if (!names[count]) {
-        luna_directory_close(d);
-        goto done;
-      }
-      ++count;
-    }
-    if (luna_directory_close(d)) goto done;
-  }
-  if (count == 1) {
-    result = copy_text(choice, capacity, names[0]);
-    goto done;
-  }
-  result = luna_launcher_choose(package, (const char *const *)names,
-                                (const char *const *)names, count, choice, capacity);
-  if (result) apk_error("profile selection requires the launch window; use --profile NAME for a headless run");
-done:
-  for (size_t i=0; i<count; ++i) free(names[i]);
-  free(names);
-  return result;
-}
 static int profile_storage(const char *root, const char *package, const char *profile)
 {
   if (!profile_valid(profile) || !package_valid(package))
@@ -3276,7 +3226,7 @@ static void apk_help(void)
 {
   puts("Usage: lunaria [--config FILE] [--data-root DIR] [--device NAME] [--profile NAME] APP.apk|APP.apkm|APP.aab|APP.xapk|APP.apks\n"
        "       lunaria --list-devices\n"
-       "       lunaria [--list-profiles | --choose-profile | --prepare-profile | --install-only] APP.apk\n"
+       "       lunaria [--list-profiles | --prepare-profile | --install-only] APP.apk\n"
        "       lunaria --install-system APP.apk\n"
        "       lunaria --google-services [--data-root DIR]\n"
        "       lunaria MODULE.so\n\n"
@@ -3311,139 +3261,6 @@ static int conf_default_path(char *out, size_t cap)
 }
 
 /* The line's key when it is an active `LUNARIA_*=value` line, else NULL. */
-static char *conf_line_key(char *line, char **value)
-{
-  char *p = trim(line);
-  if (*p == '#' || *p == '[' || !*p)
-    return NULL;
-  char *eq = strchr(p, '=');
-  if (!eq)
-    return NULL;
-  *eq = 0;
-  *value = trim(eq + 1);
-  return trim(p);
-}
-
-/* The value of `key` in the common part of the file, or "" */
-static void conf_get(const char *path, const char *key, char *out, size_t cap)
-{
-  out[0] = 0;
-  FILE *f = open_file(path, "rb");
-  if (!f)
-    return;
-  char line[APK_META];
-  while (fgets(line, sizeof line, f)) {
-    char *p = trim(line), *value = NULL;
-    if (*p == '[')
-      break;
-    char *k = conf_line_key(line, &value);
-    if (k && !strcmp(k, key)) {
-      size_t n = strlen(value);
-      if (n >= 2 && ((value[0] == '"' && value[n - 1] == '"') || (value[0] == '\'' && value[n - 1] == '\''))) {
-        value[n - 1] = 0;
-        value++;
-      }
-      if (strlen(value) < cap)
-        strcpy(out, value);
-      break;
-    }
-  }
-  fclose(f);
-}
-
-/* Sets (or, with an empty value, removes) `key` in the common part, keeping
- * every other line and every [package] block as it was.  The file is replaced
- * whole, so an interrupted write leaves the old one. */
-static int conf_set(const char *path, const char *key, const char *value)
-{
-  char **lines = NULL;
-  size_t n = 0, cap = 0;
-  int result = -1;
-  FILE *f = open_file(path, "rb");
-  if (f) {
-    char line[APK_META];
-    while (fgets(line, sizeof line, f)) {
-      size_t len = strlen(line);
-      while (len && (line[len - 1] == '\n' || line[len - 1] == '\r'))
-        line[--len] = 0;
-      if (n == cap) {
-        char **grown = realloc(lines, (cap = cap ? cap * 2 : 64) * sizeof *lines);
-        if (!grown)
-          goto done;
-        lines = grown;
-      }
-      if (!(lines[n] = strdup(line)))
-        goto done;
-      n++;
-    }
-    fclose(f);
-    f = NULL;
-  }
-  size_t section = n, found = n;
-  for (size_t i = 0; i < n && section == n; i++) {
-    char copy[APK_META];
-    snprintf(copy, sizeof copy, "%s", lines[i]);
-    char *t = trim(copy), *v = NULL;
-    if (*t == '[') {
-      section = i;
-      break;
-    }
-    char *k = conf_line_key(copy, &v);
-    if (k && !strcmp(k, key))
-      found = i;
-  }
-  char text[APK_META];
-  snprintf(text, sizeof text, "%s=%s", key, value);
-  if (found < n) {
-    free(lines[found]);
-    if (*value) {
-      lines[found] = strdup(text);
-    } else {
-      memmove(lines + found, lines + found + 1, (n - found - 1) * sizeof *lines);
-      n--;
-      lines[n] = NULL;
-      goto write;
-    }
-    if (!lines[found])
-      goto done;
-  } else if (*value) {
-    if (n == cap) {
-      char **grown = realloc(lines, (cap = cap ? cap * 2 : 64) * sizeof *lines);
-      if (!grown)
-        goto done;
-      lines = grown;
-    }
-    memmove(lines + section + 1, lines + section, (n - section) * sizeof *lines);
-    if (!(lines[section] = strdup(text)))
-      goto done;
-    n++;
-  }
-write:
-  ;
-  char temp[APK_PATH];
-  if (snprintf(temp, sizeof temp, "%s.tmp", path) >= (int)sizeof temp)
-    goto done;
-  FILE *out = open_file(temp, "wb");
-  if (!out)
-    goto done;
-  for (size_t i = 0; i < n; i++)
-    fprintf(out, "%s\n", lines[i]);
-  if (fclose(out) || luna_file_rename(temp, path)) {
-    remove(temp);
-    goto done;
-  }
-  result = 0;
-done:
-  if (f)
-    fclose(f);
-  for (size_t i = 0; i < n; i++)
-    free(lines[i]);
-  free(lines);
-  if (result)
-    apk_error("cannot save %s: %s", path, strerror(errno));
-  return result;
-}
-
 /* Publish the active guest properties as the default JSON identity. Explicit
  * LUNARIA_PIF_<FIELD> values and LUNARIA_PIF=0 still take precedence. */
 static int pif_publish(const char *root)
@@ -3499,93 +3316,47 @@ static int pif_publish(const char *root)
   return 0;
 }
 
-/* No application on the command line: ask which to open and how this
- * installation is set up, save what was changed, and carry on as if the path
- * had been given.  The data folder leads because it is the one choice that
- * cannot be taken back: a later run pointed elsewhere does not find what an
- * earlier one downloaded. */
-static int launcher_ask(int *argc, const char ***argv)
-{
-  static const char *const devices[] = {"", "pixel6", "pixel6pro", "pixel7", "galaxys21", "lunaria", NULL};
-  static const struct {
-    const char *key, *label, *hint;
-    int folder, compact;
-  } fields[] = {
-    {"LUNARIA_DATA_ROOT", "Data folder", "Where the app's files live. Keep it set: a different folder starts from nothing.", 1, 0},
-    {"LUNARIA_CACHE_DIR", "Package cache folder", "Empty: cache/packages inside the data folder.", 1, 0},
-    {"LUNARIA_DEVICE", "Device", "", 0, 1},
-    {"LUNARIA_WIDTH", "Width (px)", "", 0, 1},
-    {"LUNARIA_HEIGHT", "Height (px)", "", 0, 1},
-  };
-  static luna_launcher_setting settings[sizeof fields / sizeof fields[0]];
-  static char chosen[APK_PATH], conf[APK_PATH], before[sizeof fields / sizeof fields[0]][1024];
-  static const char *synthesized[3];
-  if (conf_default_path(conf, sizeof conf))
-    return -1;
-  for (size_t i = 0; i < sizeof fields / sizeof fields[0]; i++) {
-    settings[i].key = fields[i].key;
-    settings[i].label = fields[i].label;
-    settings[i].hint = fields[i].hint;
-    settings[i].folder = fields[i].folder;
-    settings[i].compact = fields[i].compact;
-    settings[i].choices = luna_streq(fields[i].key, "LUNARIA_DEVICE") ? devices : NULL;
-    const char *env = getenv(fields[i].key);
-    if (env && *env && strlen(env) < sizeof settings[i].value)
-      strcpy(settings[i].value, env);
-    else
-      conf_get(conf, fields[i].key, settings[i].value, sizeof settings[i].value);
-    strcpy(before[i], settings[i].value);
-  }
-  if (luna_launcher_pick(chosen, sizeof chosen, settings, sizeof fields / sizeof fields[0]) != 0)
-    return 1;
-  for (size_t i = 0; i < sizeof fields / sizeof fields[0]; i++) {
-    if (!strcmp(before[i], settings[i].value))
-      continue;
-    if (conf_set(conf, fields[i].key, settings[i].value))
-      return -1;
-    if (*settings[i].value && env_set(fields[i].key, settings[i].value, true))
-      return -1;
-    if (!*settings[i].value && luna_os_unsetenv(fields[i].key))
-      return apk_error("cannot clear %s: %s", fields[i].key, strerror(errno));
-  }
-  if (env_set("LUNARIA_CONF", conf, true))
-    return -1;
-  synthesized[0] = *argc > 0 ? (*argv)[0] : "lunaria";
-  synthesized[1] = chosen;
-  synthesized[2] = NULL;
-  *argc = 2;
-  *argv = synthesized;
-  return 0;
-}
-
 /* 0: enter the loader, 1: command completed, -1: failure. */
 static void restart_remember(int argc, const char **argv);
 static int restart_environment_remember(void);
 static int restart_environment_option(const char *key, const char *value);
+
+static int sideswipe_check_apk(const char *path)
+{
+  struct zip archive = {0};
+  struct manifest *manifest = calloc(1, sizeof *manifest);
+  if (!manifest) return apk_error("cannot read APK manifest");
+  int result = -1;
+  if (!zip_open(&archive, path) && !manifest_zip(&archive, manifest)) {
+    if (strcmp(manifest->package, "com.Psyonix.RL2D") != 0)
+      apk_error("this fork only supports Rocket League Sideswipe");
+    else if (!zip_find(&archive, "lib/arm64-v8a/libUE4.so"))
+      apk_error("select a Sideswipe APK containing the ARM64 game");
+    else
+      result = 0;
+  }
+  zip_close(&archive);
+  manifest_free(manifest);
+  return result;
+}
+
 static int apk_prepare_inner(int *argc, const char ***argv)
 {
   if (*argc >= 2 && (!strcmp((*argv)[1], "--apk-process-arm64") || !strcmp((*argv)[1], "--apk-process-arm32") ||
                      !strcmp((*argv)[1], "--service-process-arm64") || !strcmp((*argv)[1], "--service-process-arm32")))
     return 0;
+#ifdef _WIN32
+  if (*argc == 3 && !strcmp((*argv)[1], "--check-apk"))
+    return sideswipe_check_apk((*argv)[2]) ? -1 : 1;
+#endif
+  if (*argc < 2) return apk_error("select a Rocket League Sideswipe APK in RLSSDesk");
   if (restart_environment_remember()) return apk_error("cannot retain the launch environment");
-  if (*argc < 2) {
-    /* Started with nothing to run (a double-clicked app, a launcher icon).
-     * Without a display there is nobody to ask. */
-    const int asked = launcher_ask(argc, argv);
-    if (asked) {
-      luna_launcher_end(0);
-      if (asked > 0)
-        apk_help();
-      return asked > 0 ? 1 : -1;
-    }
-  }
   restart_remember(*argc, *argv);
-  bool list = false, prepare = false, install = false, choose = false, profile_requested = false;
-  bool system_install = false, google_setup = false;
+  bool list = false, prepare = false, install = false, profile_requested = false;
+  bool system_install = false;
   /* --service-host: prepare this package exactly as for a launch, then run it as a
    * headless component host (control socket on fd 3) instead of its launcher. */
   bool service_host = false;
-  bool launch_ui_ready = false;
   int at = 1;
   for (; at < *argc; at++) {
     const char *arg = (*argv)[at];
@@ -3620,14 +3391,8 @@ static int apk_prepare_inner(int *argc, const char ***argv)
       install = true;
       continue;
     }
-    if (luna_streq(arg, "--install-system") || luna_streq(arg, "--google-services")) {
+    if (luna_streq(arg, "--install-system")) {
       install = system_install = true;
-      google_setup = luna_streq(arg, "--google-services");
-      continue;
-    }
-    if (luna_streq(arg, "--choose-profile")) {
-      choose = true;
-      profile_requested = false;
       continue;
     }
     const char *key = NULL, *value = NULL;
@@ -3665,23 +3430,16 @@ static int apk_prepare_inner(int *argc, const char ***argv)
          luna_streq(key, "LUNARIA_DEVICE")) &&
         restart_environment_option(key, value)) return -1;
     if (luna_streq(key, "LUNARIA_PROFILE")) {
-      choose = false;
       profile_requested = true;
     }
   }
-  char selected[APK_PATH];
-  const char *argument;
-  if (at == *argc && google_setup) {
-    char note[APK_PATH + 128];
-    snprintf(note, sizeof note, "Shared data folder: %s",
-             env_value("LUNARIA_DATA_ROOT", "."));
-    if (luna_launcher_pick_named(selected, sizeof selected, "Install Google services", note)) return 1;
-    argument = selected;
-  } else {
-    if (at >= *argc || *argc - at != 1) return apk_error("specify one APK or module");
-    argument = (*argv)[at];
-  }
+  if (at >= *argc || *argc - at != 1) return apk_error("specify one APK");
+  const char *argument = (*argv)[at];
   bool container = suffix(argument, ".xapk") || suffix(argument, ".apks") || suffix(argument, ".apkm");
+#ifdef _WIN32
+  if (system_install || !suffix(argument, ".apk"))
+    return apk_error("specify a Rocket League Sideswipe APK");
+#endif
   if (!container && !suffix(argument, ".apk") && !suffix(argument, ".aab")) {
     if (at != 1)
       return apk_error("APK options require an APK archive");
@@ -3690,6 +3448,9 @@ static int apk_prepare_inner(int *argc, const char ***argv)
   char input[APK_PATH], decrypted[APK_PATH] = "", cwd[APK_PATH], exedir[APK_PATH], conf[APK_PATH], root[APK_PATH], cache_root[APK_PATH], cache[APK_PATH], pkgdir[APK_PATH], inst[APK_PATH], base[APK_PATH], ready[APK_PATH];
   if (!luna_file_realpath(argument, input, sizeof input) || !apk_getcwd(cwd, sizeof cwd) || luna_os_executable_path(exedir, sizeof exedir))
     return apk_error("cannot resolve APK or executable path");
+#ifdef _WIN32
+  if (sideswipe_check_apk(input)) return -1;
+#endif
   /* APKPure's XAPK endpoint also serves ordinary APKs. The extension is a
    * download label, not the archive structure: inspect the central directory
    * before both launcher metadata and installation choose a parsing path. */
@@ -3721,9 +3482,9 @@ static int apk_prepare_inner(int *argc, const char ***argv)
 #endif
   if (conf_default_path(conf, sizeof conf) || env_set("LUNARIA_CONF", conf, true) || config_load(conf, NULL))
     return -1;
-  if (((!list && !prepare && !install) || choose || google_setup) && !service_host) {
+  if (!list && !prepare && !install && !service_host) {
     if (launcher_display_metadata(archive, container, conf) || font_defaults(exedir)) return -1;
-    launch_ui_ready = luna_launcher_begin(input) != 0;
+    luna_launcher_begin(input);
   }
   if (absolute_path(env_value("LUNARIA_DATA_ROOT", cwd), root, sizeof root) || mkdirs(root))
     return -1;
@@ -3844,12 +3605,6 @@ static int apk_prepare_inner(int *argc, const char ***argv)
   if (system_install && !google_package_path(m->package)) {
     apk_error("select a Google Play services, Play Store, or Google Services Framework APK/XAPK");
     goto done;
-  }
-  char chosen[65];
-  if (choose || (!profile_requested && !list && !prepare && !install &&
-                 (launch_ui_ready || env_true("LUNARIA_PROFILE_PROMPT")))) {
-    if (profiles_choose(root, m->package, chosen, sizeof chosen) ||
-        env_set("LUNARIA_PROFILE", chosen, true)) goto done;
   }
   char profile[65];
   if (copy_text(profile, sizeof profile, env_value("LUNARIA_PROFILE", "default"))) goto done;
@@ -4243,7 +3998,7 @@ static int apk_restart(const char *profile, const struct lunaria_device *device)
       ++i;
       continue;
     }
-    if (!strncmp(a, "--profile=", 10) || luna_streq(a, "--choose-profile")) continue;
+    if (!strncmp(a, "--profile=", 10)) continue;
     if (device && !strncmp(a, "--device=", 9)) continue;
     args[n++] = a;
   }
@@ -4437,23 +4192,6 @@ int luna_apk_google_services_open(int setup, const char *profile)
     return -1;
   }
   return 0;
-}
-
-/* Starts over with no arguments: the screen a launch without an APK shows,
- * where another one can be chosen.  Returns only when it could not. */
-int luna_apk_restart_launcher(void)
-{
-  char exe[APK_PATH];
-  if (!g_restart_environment || luna_os_executable_path(exe, sizeof exe)) return -1;
-  const char *args[2] = { exe, NULL };
-  fprintf(stderr, "[apk] returning to the launcher\n");
-  fflush(NULL);
-#ifdef _WIN32
-  _execve(exe, args, (const char *const *)g_restart_environment);
-#else
-  execve(exe, (char *const *)args, g_restart_environment);
-#endif
-  return -1;
 }
 
 int luna_apk_prepare(int *argc, const char ***argv)

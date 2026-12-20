@@ -57,16 +57,9 @@ rm -rf "$stage"
 mkdir -p "$stage" "$stage/runtime" "$stage/lib" "$stage/fonts"
 
 cp -p "$binary" "$stage/$executable"
-cp -R ./keymaps "$stage/"
 [ -f lunaria.conf.sample ] && cp -p lunaria.conf.sample "$stage/"
 [ -f README.md ] && cp -p README.md "$stage/"
-[ -f README.ja.md ] && cp -p README.ja.md "$stage/"
 [ -f LICENSE ] && cp -p LICENSE "$stage/"
-if [ "$os" = linux ]; then
-    mkdir -p "$stage/scripts" "$stage/systemd"
-    [ -f scripts/lunaria-server.sh ] && cp -p scripts/lunaria-server.sh "$stage/scripts/" && chmod 0755 "$stage/scripts/lunaria-server.sh"
-    [ -f systemd/lunaria@.service ] && cp -p systemd/lunaria@.service "$stage/systemd/"
-fi
 mkdir -p "$stage/licenses"
 cp -p src/lib/musl/COPYRIGHT "$stage/licenses/musl.txt"
 cp -p LICENSE.unicode "$stage/licenses/unicode.txt"
@@ -90,17 +83,6 @@ if [ -s runtime/framework-res/resources.arsc ]; then
     cp -R runtime/framework-res "$stage/runtime/"
 else
     echo 'warning: runtime/framework-res is missing (run scripts/install-framework.py); the bundle will not show WebView dialogs' >&2
-fi
-
-# luna-browser, the WebView engine used when no Chrome is installed (and the
-# fallback when Chrome does not start).  The emulator looks for it next to
-# itself, or in an app bundle's Resources.  It is built by the Makefile's
-# dist step; a tree without it still packs, with Chrome as the only engine.
-if [ -f luna-browser/"luna-browser$exe_suffix" ]; then
-    mkdir -p "$stage/luna-browser"
-    cp -p luna-browser/"luna-browser$exe_suffix" "$stage/luna-browser/"
-else
-    msg 'luna-browser is not built: WebView content needs an installed Chrome'
 fi
 
 # The guest-side AArch64 system libraries, when they have been built.  Without
@@ -133,7 +115,7 @@ done
 # kernel and to the dynamic loader that is already running this process.
 bundle_linux() {
     _keep="$1"
-    for _bin in "$stage/lunaria" "$stage/luna-browser/luna-browser" "$stage"/runtime/*.so; do
+    for _bin in "$stage/lunaria" "$stage"/runtime/*.so; do
         [ -f "$_bin" ] || continue
         ldd "$_bin" 2>/dev/null | while read -r _name _arrow _path _rest; do
             [ "$_arrow" = '=>' ] || continue

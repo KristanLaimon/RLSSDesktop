@@ -3197,7 +3197,6 @@ static int menu_main_rows(struct menu_buf *b, int parent_y[SUB_COUNT])
     snprintf(label, sizeof label, "%s", luna_apk_profile_current());
     y += menu_item(b, "sub-profile", "Profile", false, label);
     y += menu_item(b, "restart", "Restart", false, NULL);
-    y += menu_item(b, "launcher", "Back to launcher", false, NULL);
   }
   y += menu_item(b, "quit", "Quit Lunaria", false, NULL);
   return y + PAD;
@@ -3371,7 +3370,6 @@ static int menu_sub_rows(struct menu_buf *b)
     y += menu_item(b, NULL, luna_apk_google_package_installed("com.android.vending") ? "Play Store installed" : "Play Store missing", false, NULL);
     y += menu_item(b, NULL, luna_apk_google_package_installed("com.google.android.gsf") ? "Services Framework installed" : "Services Framework missing", false, NULL);
     y += menu_item(b, "google-off", "Do not use Google services", !luna_google_services_enabled(), NULL);
-    y += menu_item(b, busy ? NULL : "google-install", "Install Google APK / XAPK...", false, NULL);
     y += menu_item(b, installed && !busy ? "google-new" : NULL, "Sign in to a new environment...", false, NULL);
     y += menu_item(b, installed && !busy ? "google-signin" : NULL, "Sign in to selected environment...", false, NULL);
     y += menu_sep(b);
@@ -3846,7 +3844,7 @@ static void menu_clicked(const char *id)
       menu_notice_locked("GMS environment selected; restart the app to apply");
     } else menu_notice_locked("Cannot save GMS environment");
     keep_open = true;
-  } else if (luna_streq(id, "google-install") || luna_streq(id, "google-signin") || luna_streq(id, "google-new")) {
+  } else if (luna_streq(id, "google-signin") || luna_streq(id, "google-new")) {
     char fresh[65];
     const char *profile = g_google_choice[0] ? g_google_choice : luna_google_profile_current();
     int result = 0;
@@ -3859,7 +3857,7 @@ static void menu_clicked(const char *id)
         else result = -1;
       }
     }
-    if (!result && !luna_apk_google_services_open(luna_streq(id, "google-install"), profile))
+    if (!result && !luna_apk_google_services_open(false, profile))
       menu_notice_locked("Opening Google services...");
     else {
       menu_notice_locked("Cannot open Google services");
@@ -4165,12 +4163,6 @@ static void menu_clicked(const char *id)
       pthread_mutex_lock(&g_menu_lock);
     }
     menu_notice_locked("Cannot restart");
-    keep_open = true;
-  } else if (luna_streq(id, "launcher")) {
-    pthread_mutex_unlock(&g_menu_lock);
-    luna_apk_restart_launcher();
-    pthread_mutex_lock(&g_menu_lock);
-    menu_notice_locked("Cannot return to the launcher");
     keep_open = true;
   } else if (luna_streq(id, "record") || luna_streq(id, "play")) {
     pthread_mutex_unlock(&g_menu_lock);

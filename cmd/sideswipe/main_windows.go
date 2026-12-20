@@ -75,7 +75,7 @@ func (l launcher) gamepads() ([]string, map[string]string, error) {
 func main() {
 	application := app.NewWithID("rlssdesk")
 	window := application.NewWindow("RLSSDesk")
-	window.Resize(fyne.NewSize(620, 600))
+	window.Resize(fyne.NewSize(890, 725))
 	window.SetContent(widget.NewLabel("Preparando Lunaria…"))
 	go func() {
 		cache, err := os.UserCacheDir()

@@ -12,14 +12,6 @@ import (
 
 const gamepadMappingPreference = "gamepad-mapping"
 
-var gamepadControls = [...]struct{ name, label string }{
-	{"LEFT_SHOULDER", "LB"}, {"LT", "LT"}, {"BACK", "View"}, {"LEFT_THUMB", "L3"},
-	{"DPAD_UP", "Arriba"}, {"DPAD_DOWN", "Abajo"},
-	{"DPAD_LEFT", "Izquierda"}, {"DPAD_RIGHT", "Derecha"},
-	{"RIGHT_SHOULDER", "RB"}, {"RT", "RT"}, {"START", "Menu"}, {"RIGHT_THUMB", "R3"},
-	{"Y", "Y"}, {"X", "X"}, {"B", "B"}, {"A", "A"},
-}
-
 func showGamepadMapping(window fyne.Window, prefs fyne.Preferences, selected string) {
 	saved := make(map[string]string)
 	for _, assignment := range strings.Split(prefs.String(gamepadMappingPreference), ";") {
@@ -28,18 +20,11 @@ func showGamepadMapping(window fyne.Window, prefs fyne.Preferences, selected str
 		}
 	}
 	var entries [len(gamepadControls)]*widget.Entry
-	var left, right []*widget.FormItem
 	for i, control := range gamepadControls {
 		entry := widget.NewEntry()
 		entry.SetPlaceHolder(control.name)
 		entry.SetText(saved[control.name])
 		entries[i] = entry
-		item := widget.NewFormItem(control.label, entry)
-		if i < len(gamepadControls)/2 {
-			left = append(left, item)
-		} else {
-			right = append(right, item)
-		}
 	}
 
 	controller := widget.NewLabel("Mando · " + selected)
@@ -49,10 +34,9 @@ func showGamepadMapping(window fyne.Window, prefs fyne.Preferences, selected str
 	feedback := widget.NewLabel("")
 	feedback.Wrapping = fyne.TextWrapWord
 	feedback.Hide()
-	fields := container.NewGridWithColumns(2, widget.NewForm(left...), widget.NewForm(right...))
+	diagram := container.NewScroll(newGamepadDiagram(entries))
 	editor := dialog.NewCustomWithoutButtons("Configurar botones",
-		container.NewBorder(nil, feedback, nil, nil,
-			container.NewVScroll(container.NewVBox(controller, instructions, fields))), window)
+		container.NewBorder(container.NewVBox(controller, instructions), feedback, nil, nil, diagram), window)
 	save := widget.NewButton("Guardar", func() {
 		var assignments []string
 		for i, entry := range entries {

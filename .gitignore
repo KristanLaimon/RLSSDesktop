@@ -7,6 +7,8 @@ PROMPT.md
 /.foxnvim/
 /gnurx-compat/
 /lunaria/
+/dist/
+/cmd/sideswipe/payload/runtime.zip
 /msys64/
 /tmp_*/
 /rl-*-frames/

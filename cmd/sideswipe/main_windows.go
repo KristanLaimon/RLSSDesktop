@@ -18,6 +18,7 @@ import (
 	"fyne.io/fyne/v2/storage"
 	"fyne.io/fyne/v2/widget"
 	"github.com/aperturerobotics/go-winjob"
+	"golang.org/x/sys/windows"
 )
 
 type resolution struct {
@@ -39,7 +40,7 @@ type launcher struct {
 func (l launcher) command(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, filepath.Join(l.runtime, "lunaria-sideswipe.exe"), args...)
 	cmd.Dir = l.runtime
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 	cmd.Env = append(cmd.Environ(),
 		"SSL_CERT_FILE="+filepath.Join(l.runtime, "cert.pem"),
 		"LUNARIA_DATA_ROOT="+l.data,

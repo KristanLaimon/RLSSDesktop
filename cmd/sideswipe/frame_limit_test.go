@@ -12,8 +12,8 @@ import (
 func TestApplySideswipeFrameLimitUsesSavedGraphicsPreference(t *testing.T) {
 	data := t.TempDir()
 	saved := filepath.Join(data, sideswipeSaved, "files", sideswipeUESaved)
-	savePath := filepath.Join(saved, "SaveGames", "SaveData_Global.sav")
-	if err := os.MkdirAll(filepath.Dir(savePath), 0700); err != nil {
+	saveDir := filepath.Join(saved, "SaveGames")
+	if err := os.MkdirAll(saveDir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	original := []byte("\x11\xba\x05\xf0other preferences" +
@@ -21,8 +21,20 @@ func TestApplySideswipeFrameLimitUsesSavedGraphicsPreference(t *testing.T) {
 	valueOffset := len(original)
 	original = binary.LittleEndian.AppendUint32(original, math.Float32bits(60))
 	original = append(original, "remaining properties"...)
-	if err := os.WriteFile(savePath, original, 0600); err != nil {
-		t.Fatal(err)
+	// Each profile can have a different limit. The global save already
+	// matches the first request, so it must not short-circuit the other saves.
+	global := bytes.Clone(original)
+	binary.LittleEndian.PutUint32(global[valueOffset:], math.Float32bits(180))
+	saves := map[string][]byte{
+		"SaveData_Global.sav":                           global,
+		"SaveData_0123456789abcdef0123456789abcdef.sav": original,
+		"SaveData_fedcba9876543210fedcba9876543210.sav": original,
+		"DeviceSave.sav":                                original,
+	}
+	for name, contents := range saves {
+		if err := os.WriteFile(filepath.Join(saveDir, name), contents, 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := applySideswipeFrameLimit(data, 181); err == nil {
 		t.Fatal("an FPS target above 180 was accepted")
@@ -32,14 +44,18 @@ func TestApplySideswipeFrameLimitUsesSavedGraphicsPreference(t *testing.T) {
 		if err := applySideswipeFrameLimit(data, fps); err != nil {
 			t.Fatal(err)
 		}
-		got, err := os.ReadFile(savePath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := bytes.Clone(original)
-		binary.LittleEndian.PutUint32(want[valueOffset:], math.Float32bits(float32(fps)))
-		if !bytes.Equal(got, want) {
-			t.Fatalf("MaxFPS update for %d did not preserve the rest of the save", fps)
+		for name, contents := range saves {
+			got, err := os.ReadFile(filepath.Join(saveDir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := bytes.Clone(contents)
+			if name != "DeviceSave.sav" {
+				binary.LittleEndian.PutUint32(want[valueOffset:], math.Float32bits(float32(fps)))
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatalf("unexpected contents in %s after setting %d FPS", name, fps)
+			}
 		}
 	}
 

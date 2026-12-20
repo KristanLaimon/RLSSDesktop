@@ -28,17 +28,30 @@ func applySideswipeFrameLimit(data string, fps int) error {
 			return err
 		}
 	}
-	// Sideswipe reapplies the graphics preference in its global save when loading a player.
-	path = filepath.Join(saved, "SaveGames", "SaveData_Global.sav")
-	contents, err = os.ReadFile(path)
+	// Sideswipe loads the global preference first and the player's preference after login.
+	saveDir := filepath.Join(saved, "SaveGames")
+	saves, err := os.ReadDir(saveDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if updateSavedFrameLimit(contents, fps) {
-		return writeFrameLimitFile(path, contents)
+	for _, save := range saves {
+		name := save.Name()
+		if !save.Type().IsRegular() || !strings.HasPrefix(name, "SaveData_") || !strings.HasSuffix(name, ".sav") {
+			continue
+		}
+		path := filepath.Join(saveDir, name)
+		contents, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if updateSavedFrameLimit(contents, fps) {
+			if err := writeFrameLimitFile(path, contents); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

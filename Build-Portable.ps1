@@ -55,23 +55,29 @@ try {
         }
     }
 
-    $temporaryPayload = "$payload.tmp"
-    $stream = [IO.File]::Create($temporaryPayload)
+    $temporaryPayload = Join-Path (Split-Path -Parent $payload) ('.runtime-' + [guid]::NewGuid() + '.tmp')
     try {
-        $zip = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create)
+        $stream = [IO.File]::Create($temporaryPayload)
         try {
-            foreach ($relative in $portableFiles.Keys) {
-                $source = (Resolve-Path -LiteralPath $portableFiles[$relative]).Path
-                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-                    $zip, $source, $relative, [IO.Compression.CompressionLevel]::Optimal)
+            $zip = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create)
+            try {
+                foreach ($relative in $portableFiles.Keys) {
+                    $source = (Resolve-Path -LiteralPath $portableFiles[$relative]).Path
+                    [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                        $zip, $source, $relative, [IO.Compression.CompressionLevel]::Optimal)
+                }
+            } finally {
+                $zip.Dispose()
             }
         } finally {
-            $zip.Dispose()
+            $stream.Dispose()
         }
+        Move-Item -LiteralPath $temporaryPayload -Destination $payload -Force
     } finally {
-        $stream.Dispose()
+        if (Test-Path -LiteralPath $temporaryPayload) {
+            Remove-Item -LiteralPath $temporaryPayload
+        }
     }
-    Move-Item -LiteralPath $temporaryPayload -Destination $payload -Force
 
     $env:CGO_ENABLED = '1'
     $env:GOOS = 'windows'

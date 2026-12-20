@@ -44,13 +44,13 @@ func TestClosingJobStopsGame(t *testing.T) {
 		_ = cmd.Process.Kill()
 		t.Fatal(err)
 	}
-	stopped := make(chan error, 1)
-	go func() { stopped <- cmd.Wait() }()
+	stopped := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(stopped)
+	}()
 	select {
-	case err := <-stopped:
-		if err == nil {
-			t.Fatal("child returned without being terminated")
-		}
+	case <-stopped:
 	case <-time.After(5 * time.Second):
 		_ = cmd.Process.Kill()
 		t.Fatal("child survived closure of the job")

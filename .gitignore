@@ -9,6 +9,7 @@ PROMPT.md
 /lunaria/
 /dist/
 /cmd/sideswipe/payload/runtime.zip
+/cmd/sideswipe/payload/.runtime-*.tmp
 /msys64/
 /tmp_*/
 /rl-*-frames/

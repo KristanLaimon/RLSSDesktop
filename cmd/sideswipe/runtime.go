@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 )
 
-//go:embed payload/*
+//go:embed payload
 var payload embed.FS
 
 func prepareRuntime(base string) (string, error) {

@@ -225,6 +225,11 @@ func launcherLink(text, address string) *widget.Hyperlink {
 	return link
 }
 
+const (
+	disconnectedControllerArtwork      = "disconnected-controller.png"
+	disconnectedControllerTranslucency = .15
+)
+
 func controllerArtwork(name string) string {
 	name = strings.ToLower(strings.TrimSpace(name))
 	switch {
@@ -232,7 +237,9 @@ func controllerArtwork(name string) string {
 		strings.Contains(name, "dualsense"), strings.HasPrefix(name, "ps3 "),
 		strings.HasPrefix(name, "ps4 "), strings.HasPrefix(name, "ps5 "):
 		return "playstation-controller.png"
-	case name == "", strings.Contains(name, "xbox"), strings.HasPrefix(name, "x360 "):
+	case name == "":
+		return disconnectedControllerArtwork
+	case strings.Contains(name, "xbox"), strings.HasPrefix(name, "x360 "):
 		return "xbox-controller.png"
 	default:
 		return "generic-controller.png"

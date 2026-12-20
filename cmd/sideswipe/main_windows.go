@@ -56,24 +56,31 @@ func (l launcher) command(ctx context.Context, args ...string) *exec.Cmd {
 	return cmd
 }
 
-func (l launcher) gamepads() ([]string, map[string]string, error) {
+func (l launcher) gamepads() ([]string, map[string]string, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	output, err := l.command(ctx, "--list-gamepads").Output()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	var labels []string
+	var firstConnectedName string
 	slots := make(map[string]string)
 	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
 		fields := strings.SplitN(strings.TrimSuffix(line, "\r"), "\t", 3)
-		if len(fields) == 3 && fields[1] == "1" {
+		if len(fields) != 3 {
+			continue
+		}
+		if firstConnectedName == "" {
+			firstConnectedName = fields[2]
+		}
+		if fields[1] == "1" {
 			label := fields[0] + " · " + fields[2]
 			labels = append(labels, label)
 			slots[label] = fields[0]
 		}
 	}
-	return labels, slots, nil
+	return labels, slots, firstConnectedName, nil
 }
 
 func main() {
@@ -183,7 +190,9 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	pads := widget.NewSelect(nil, nil)
 	slots := make(map[string]string)
 	var detectedLabels []string
-	controllerImage := launcherImage("xbox-controller.png")
+	var firstConnectedName string
+	controllerImage := launcherImage(disconnectedControllerArtwork)
+	controllerImage.Translucency = disconnectedControllerTranslucency
 	pads.OnChanged = func(selected string) {
 		if _, found := slots[selected]; !found {
 			selected = ""
@@ -192,8 +201,15 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 			}
 		}
 		_, name, _ := strings.Cut(selected, " · ")
+		if name == "" {
+			name = firstConnectedName
+		}
 		asset := controllerArtwork(name)
 		if controllerImage.Resource.Name() != asset {
+			controllerImage.Translucency = 0
+			if asset == disconnectedControllerArtwork {
+				controllerImage.Translucency = disconnectedControllerTranslucency
+			}
 			controllerImage.Resource = launcherAsset(asset)
 			controllerImage.Refresh()
 		}
@@ -233,7 +249,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		scan.Disable()
 		setPadStatus("Looking for controllers…", "Buscando mandos…")
 		go func() {
-			labels, detected, err := l.gamepads()
+			labels, detected, firstName, err := l.gamepads()
 			fyne.Do(func() {
 				if closing {
 					return
@@ -243,7 +259,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 					setPadStatus("Could not detect controllers", "No se pudieron consultar los mandos")
 					return
 				}
-				detectedLabels, slots = labels, detected
+				detectedLabels, slots, firstConnectedName = labels, detected, firstName
 				refreshPads()
 				if len(labels) == 0 {
 					setPadStatus("No compatible controllers connected", "No hay mandos compatibles conectados")

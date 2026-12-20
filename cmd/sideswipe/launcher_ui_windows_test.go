@@ -4,6 +4,7 @@ import "testing"
 
 func TestControllerArtwork(t *testing.T) {
 	for _, device := range []struct{ name, asset string }{
+		{"", "disconnected-controller.png"},
 		{"PS4 Controller", "playstation-controller.png"},
 		{"Sony DualSense Edge", "playstation-controller.png"},
 		{"Xbox 360 Controller", "xbox-controller.png"},

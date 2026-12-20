@@ -14335,6 +14335,40 @@ static void cb_drain_inval_self(void) {
 static std::map<GuestVA, z_stream*> *g_zstreams = nullptr;  /* inflate */
 static std::map<GuestVA, z_stream*> *g_dstreams = nullptr;  /* deflate */
 
+static constexpr size_t sideswipe_performance_widget_size = 35024;
+
+static void sideswipe_adjust_fps_slider(uint8_t *data) {
+  // Cooked WBP_PerformanceOptions.uexp has separate limits for the slider
+  // and its Blueprint change event. Check both layouts before editing either.
+  constexpr size_t clamp_range = 0x1233;
+  constexpr size_t upper_edge = 0x1343;
+  constexpr size_t slider_max = 0x879c;
+  constexpr uint8_t clamp_signature[] = {0x1e, 0, 0, 0xf0, 0x41, 0x1e, 0, 0, 0xf0, 0x42, 0x16};
+  constexpr uint8_t edge_signature[] = {0x1e, 0, 0, 0xee, 0x42, 0x16, 0x14};
+  constexpr uint8_t slider_signature[] = {
+    0xf5, 0, 0, 0, 0, 0, 0, 0, 0x83, 0, 0, 0, 0, 0, 0, 0,
+    4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x70, 0x42,
+  };
+  constexpr char widget_label[] = "Max FPS {FPS}";
+  if (!data ||
+      memcmp(data + 0x3a04, widget_label, sizeof widget_label) ||
+      memcmp(data + clamp_range, clamp_signature, sizeof clamp_signature) ||
+      memcmp(data + upper_edge, edge_signature, sizeof edge_signature) ||
+      memcmp(data + slider_max, slider_signature, sizeof slider_signature))
+    return;
+
+  const char *package = LUNARIA_ENV("ANDROID_PACKAGE_NAME");
+  const unsigned refresh_hz = luna_display_refresh_hz();
+  if (!package || !luna_streq(package, "com.Psyonix.RL2D") || refresh_hz <= 60) return;
+
+  const float max_fps = (float)refresh_hz;
+  const float near_max_fps = max_fps - 1.0f;
+  memcpy(data + clamp_range + 6, &max_fps, sizeof max_fps);
+  memcpy(data + upper_edge + 1, &near_max_fps, sizeof near_max_fps);
+  memcpy(data + slider_max + 25, &max_fps, sizeof max_fps);
+  fprintf(stderr, "[rlssdesk-fps] In-game FPS slider supports up to %u FPS\n", refresh_hz);
+}
+
 /* Public z_stream output fields must describe the same stream as host zlib.
  * In particular Reset resets the totals immediately, before the next inflate:
  * minizip uses total_out to decide whether a seek needs another read. */
@@ -58094,6 +58128,9 @@ fputws_done:
     }
     uint32_t consumed = avail_in  - zs->avail_in;
     uint32_t produced = avail_out - zs->avail_out;
+    if (rc == Z_STREAM_END && total_before == 0 &&
+        produced == sideswipe_performance_widget_size && ctx.is_arm64)
+      sideswipe_adjust_fps_slider(ctx.mem.try_ptr(next_out, produced));
     if (LUNARIA_ENV("LUNARIA_TRACE_READ")) {
       static unsigned reports = 0;
       if (reports++ < 256)

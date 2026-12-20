@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,19 +26,34 @@ var sideswipeScoreboard = regexp.MustCompile(`^(.+) (-?\d+:-?\d+) \[(.+)\]$`)
 var sideswipeClock = regexp.MustCompile(`^(\d{1,2}):([0-5]\d)(?: |$)`)
 
 type sideswipeMatchLog struct {
-	path          string
-	file          os.FileInfo
-	offset        int64
+	game          sideswipeLogTail
+	runtime       sideswipeLogTail
 	playlistNames map[string]string
 	match         sideswipeMatch
+	menuWidgets   []sideswipeMenuWidget
+	nativeClock   bool
+}
+
+type sideswipeMenuWidget struct {
+	id    uint32
+	state string
+}
+
+type sideswipeLogTail struct {
+	path   string
+	file   os.FileInfo
+	offset int64
 }
 
 func newSideswipeMatchLog(data string) *sideswipeMatchLog {
 	path := filepath.Join(data, sideswipeSaved, "external/files", sideswipeUESaved, "Logs/RL2D.log")
-	log := &sideswipeMatchLog{path: path, playlistNames: make(map[string]string), match: sideswipeMatch{state: "starting"}}
+	log := &sideswipeMatchLog{
+		game: sideswipeLogTail{path: path}, playlistNames: make(map[string]string),
+		match: sideswipeMatch{state: "starting"},
+	}
 	if file, err := os.Open(path); err == nil {
 		if info, err := file.Stat(); err == nil {
-			log.file, log.offset = info, info.Size()
+			log.game.file, log.game.offset = info, info.Size()
 		}
 		_ = file.Close()
 	}
@@ -45,7 +61,21 @@ func newSideswipeMatchLog(data string) *sideswipeMatchLog {
 }
 
 func (log *sideswipeMatchLog) update(now time.Time) {
-	file, err := os.Open(log.path)
+	log.game.read(func() {
+		clear(log.playlistNames)
+		log.match = sideswipeMatch{state: "starting"}
+		log.menuWidgets = nil
+	}, func(line string) { log.observe(line, now) })
+	if log.runtime.path != "" {
+		log.runtime.read(func() {
+			log.menuWidgets = nil
+			log.nativeClock = false
+		}, func(line string) { log.observeRuntime(line, now) })
+	}
+}
+
+func (tail *sideswipeLogTail) read(reset func(), observe func(string)) {
+	file, err := os.Open(tail.path)
 	if err != nil {
 		return
 	}
@@ -54,16 +84,15 @@ func (log *sideswipeMatchLog) update(now time.Time) {
 	if err != nil {
 		return
 	}
-	if !os.SameFile(log.file, info) || info.Size() < log.offset {
-		log.offset = 0
-		clear(log.playlistNames)
-		log.match = sideswipeMatch{state: "starting"}
+	if !os.SameFile(tail.file, info) || info.Size() < tail.offset {
+		tail.offset = 0
+		reset()
 	}
-	log.file = info
-	if info.Size() == log.offset {
+	tail.file = info
+	if info.Size() == tail.offset {
 		return
 	}
-	if _, err := file.Seek(log.offset, io.SeekStart); err != nil {
+	if _, err := file.Seek(tail.offset, io.SeekStart); err != nil {
 		return
 	}
 	lines := bufio.NewReader(file)
@@ -72,8 +101,8 @@ func (log *sideswipeMatchLog) update(now time.Time) {
 		if err != nil {
 			return
 		}
-		log.offset += int64(len(line))
-		log.observe(strings.TrimSpace(line), now)
+		tail.offset += int64(len(line))
+		observe(strings.TrimSpace(line))
 	}
 }
 
@@ -88,6 +117,7 @@ func (log *sideswipeMatchLog) observe(line string, now time.Time) {
 	}
 	if _, mapURL, ok := strings.Cut(line, "LogLoad: LoadMap: "); ok {
 		log.match = sideswipeMatch{state: "starting"}
+		log.menuWidgets = nil
 		switch {
 		case strings.Contains(mapURL, "/Maps/MainMenu/"):
 			log.match.state = "menu"
@@ -135,7 +165,7 @@ func (log *sideswipeMatchLog) observe(line string, now time.Time) {
 			return
 		}
 	}
-	if log.match.state == "loading" || log.match.state == "in_match" {
+	if !log.nativeClock && log.canUpdateScoreboard() {
 		const outgoingPresence = "LogOnline: OSS: EOSSDK-LogEOSPresence: Updating Presence to Online. LocalUserId=["
 		if _, update, ok := strings.Cut(line, outgoingPresence); ok {
 			_, richText, found := strings.Cut(update, "] RichText=[")
@@ -144,6 +174,45 @@ func (log *sideswipeMatchLog) observe(line string, now time.Time) {
 			}
 		}
 	}
+}
+
+func (log *sideswipeMatchLog) observeRuntime(line string, now time.Time) {
+	if scoreboard, ok := strings.CutPrefix(line, "[rlssdesk-clock-v1] "); ok {
+		if scoreboard == "ready" {
+			log.nativeClock = true
+		} else if log.canUpdateScoreboard() {
+			log.observeScoreboard(scoreboard, now)
+		}
+		return
+	}
+	if widget, ok := strings.CutPrefix(line, "[rlssdesk-ui-v1] "); ok {
+		log.observeWidget(strings.Fields(widget))
+	}
+}
+
+func (log *sideswipeMatchLog) observeWidget(widget []string) {
+	if len(widget) != 3 || (widget[0] != "+" && widget[0] != "-") {
+		return
+	}
+	screen := widget[2]
+	switch screen {
+	case "garage", "store", "season_pass":
+	default:
+		return
+	}
+	parsedID, err := strconv.ParseUint(widget[1], 10, 32)
+	if err != nil {
+		return
+	}
+	id := uint32(parsedID)
+	log.menuWidgets = slices.DeleteFunc(log.menuWidgets, func(active sideswipeMenuWidget) bool { return active.id == id })
+	if widget[0] == "+" {
+		log.menuWidgets = append(log.menuWidgets, sideswipeMenuWidget{id: id, state: screen})
+	}
+}
+
+func (log *sideswipeMatchLog) canUpdateScoreboard() bool {
+	return log.match.state == "loading" || log.match.state == "in_match"
 }
 
 func (log *sideswipeMatchLog) observeScoreboard(richText string, now time.Time) {

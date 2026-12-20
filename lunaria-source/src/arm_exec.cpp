@@ -74264,6 +74264,105 @@ static void a64_install_code_hook_at(ArmExecCtx &ctx, uint32_t canon, uint32_t h
   cb_invalidate_all(hook_va, 4u);
 }
 
+static constexpr uint32_t SIDESWIPE_WIDGET_CONSTRUCT = UINT32_MAX;
+static constexpr uint32_t SIDESWIPE_WIDGET_DESTRUCT = UINT32_MAX - 1u;
+static constexpr uint32_t SIDESWIPE_MATCH_CLOCK_HOOK = UINT32_MAX - 2u;
+static constexpr uint32_t sideswipe_eos_presence_call = 0x6529014;
+static constexpr uint32_t sideswipe_eos_presence_plt = 0x7124390;
+static uint32_t g_sideswipe_ue_base;
+
+static void sideswipe_install_activity_hook(ArmExecCtx &ctx, const char *path,
+    const std::vector<uint8_t> &elf, uint32_t base) {
+  const char *enabled = LUNARIA_ENV("LUNARIA_RLSSDESK_PRESENCE");
+  if (!enabled || !luna_streq(enabled, "1") || !std::string_view(path).ends_with("libUE4.so"))
+    return;
+
+  constexpr uint8_t build_note[] = {
+    4, 0, 0, 0, 20, 0, 0, 0, 3, 0, 0, 0, 'G', 'N', 'U', 0,
+    0x9d, 0x2c, 0x2d, 0xd7, 0x51, 0x13, 0xb1, 0x6f, 0x20, 0xa6,
+    0x41, 0x49, 0xc0, 0xac, 0xd0, 0x89, 0x37, 0x68, 0x2e, 0xac,
+  };
+  constexpr uint32_t build_note_offset = 0x308;
+  constexpr uint32_t construct_offset = 0x524d234; // UUserWidget::Construct
+  constexpr uint32_t destruct_offset = 0x524d278;  // UUserWidget::Destruct
+  constexpr uint32_t save_widget_argument = 0xaa0003f3; // mov x19, x0
+  const uint32_t construct = base + construct_offset;
+  const uint32_t destruct = base + destruct_offset;
+  if (elf.size() < build_note_offset + sizeof build_note ||
+      memcmp(elf.data() + build_note_offset, build_note, sizeof build_note) ||
+      !guest_range_hits_rx(construct, 4) || ctx.mem.read32(construct) != save_widget_argument ||
+      !guest_range_hits_rx(destruct, 4) || ctx.mem.read32(destruct) != save_widget_argument) {
+    fprintf(stderr, "[rlssdesk-ui] Widget lifecycle hooks unavailable for this Sideswipe build\n");
+    return;
+  }
+  g_sideswipe_ue_base = base;
+  a64_install_code_hook_at(ctx, construct, SIDESWIPE_WIDGET_CONSTRUCT);
+  a64_install_code_hook_at(ctx, destruct, SIDESWIPE_WIDGET_DESTRUCT);
+  const uint32_t clock_site = base + sideswipe_eos_presence_call;
+  constexpr uint32_t call_eos_presence = 0x942fecdf; // bl EOS_PresenceModification_SetRawRichText@plt
+  if (guest_range_hits_rx(clock_site, 4) && ctx.mem.read32(clock_site) == call_eos_presence) {
+    a64_install_code_hook_at(ctx, clock_site, SIDESWIPE_MATCH_CLOCK_HOOK);
+    fprintf(stderr, "[rlssdesk-clock-v1] ready\n");
+  }
+  fprintf(stderr, "[rlssdesk-ui] Widget lifecycle hooks installed\n");
+}
+
+template <typename T> static T sideswipe_read_guest(ArmMemory &mem, GuestVA address) {
+  T value{};
+  if (const uint8_t *bytes = mem.try_ptr(address, sizeof value))
+    memcpy(&value, bytes, sizeof value);
+  return value;
+}
+
+static std::string sideswipe_unreal_name(ArmMemory &mem, GuestVA object) {
+  const uint32_t name = sideswipe_read_guest<uint32_t>(mem, object + 0x1c);
+  if (!name) return {};
+  const GuestVA pool_blocks = a64_guest_va(g_sideswipe_ue_base) + 0x7b27ac0;
+  const auto block = sideswipe_read_guest<GuestVA>(mem, pool_blocks + (name >> 16) * 8u);
+  if (!block) return {};
+  const GuestVA entry = block + (name & 0xffffu) * 4u;
+  const uint16_t header = sideswipe_read_guest<uint16_t>(mem, entry + 4);
+  const size_t length = header >> 1;
+  if ((header & 1) || !length || length > 96) return {};
+  const auto *text = mem.try_ptr(entry + 6, length);
+  if (!text || !std::all_of(text, text + length, [](uint8_t c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+               (c >= '0' && c <= '9') || c == '_';
+      })) return {};
+  return std::string(reinterpret_cast<const char *>(text), length);
+}
+
+static void sideswipe_widget_event(ArmMemory &mem, GuestVA widget, bool constructed) {
+  if (!widget) return;
+  const auto klass = sideswipe_read_guest<GuestVA>(mem, widget + 0x10);
+  const auto name = sideswipe_unreal_name(mem, klass);
+  const char *screen;
+  if (name == "WBP_Garage_C" || name == "WBP_Garage_Customize_C") screen = "garage";
+  else if (name == "WBP_StoreFront_C") screen = "store";
+  else if (name == "WBP_LevelUpTrack_C") screen = "season_pass";
+  else return;
+
+  const uint32_t id = sideswipe_read_guest<uint32_t>(mem, widget + 0xc);
+  fprintf(stderr, "[rlssdesk-ui-v1] %c %u %s\n", constructed ? '+' : '-', id, screen);
+}
+
+static void sideswipe_match_clock(ArmMemory &mem, GuestVA options) {
+  // EOS_PresenceModification_SetRawRichTextOptions version 1 has a UTF-8 pointer at +8.
+  if (sideswipe_read_guest<uint32_t>(mem, options) != 1) return;
+  const auto source = sideswipe_read_guest<GuestVA>(mem, options + 8);
+  if (!source) return;
+  char snapshot[129];
+  for (size_t i = 0; i < sizeof snapshot; ++i) {
+    const uint8_t *byte = mem.try_ptr(source + i, 1);
+    if (!byte || (*byte && *byte < ' ')) return;
+    snapshot[i] = static_cast<char>(*byte);
+    if (!*byte) {
+      if (i) fprintf(stderr, "[rlssdesk-clock-v1] %s\n", snapshot);
+      return;
+    }
+  }
+}
+
 /* Resolve the table against everything mapped so far.  Called after each
  * module publishes its exports, and idempotent: a symbol already installed is
  * not installed twice, and the first module to define one wins, which is the
@@ -75714,6 +75813,19 @@ public:
      * handler is free to use the register file it was given. */
     if (ex == E::Breakpoint && ctx && jit64) {
       const uint32_t handler = a64_code_hook_for(a64_canon_va(pc));
+      if (handler == SIDESWIPE_WIDGET_CONSTRUCT || handler == SIDESWIPE_WIDGET_DESTRUCT) {
+        const GuestVA widget = jit64->GetRegister(0);
+        sideswipe_widget_event(ctx->mem, widget, handler == SIDESWIPE_WIDGET_CONSTRUCT);
+        jit64->SetRegister(19, widget);
+        jit64->SetPC(pc + 4u);
+        return;
+      }
+      if (handler == SIDESWIPE_MATCH_CLOCK_HOOK) {
+        sideswipe_match_clock(ctx->mem, jit64->GetRegister(1));
+        jit64->SetRegister(30, pc + 4u);
+        jit64->SetPC(pc + sideswipe_eos_presence_plt - sideswipe_eos_presence_call);
+        return;
+      }
       if (handler) {
         const uint64_t ret_to = jit64->GetRegister(30);
         g_code_hook_guest_resume = false;
@@ -84224,6 +84336,8 @@ static bool load_elf64(ArmExecCtx &ctx, const char *path,
         install_inline_detour(ctx, va, strdup(label));
     }
   }
+
+  sideswipe_install_activity_hook(ctx, path, buf, backing_base);
 
   /* Execute application code as loaded.  Android APIs are provided by the
    * runtime/linker; application function bodies must not become SVC hooks. */

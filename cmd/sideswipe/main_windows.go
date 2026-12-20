@@ -295,7 +295,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				}
 				cmd.Env = append(cmd.Env, "LUNARIA_GAMEPAD_SLOT="+slot, "LUNARIA_REFRESH_HZ="+strconv.Itoa(requestedFPS),
 					"LUNARIA_GAMEPAD_MAPPING="+mapping,
-					"LUNARIA_A64_ENGINES="+engines, "LUNARIA_SHOW_FPS="+showFPS)
+					"LUNARIA_A64_ENGINES="+engines, "LUNARIA_SHOW_FPS="+showFPS, "LUNARIA_RLSSDESK_PRESENCE=1")
 				if requestedFPS > 60 && os.Getenv("LUNARIA_A64_SLICE_MS") == "" {
 					// At high refresh a 10 ms guest time slice can outlast an entire frame.
 					cmd.Env = append(cmd.Env, "LUNARIA_A64_SLICE_MS=4")
@@ -331,7 +331,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 					matches = make(chan sideswipeMatch, 1)
 					go session.run(gameLog.Name(), matches, activityContext.Done())
 				}
-				discordStopped := startDiscordPresence(activityContext, matchLog, matches, gameLog.Name(), l.runtime, cmd.Process.Pid)
+				discordStopped := startDiscordPresence(activityContext, matchLog, matches, gameLog.Name())
 				finishPresence := func() {
 					cancelActivity()
 					<-discordStopped

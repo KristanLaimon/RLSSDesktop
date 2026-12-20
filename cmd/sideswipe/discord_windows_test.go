@@ -84,14 +84,45 @@ func TestDiscordPresenceUsesLocalMatchClock(t *testing.T) {
 	if activity := discordActivityForMatch(game.match, now.Add(80*time.Second)); activity.EndTimestamp != 0 {
 		t.Fatalf("stale countdown: %+v", activity)
 	}
-	game.observe(localUpdate+"[Dobles 2:2 [Tiempo adicional]]", now)
+	game.observeRuntime("[rlssdesk-clock-v1] ready", now)
+	game.observeRuntime("[rlssdesk-clock-v1] Dobles 2:2 [0:18 quedan]", now)
+	if activity := discordActivityForMatch(game.match, now); activity.EndTimestamp != now.Unix()+18 {
+		t.Fatalf("unexpected clock from the native hook: %+v", activity)
+	}
+	game.observeRuntime("[rlssdesk-clock-v1] Dobles 2:2 [Tiempo adicional]", now)
+	game.observe(localUpdate+"[Dobles 2:1 [1:19 quedan]]", now)
 	if activity := discordActivityForMatch(game.match, now); activity.EndTimestamp != 0 || activity.State != "Dobles · 2:2 · Tiempo adicional" {
 		t.Fatalf("unexpected overtime: %+v", activity)
 	}
 	game.observe("LogNet: World NetDriver shutdown IpNetDriver_1 [GameNetDriver]", now)
-	game.observe(localUpdate+"[Dobles 2:2 [0:00 quedan]]", now)
+	game.observeRuntime("[rlssdesk-clock-v1] Dobles 2:2 [0:00 quedan]", now)
 	if activity := discordActivityForMatch(game.match, now); activity.Details != "En el menú" || activity.State != "" || activity.EndTimestamp != 0 {
 		t.Fatalf("a late scoreboard must not resurrect the match: %+v", activity)
+	}
+}
+
+func TestDiscordPresenceTracksWidgetLifecycle(t *testing.T) {
+	game := newSideswipeMatchLog(t.TempDir())
+	for _, transition := range []struct{ event, screen string }{
+		{"+ 10 garage", "garage"},
+		{"+ 11 garage", "garage"},
+		{"- 11 garage", "garage"},
+		{"- 10 garage", ""},
+		{"+ 20 store", "store"},
+		{"+ 20 store", "store"},
+		{"- 20 other", "store"},
+		{"- 20 store", ""},
+		{"+ 30 season_pass", "season_pass"},
+		{"- 30 season_pass", ""},
+	} {
+		game.observeRuntime("[rlssdesk-ui-v1] "+transition.event, time.Now())
+		got := ""
+		if count := len(game.menuWidgets); count > 0 {
+			got = game.menuWidgets[count-1].state
+		}
+		if got != transition.screen {
+			t.Fatalf("%s: got %q, want %q", transition.event, got, transition.screen)
+		}
 	}
 }
 

@@ -32,7 +32,8 @@ type discordActivity struct {
 	EndTimestamp   int64
 }
 
-func startDiscordPresence(ctx context.Context, matchLog *sideswipeMatchLog, matches chan sideswipeMatch, gameLog, runtime string, gamePID int) <-chan struct{} {
+func startDiscordPresence(ctx context.Context, matchLog *sideswipeMatchLog, matches chan sideswipeMatch, gameLog string) <-chan struct{} {
+	matchLog.runtime.path = gameLog
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
@@ -48,11 +49,6 @@ func startDiscordPresence(ctx context.Context, matchLog *sideswipeMatchLog, matc
 		var sent discordActivity
 		var lastSent, retryAfter time.Time
 		var nonce uint64
-		var menuScans chan<- struct{}
-		var menuScreens <-chan string
-		var menuStarted bool
-		var lastMenuScan time.Time
-		menuScreen := "menu"
 		defer func() {
 			if conn != nil {
 				_ = conn.SetDeadline(time.Now().Add(300 * time.Millisecond))
@@ -73,30 +69,8 @@ func startDiscordPresence(ctx context.Context, matchLog *sideswipeMatchLog, matc
 				matches <- matchLog.match
 			}
 			match := matchLog.match
-			select {
-			case screen, ok := <-menuScreens:
-				if !ok {
-					menuScans, menuScreens = nil, nil
-				} else if match.state == "menu" {
-					menuScreen = screen
-				}
-			default:
-			}
-			if match.state == "menu" && conn != nil {
-				if !menuStarted {
-					menuScans, menuScreens = startDiscordMenuObserver(ctx, runtime, gamePID, logger)
-					menuStarted = true
-				}
-				if now.Sub(lastMenuScan) >= 2*time.Second {
-					select {
-					case menuScans <- struct{}{}:
-						lastMenuScan = now
-					default:
-					}
-				}
-				match.state = menuScreen
-			} else {
-				menuScreen = "menu"
+			if match.state == "menu" && len(matchLog.menuWidgets) > 0 {
+				match.state = matchLog.menuWidgets[len(matchLog.menuWidgets)-1].state
 			}
 			activity := discordActivityForMatch(match, now)
 			if !now.Before(retryAfter) && (conn == nil || activity != sent || now.Sub(lastSent) >= 15*time.Second) {

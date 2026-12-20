@@ -15,27 +15,11 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar Lunaria ($LASTEXITCODE)." }
     }
 
-    $framework = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319'
-    $winMetadata = Join-Path $env:SystemRoot 'System32\WinMetadata'
-    $menuReferences = @('Foundation', 'Globalization', 'Graphics', 'Media', 'Storage') | ForEach-Object {
-        '/reference:' + (Join-Path $winMetadata "Windows.$_.winmd")
-    }
-    $menuReferences += @('System.Runtime.dll', 'System.Runtime.WindowsRuntime.dll') | ForEach-Object {
-        '/reference:' + (Join-Path $framework $_)
-    }
-    [void](New-Item -ItemType Directory -Path .deps -Force)
-    $menuReader = Join-Path $PSScriptRoot '.deps\lunaria-rlssdesk-menu.exe'
-    $menuSource = Join-Path $PSScriptRoot 'lunaria-source\src\rlssdesk_menu_windows.cs'
-    & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 `
-        "/out:$menuReader" @menuReferences $menuSource
-    if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar el lector de pantallas de Lunaria ($LASTEXITCODE)." }
-
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     $payload = Join-Path $PSScriptRoot 'cmd/sideswipe/payload/runtime.zip'
     $portableFiles = [ordered]@{
         'lunaria-sideswipe.exe' = 'lunaria-source/lunaria.exe'
         'lunaria-epic-return.exe' = 'lunaria-source/lunaria-epic-return.exe'
-        'lunaria-rlssdesk-menu.exe' = $menuReader
         'cert.pem' = (Join-Path $toolchain 'etc/ssl/cert.pem')
         'licenses/Lunaria.txt' = 'lunaria-source/LICENSE'
         'licenses/ASTC.txt' = 'astc-encoder/LICENSE.txt'

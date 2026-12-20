@@ -59,8 +59,8 @@ that errors or times out is disabled for that session.
 **Objetivo de FPS** defaults to 60 and accepts 30–180. The launcher applies it
 to Sideswipe and Lunaria's virtual display when you click **Jugar**. On the
 direct rendering path, targets above 60 can render independently of the
-monitor's refresh rate. The statistics mod reports measured frame rates, which depend
-on the scene, resolution and hardware. Use the 640 × 360 render size to reduce
+monitor's refresh rate. The statistics mod reports measured frame rates, which
+depend on the scene, resolution and hardware. Use the 640 × 360 render size to reduce
 the work per frame. A new game profile uses the game's own defaults until it
 creates its graphics preferences. The launcher applies the selected target to
 those preferences the next time you open the game.
@@ -73,12 +73,12 @@ activity when the game closes. Connection results are recorded in
 `RLSSDesk-data/lunaria-*.discord.log`.
 
 The launcher reads Sideswipe's local engine log for the menu, training,
-loading and match states. In online matches it uses the player's own Epic
-presence updates for the mode, score, remaining time and overtime. Discord's
-countdown is resynchronized when the game supplies a new clock sample. During
-menus, the bundled Windows reader uses local OCR on the game's window header
-to identify the garage, store and Rocket Pass. Screens without a recognized
-header use the general menu activity.
+loading and match states. On the supported APK build, Lunaria hooks Unreal's
+`UUserWidget::Construct` and `UUserWidget::Destruct` events for the garage,
+item shop and Rocket Pass. A hook on the game's outgoing Epic presence call
+supplies the online mode, score, remaining time and overtime. Discord
+resynchronizes the countdown with each clock sample. Other APK builds use the general menu
+and the player's own presence updates from the local game log.
 
 The launcher skips `unlock_fps.lua` and `discord_presence.lua` from older
 installations. The portable build removes unchanged copies of those examples

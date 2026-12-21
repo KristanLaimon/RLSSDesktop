@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -99,12 +100,18 @@ func main() {
 		base := filepath.Join(filepath.Dir(executable), "RLSSDesk-data")
 		preferencesPath := filepath.Join(base, "preferences.json")
 		var preferences launcherPreferences
+		var adapters []graphicsAdapter
 		l := launcher{data: filepath.Join(base, "game")}
 		if err == nil {
 			preferences, err = loadLauncherPreferences(preferencesPath)
 		}
 		if err == nil {
 			l.runtime, err = prepareRuntime(filepath.Join(base, "runtime"))
+		}
+		if err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			adapters = l.graphicsAdapters(ctx)
+			cancel()
 		}
 		fyne.Do(func() {
 			animation.Stop()
@@ -115,13 +122,13 @@ func main() {
 				message.Show()
 				return
 			}
-			showSettings(window, preferencesPath, preferences, l)
+			showSettings(window, preferencesPath, preferences, l, adapters)
 		})
 	}()
 	window.ShowAndRun()
 }
 
-func showSettings(window fyne.Window, preferencesPath string, prefs launcherPreferences, l launcher) {
+func showSettings(window fyne.Window, preferencesPath string, prefs launcherPreferences, l launcher, adapters []graphicsAdapter) {
 	text := func(en, es string) string { return prefs.Language.text(en, es) }
 	showError := func(err error) {
 		message := dialog.NewError(err, window)
@@ -183,6 +190,33 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	quality := widget.NewSelect(labels, nil)
 	quality.SetSelectedIndex(0)
 	quality.SetSelected(prefs.Quality)
+	graphics := widget.NewSelect(nil, nil)
+	graphicsIDs := []string{graphicsAutomatic, graphicsCPU}
+	for _, adapter := range adapters {
+		graphicsIDs = append(graphicsIDs, adapter.id)
+	}
+	graphicsSelection := prefs.Graphics
+	if graphicsSelection == "" && os.Getenv("LUNARIA_ANGLE_BACKEND") == graphicsCPU {
+		graphicsSelection = graphicsCPU
+	}
+	if !slices.Contains(graphicsIDs, graphicsSelection) {
+		graphicsSelection = graphicsAutomatic
+	}
+	graphics.OnChanged = func(_ string) {
+		index := graphics.SelectedIndex()
+		if index < 0 || graphicsIDs[index] == graphicsSelection {
+			return
+		}
+		updated := prefs
+		updated.Graphics = graphicsIDs[index]
+		if err := updated.save(preferencesPath); err != nil {
+			graphics.SetSelectedIndex(slices.Index(graphicsIDs, graphicsSelection))
+			showError(err)
+			return
+		}
+		prefs = updated
+		graphicsSelection = updated.Graphics
+	}
 	performanceKeys := []string{"Equilibrado", "Paralelo"}
 	performance := widget.NewSelect(performanceKeys, nil)
 	performance.SetSelectedIndex(0)
@@ -305,6 +339,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		status.SetText(text("Checking APK…", "Comprobando APK…"))
 		appliedPath, appliedFPS, appliedOverlay := apk, fps.Text, overlay.Checked
 		appliedLanguage := prefs.Language
+		appliedGraphics := graphicsSelection
 		appliedPerformance := performanceKeys[performance.SelectedIndex()]
 		size := renderSizes[quality.SelectedIndex()]
 		slot := slots[pads.Selected]
@@ -354,6 +389,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 					return
 				}
 				cmd := l.command(context.Background(), "--profile", "default", appliedPath)
+				cmd.Env = append(cmd.Env, graphicsEnvironment(appliedGraphics)...)
 				engines := "2"
 				if appliedPerformance == "Paralelo" {
 					engines = "3"
@@ -463,6 +499,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		input  fyne.CanvasObject
 	}{
 		{"Resolution", "Resolución", quality},
+		{"Graphics", "Gráficos", graphics},
 		{"Max FPS", "FPS máx.", fps},
 		{"Language", "Idioma", languageSelect},
 		{"Engines", "Motores", performance},
@@ -484,6 +521,8 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		labels[0] = text("Default", "Predeterminada")
 		quality.SetOptions(labels)
 		quality.SetSelectedIndex(qualityIndex)
+		graphics.SetOptions(graphicsLabels(prefs.Language, adapters))
+		graphics.SetSelectedIndex(slices.Index(graphicsIDs, graphicsSelection))
 		performance.SetOptions([]string{text("Balanced", "Equilibrado"), text("Parallel", "Paralelo")})
 		performance.SetSelectedIndex(performanceIndex)
 		browse.SetText(text("Select .APK", "Elegir .APK"))

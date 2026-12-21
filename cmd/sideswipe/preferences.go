@@ -14,6 +14,7 @@ type launcherPreferences struct {
 	Language            launcherLanguage `json:"language"`
 	FPS                 int              `json:"fps"`
 	Quality             string           `json:"quality"`
+	Graphics            string           `json:"graphics,omitempty"`
 	Performance         string           `json:"performance"`
 	ShowFPS             bool             `json:"show-fps"`
 	GamepadMapping      string           `json:"gamepad-mapping"`

@@ -273,7 +273,7 @@ CPPFLAGS += -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00
 # Unicode data is compiled in; Windows supplies timezone and code-page APIs.
 HOST_CHARSET_LIBS =
 WINDOWS_ENTRY_FLAGS = -municode
-HOST_NATIVE_LIBS = -lonecore -lws2_32 -ladvapi32 -lpsapi -lwinmm -lntdll -lgdi32 -liphlpapi -lregex -lshell32
+HOST_NATIVE_LIBS = -lonecore -lws2_32 -ladvapi32 -lpsapi -lwinmm -lntdll -lgdi32 -liphlpapi -lregex -lshell32 -ldxgi
 WINDOWS_CMAKE_GENERATOR ?= Ninja
 # FMT_CONSTEVAL=: bundled fmt 10.x fails Clang 20+ consteval checks (same as Darwin).
 DYNARMIC_CMAKE_FLAGS += -G "$(WINDOWS_CMAKE_GENERATOR)" \

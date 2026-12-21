@@ -22,7 +22,9 @@ Con el mod `stats.lua` activo, el registro `RLSSDesk-data/lunaria-*.mods.log` in
 
 ### Renderizado por CPU con WARP
 
-Con WARP, un Ryzen 5 5500 llegó a la pantalla de inicio de sesión a 640 × 360. Después de la carga, 1.700 fotogramas promediaron 29,99 FPS con un objetivo de 30. La mediana del percentil 95 de las tandas de 50 fotogramas fue de 35,92 ms y el intervalo máximo fue de 54,13 ms. La prueba de juego sin conexión llegó al aviso de licencia del perfil nuevo. Queda pendiente medir una arena.
+Con WARP, un Ryzen 5 5500 llegó a la pantalla de inicio de sesión a 640 × 360. Después de la carga, 1.700 fotogramas promediaron 29,99 FPS con un objetivo de 30. La mediana del percentil 95 de las tandas de 50 fotogramas fue de 35,92 ms y el intervalo máximo fue de 54,13 ms.
+
+Con el mismo procesador y objetivo, 1.700 fotogramas a 1280 × 720 promediaron 19,86 FPS en la pantalla de inicio de sesión. A 1920 × 1080, 1.150 fotogramas del tutorial promediaron 10,52 FPS. La mediana del percentil 95 de las tandas fue de 54,24 ms a 720p y 103,53 ms a 1080p. La pantalla de inicio de sesión y el tutorial tienen cargas distintas.
 
 ## Lanzador Go y mando
 

@@ -449,6 +449,10 @@ static inline const char *android_gai_strerror(int error)
 #if defined(__APPLE__) || defined(_WIN32)
 #include <EGL/eglext_angle.h>
 #endif
+#ifdef _WIN32
+#include <d3d11.h>
+#include <dxgi.h>
+#endif
 #include <GLES2/gl2.h>
 
 #include "binary128.h"
@@ -20947,6 +20951,71 @@ static bool anw_post_locked_buffer(ArmExecCtx &ctx) {
   return ok == EGL_TRUE;
 }
 
+#ifdef _WIN32
+struct WindowsGraphicsAdapter {
+  std::string id, name;
+  LUID luid;
+};
+
+static std::vector<WindowsGraphicsAdapter> windows_graphics_adapters() {
+  IDXGIFactory1 *factory = nullptr;
+  std::vector<WindowsGraphicsAdapter> adapters;
+  if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return adapters;
+  std::map<std::string, unsigned> model_counts;
+  for (UINT index = 0; ; ++index) {
+    IDXGIAdapter1 *adapter = nullptr;
+    if (FAILED(factory->EnumAdapters1(index, &adapter))) break;
+    DXGI_ADAPTER_DESC1 desc{};
+    const HRESULT result = adapter->GetDesc1(&desc);
+    adapter->Release();
+    if (FAILED(result) || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) continue;
+
+    char model[48];
+    snprintf(model, sizeof model, "%04x:%04x:%08x:%02x",
+             (unsigned)desc.VendorId, (unsigned)desc.DeviceId,
+             (unsigned)desc.SubSysId, (unsigned)desc.Revision);
+    char name[512];
+    if (!WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, name, sizeof name, nullptr, nullptr))
+      snprintf(name, sizeof name, "Graphics adapter %u", (unsigned)index + 1);
+    for (char *c = name; *c; ++c)
+      if ((unsigned char)*c < 32) *c = ' ';
+    /* DXGI LUIDs can change after a reboot. Resolve the saved model and ordinal
+     * to an adapter from this session before passing its LUID to ANGLE. */
+    adapters.push_back({std::string(model) + ':' + std::to_string(++model_counts[model]),
+                        name, desc.AdapterLuid});
+  }
+  factory->Release();
+  return adapters;
+}
+
+extern "C" int arm_exec_list_graphics_adapters(void) {
+  for (const auto &adapter : windows_graphics_adapters())
+    printf("%s\t%s\n", adapter.id.c_str(), adapter.name.c_str());
+  return 0;
+}
+
+static bool windows_angle_adapter_luid(EGLDisplay display, LUID &luid) {
+  const auto query_display = (PFNEGLQUERYDISPLAYATTRIBEXTPROC)eglGetProcAddress("eglQueryDisplayAttribEXT");
+  const auto query_device = (PFNEGLQUERYDEVICEATTRIBEXTPROC)eglGetProcAddress("eglQueryDeviceAttribEXT");
+  EGLAttrib device = 0, d3d_device = 0;
+  if (!query_display || !query_device || !query_display(display, EGL_DEVICE_EXT, &device) ||
+      !query_device((EGLDeviceEXT)device, EGL_D3D11_DEVICE_ANGLE, &d3d_device) || !d3d_device)
+    return false;
+  IDXGIDevice *dxgi_device = nullptr;
+  if (FAILED(((ID3D11Device *)d3d_device)->QueryInterface(IID_PPV_ARGS(&dxgi_device)))) return false;
+  IDXGIAdapter *adapter = nullptr;
+  const HRESULT result = dxgi_device->GetAdapter(&adapter);
+  dxgi_device->Release();
+  if (FAILED(result)) return false;
+  DXGI_ADAPTER_DESC desc{};
+  const HRESULT described = adapter->GetDesc(&desc);
+  adapter->Release();
+  if (FAILED(described)) return false;
+  luid = desc.AdapterLuid;
+  return true;
+}
+#endif
+
 // Initialize host-side EGL + GLES2 context and make it current.
 static bool g_activity_host_window;
 static bool init_host_egl() {
@@ -20974,23 +21043,20 @@ static bool init_host_egl() {
                                     ? (EGLNativeDisplayType)luna_os_native_display() : EGL_DEFAULT_DISPLAY;
   EGLint major = 0, minor = 0;
 
-  /* Windows tries D3D11 before Vulkan, and macOS tries Vulkan before Metal.
-   * The Windows WARP override explicitly selects CPU rendering. */
+  /* Windows prefers hardware acceleration and falls back to WARP.
+   * macOS tries Vulkan before Metal. */
 #if defined(__APPLE__) || defined(_WIN32)
   {
     const char *backend = LUNARIA_ENV("LUNARIA_ANGLE_BACKEND");
 #ifdef _WIN32
     const bool use_warp = backend && luna_streq(backend, "warp");
+    const char *adapter_id = LUNARIA_ENV("LUNARIA_ANGLE_ADAPTER");
+    const bool choose_adapter = !use_warp && adapter_id && *adapter_id;
 #endif
     PFNEGLGETPLATFORMDISPLAYEXTPROC getPlatformDisplay =
       (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
     if (getPlatformDisplay) {
-      auto initialize_angle = [&](EGLint renderer, const char *name, EGLint device_type = EGL_NONE) {
-        const EGLint attrs[] = {
-          EGL_PLATFORM_ANGLE_TYPE_ANGLE, renderer,
-          device_type == EGL_NONE ? EGL_NONE : EGL_PLATFORM_ANGLE_DEVICE_TYPE_ANGLE,
-          device_type, EGL_NONE
-        };
+      auto initialize_angle = [&](const EGLint *attrs, const char *name) {
         EGLDisplay display = getPlatformDisplay(EGL_PLATFORM_ANGLE_ANGLE,
                                                 EGL_DEFAULT_DISPLAY, attrs);
         if (display == EGL_NO_DISPLAY ||
@@ -21004,30 +21070,61 @@ static bool init_host_egl() {
                 name, major, minor, eglQueryString(g_egl_dpy, EGL_VENDOR));
         return true;
       };
+      const EGLint vulkan[] = {EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE, EGL_NONE};
 #ifdef _WIN32
-      if (use_warp) {
-        initialize_angle(EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE, "D3D11 WARP",
-                         EGL_PLATFORM_ANGLE_DEVICE_TYPE_D3D_WARP_ANGLE);
-      } else if (backend && luna_streq(backend, "vulkan")) {
-        if (!initialize_angle(EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE, "Vulkan"))
-          g_egl_dpy = EGL_NO_DISPLAY;
-      } else if (!initialize_angle(EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE, "D3D11") &&
-                 !initialize_angle(EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE, "Vulkan")) {
+      const EGLint warp[] = {EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE,
+                             EGL_PLATFORM_ANGLE_DEVICE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_DEVICE_TYPE_D3D_WARP_ANGLE,
+                             EGL_NONE};
+      auto initialize_adapter = [&](const WindowsGraphicsAdapter &adapter) {
+        const EGLint attrs[] = {EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE,
+                                EGL_PLATFORM_ANGLE_D3D_LUID_HIGH_ANGLE, (EGLint)adapter.luid.HighPart,
+                                EGL_PLATFORM_ANGLE_D3D_LUID_LOW_ANGLE, (EGLint)adapter.luid.LowPart, EGL_NONE};
+        if (!initialize_angle(attrs, "D3D11")) return false;
+        LUID actual{};
+        if (windows_angle_adapter_luid(g_egl_dpy, actual) &&
+            actual.HighPart == adapter.luid.HighPart && actual.LowPart == adapter.luid.LowPart) {
+          fprintf(stderr, "[egl] selected graphics adapter: %s\n", adapter.name.c_str());
+          return true;
+        }
+        eglTerminate(g_egl_dpy);
         g_egl_dpy = EGL_NO_DISPLAY;
+        fprintf(stderr, "[egl] ANGLE did not bind the requested graphics adapter: %s\n", adapter.name.c_str());
+        return false;
+      };
+      if (use_warp) {
+        initialize_angle(warp, "D3D11 WARP");
+      } else if (choose_adapter) {
+        const auto adapters = windows_graphics_adapters();
+        const auto selected = std::find_if(adapters.begin(), adapters.end(), [&](const auto &adapter) {
+          return adapter.id == adapter_id;
+        });
+        if (selected != adapters.end()) initialize_adapter(*selected);
+      } else if (backend && luna_streq(backend, "vulkan")) {
+        initialize_angle(vulkan, "Vulkan");
+      } else {
+        const auto adapters = windows_graphics_adapters();
+        if (!adapters.empty()) {
+          const EGLint hardware[] = {EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE, EGL_NONE};
+          if (!initialize_angle(hardware, "D3D11")) {
+            for (const auto &adapter : adapters)
+              if (initialize_adapter(adapter)) break;
+            if (g_egl_dpy == EGL_NO_DISPLAY) initialize_angle(vulkan, "Vulkan");
+          }
+        }
+        if (g_egl_dpy == EGL_NO_DISPLAY) initialize_angle(warp, "D3D11 WARP");
       }
 #else
+      const EGLint metal[] = {EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE, EGL_NONE};
       if (backend && luna_streq(backend, "metal")) {
-        if (!initialize_angle(EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE, "Metal"))
-          g_egl_dpy = EGL_NO_DISPLAY;
-      } else if (!initialize_angle(EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE, "Vulkan") &&
-                 !initialize_angle(EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE, "Metal")) {
-        g_egl_dpy = EGL_NO_DISPLAY;
+        initialize_angle(metal, "Metal");
+      } else if (!initialize_angle(vulkan, "Vulkan")) {
+        initialize_angle(metal, "Metal");
       }
 #endif
     }
 #ifdef _WIN32
-    if (use_warp && g_egl_dpy == EGL_NO_DISPLAY) {
-      fprintf(stderr, "[arm_exec] init_host_egl: requested CPU rendering is unavailable\n");
+    if ((use_warp || choose_adapter) && g_egl_dpy == EGL_NO_DISPLAY) {
+      fprintf(stderr, "[arm_exec] init_host_egl: requested graphics device is unavailable\n");
       return false;
     }
 #endif
@@ -21220,8 +21317,11 @@ static bool init_host_egl() {
   if (ok) {
     load_gl_procs();
     const GLubyte *host_version = glGetString(GL_VERSION);
+    const GLubyte *host_renderer = glGetString(GL_RENDERER);
     fprintf(stderr, "[arm_exec] init_host_egl: GL_VERSION=%s\n",
             host_version ? (const char *)host_version : "(null)");
+    fprintf(stderr, "[arm_exec] init_host_egl: GL_RENDERER=%s\n",
+            host_renderer ? (const char *)host_renderer : "(null)");
     // Sync logical FB size to the real drawable.
     EGLint sw = 0, sh = 0;
     eglQuerySurface(g_egl_dpy, g_egl_surf, EGL_WIDTH, &sw);

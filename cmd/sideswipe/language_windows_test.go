@@ -21,7 +21,7 @@ func TestLauncherLanguageSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	prefs.WelcomeAcknowledged = true
-	showSettings(window, path, prefs, launcher{runtime: t.TempDir()})
+	showSettings(window, path, prefs, launcher{runtime: t.TempDir()}, nil)
 	form := settingsForm(window.Content())
 	if form == nil {
 		t.Fatal("launcher form is missing")

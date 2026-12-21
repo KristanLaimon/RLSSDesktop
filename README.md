@@ -68,21 +68,18 @@ the work per frame. A new game profile uses the game's own defaults until it
 creates its graphics preferences. The launcher applies the selected target to
 those preferences the next time you open the game.
 
-## CPU rendering preview
+## Graphics
 
-Systems with a supported integrated GPU can use the normal launcher. To try
-software rendering in Sideswipe, start RLSSDesk from PowerShell with Microsoft
-WARP selected for the game renderer.
+**Graphics** defaults to **Automatic**. Lunaria tries available hardware
+acceleration and falls back to Microsoft WARP when it cannot initialize a GPU.
+Choose a listed adapter to select that GPU for Sideswipe, or **CPU only (WARP)**
+to force software rendering. The selection is saved and applies the next time
+you click **Play**. If a saved GPU is absent when the launcher opens, the menu
+shows **Automatic**.
 
-```powershell
-$env:LUNARIA_ANGLE_BACKEND = 'warp'
-.\RLSSDesk.exe
-```
-
-Start at 640 × 360 with a 30 FPS target. Check the session log for `D3D11 WARP`
-and use the render statistics mod to measure frame times in training. The
-launcher window itself requires a working OpenGL driver. CPU-only gameplay
-performance is still unverified.
+For CPU rendering, start at 640 × 360 with a 30 FPS target. The session log
+shows the active renderer. The render statistics mod records frame times.
+The launcher window itself still requires a working OpenGL driver.
 
 ## Discord Rich Presence
 

@@ -2969,6 +2969,9 @@ raw_start(void *entry, int argc, const char *argv[])
 void luna_archive_show_failure(void);
 int luna_apk_prepare(int *argc, const char ***argv);
 int arm_exec_list_gamepads(void);
+#ifdef _WIN32
+int arm_exec_list_graphics_adapters(void);
+#endif
 
 #ifndef _WIN32
 /* A heap check that fails inside libc ("realloc(): invalid next size") aborts with
@@ -3000,6 +3003,10 @@ main(int argc, const char *argv[])
    * "loading module" and dependency messages at the end of the file. */
   if (argc == 2 && !strcmp(argv[1], "--list-gamepads"))
     return arm_exec_list_gamepads();
+#ifdef _WIN32
+  if (argc == 2 && !strcmp(argv[1], "--list-graphics-adapters"))
+    return arm_exec_list_graphics_adapters();
+#endif
   setvbuf(stdout, NULL, _IOLBF, 0);
   luna_os_tune_allocator();
   {

@@ -684,12 +684,16 @@ ASTC_CPPFLAGS = -DLUNARIA_SIDESWIPE_ASTC -I$(ASTC_INCLUDE)
 $(ASTC_OBJECT): src/luna_astc.cpp src/luna_astc.h | $(BUILD_DIR)
 	$(CXX) -std=c++20 $(OPTFLAGS) -fPIC $(ASTC_CPPFLAGS) -Isrc -c $< -o $@
 endif
+ifneq ($(strip $(SDL_GAMEPAD_ROOT)),)
+SDL_GAMEPAD_CPPFLAGS = -DLUNARIA_SDL_GAMEPADS -I$(SDL_GAMEPAD_ROOT)/include
+$(BUILD_DIR)/arm_exec.o: src/luna_sdl_gamepad.h $(SDL_GAMEPAD_ROOT)/include/SDL3/SDL_gamepad.h
+endif
 $(BUILD_DIR)/arm_exec.o: | $(BUILD_DIR)
 $(BUILD_DIR)/arm_exec.o: src/arm_exec.cpp src/arm_exec.h src/luna_media_codec.h src/lunaria_os.h src/luna_boot.h src/arm.h src/svc_ids.h src/lib/guest.c src/jvm/jvm.h src/binary128.h src/linker64.h src/trace.h $(DYNARMIC_LIB)
 	$(CXX) -std=c++20 $(OPTFLAGS) -fPIC \
 	    $(SANITIZE) \
 	    $(DYNARMIC_INCS) \
-	    $(CPPFLAGS) $(ASTC_CPPFLAGS) -D_GNU_SOURCE \
+	    $(CPPFLAGS) $(ASTC_CPPFLAGS) $(SDL_GAMEPAD_CPPFLAGS) -D_GNU_SOURCE \
 	    -c src/arm_exec.cpp -o $@
 
 # Plain C11, and its own translation unit: the binary128 parser touches

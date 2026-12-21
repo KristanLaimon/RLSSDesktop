@@ -3,6 +3,7 @@ $workspace = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $output = Join-Path $workspace ('.runtime-test-' + [Guid]::NewGuid().ToString('N'))
 $previousPath = $env:PATH
 $bin = Join-Path $workspace 'msys64/ucrt64/bin'
+$sdl = Join-Path $workspace '.deps/SDL3-3.4.22/x86_64-w64-mingw32'
 $flags = @('-Ilunaria-source/src', '-D_WIN32_WINNT=0x0A00', '-DWINVER=0x0A00',
            '-ffunction-sections', '-fdata-sections')
 $libraries = @('-Wl,--gc-sections', '-lglfw3', '-lonecore', '-lws2_32', '-ladvapi32',
@@ -17,7 +18,7 @@ function Invoke-RuntimeTestCommand([string]$program, [string[]]$arguments) {
 
 Push-Location -LiteralPath $workspace
 try {
-    $env:PATH = "$bin;$env:PATH"
+    $env:PATH = "$bin;$sdl/bin;$env:PATH"
     New-Item -ItemType Directory -Path $output | Out-Null
     $hostObject = Join-Path $output 'lunaria_windows.o'
     Invoke-RuntimeTestCommand gcc.exe ($flags + @('-c', 'lunaria-source/src/lunaria_windows.c', '-o', $hostObject))
@@ -26,7 +27,11 @@ try {
         $source = "lunaria-source/test/sideswipe_${name}_test"
         $exe = Join-Path $output "$name.exe"
         if (Test-Path -LiteralPath "$source.cpp") {
-            Invoke-RuntimeTestCommand g++.exe ($flags + @('-std=c++20', "$source.cpp", '-o', $exe, '-lws2_32'))
+            $testFlags = @()
+            if ($name -eq 'gamepad' -and (Test-Path -LiteralPath "$sdl/bin/SDL3.dll")) {
+                $testFlags = @('-DLUNARIA_SDL_GAMEPADS', "-I$sdl/include", "-L$sdl/lib", '-lSDL3')
+            }
+            Invoke-RuntimeTestCommand g++.exe ($flags + @('-std=c++20', "$source.cpp", '-o', $exe, '-lws2_32') + $testFlags)
         } else {
             Invoke-RuntimeTestCommand gcc.exe ($flags + @("$source.c", $hostObject, '-o', $exe) + $libraries)
         }

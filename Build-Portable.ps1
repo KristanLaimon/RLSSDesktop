@@ -9,6 +9,24 @@ try {
     $runtimeRoot = (Resolve-Path -LiteralPath $Runtime).Path
     $toolchain = Join-Path $PSScriptRoot 'msys64/ucrt64'
     $toolchainBin = Join-Path $toolchain 'bin'
+    $sdlVersion = '3.4.22'
+    $sdlRoot = Join-Path $PSScriptRoot ".deps/SDL3-$sdlVersion"
+    $sdlPlatform = Join-Path $sdlRoot 'x86_64-w64-mingw32'
+    $sdlDLL = Join-Path $sdlPlatform 'bin/SDL3.dll'
+    if (-not (Test-Path -LiteralPath $sdlDLL -PathType Leaf)) {
+        [void](New-Item -ItemType Directory -Path '.deps' -Force)
+        $sdlAsset = "SDL3-devel-$sdlVersion-mingw.zip"
+        $sdlURL = "https://github.com/libsdl-org/SDL/releases/download/release-$sdlVersion/$sdlAsset"
+        $archive = Join-Path $PSScriptRoot ".deps/$sdlAsset"
+        if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
+            Invoke-WebRequest -UseBasicParsing $sdlURL -OutFile $archive
+        }
+        $expectedHash = '18ae5d4d6fd5ee3d2f1b1333d317f849a3e0ac4dc1c607e2d8adc20a652ad24f'
+        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expectedHash) {
+            throw "El SHA-256 del paquete SDL3 no coincide: $archive"
+        }
+        Expand-Archive -LiteralPath $archive -DestinationPath '.deps' -Force
+    }
     if (-not $SkipLunariaBuild) {
         $env:MSYSTEM = 'UCRT64'
         & ./msys64/usr/bin/bash.exe ./build-lunaria.sh
@@ -24,6 +42,7 @@ try {
         'licenses/Lunaria.txt' = 'lunaria-source/LICENSE'
         'licenses/ASTC.txt' = 'astc-encoder/LICENSE.txt'
         'licenses/simplewebp.txt' = 'lunaria-source/LICENSE.simplewebp'
+        'SDL3.dll' = $sdlDLL
         'runtime/openh264.dll' = (Join-Path $runtimeRoot 'runtime/openh264.dll')
         'runtime/desktop-logo.png' = 'assets/desktop-logo.png'
         'runtime/loading-car.png' = 'assets/loading-car.png'
@@ -57,6 +76,7 @@ try {
             $portableFiles[$relative] = $file.FullName
         }
     }
+    $portableFiles['licenses/SDL3.txt'] = Join-Path $sdlRoot 'LICENSE.txt'
 
     $temporaryPayload = Join-Path (Split-Path -Parent $payload) ('.runtime-' + [guid]::NewGuid() + '.tmp')
     try {

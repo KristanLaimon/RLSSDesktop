@@ -16,6 +16,16 @@ extern "C" void dvm_set_gamepad(bool connected);
 #include <cstdint>
 #include <string_view>
 
+template<typename Read>
+int luna_find_gamepad(int preferred_slot, bool allow_other_slots, Read read) {
+  if (preferred_slot >= 0 && read(preferred_slot)) return preferred_slot;
+  if (allow_other_slots) {
+    for (int id = GLFW_JOYSTICK_1; id <= GLFW_JOYSTICK_LAST; ++id)
+      if (id != preferred_slot && read(id)) return id;
+  }
+  return -1;
+}
+
 struct LunaPadState {
   // GLFW A/B/X/Y, bumpers, back/start/guide, thumbs and D-pad.
   static constexpr int keys[] = {96,97,99,100,102,103,109,108,110,106,107,19,22,20,21,104,105};
@@ -121,10 +131,8 @@ inline bool luna_read_generic_gamepad(const float* axes, int axis_count,
                                       const unsigned char* buttons, int button_count,
                                       const unsigned char* hats, int hat_count,
                                       GLFWgamepadstate& state) {
-  // GLFW appends four synthetic buttons per hat to the physical buttons.
   if (!axes || !buttons || !hats || axis_count < 4 || axis_count > 6 ||
-      hat_count != 1 || button_count < 10 + 4) return false;
-  button_count -= 4;
+      hat_count != 1 || button_count < 10) return false;
   const bool digital_triggers = button_count >= 12;
   state = {};
   for (int i = 0; i <= GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER; ++i)

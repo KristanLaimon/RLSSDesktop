@@ -476,6 +476,9 @@ extern "C" void dynarmic_a64_set_progress_hook(void (*fn)(uint64_t compiles,
 #endif
 #include <GLFW/glfw3native.h>
 #include "luna_gamepad.h"
+#ifdef LUNARIA_SDL_GAMEPADS
+#include "luna_sdl_gamepad.h"
+#endif
 #include "luna_window_fit.h"
 
 #include "dynarmic/interface/A32/a32.h"
@@ -20008,13 +20011,28 @@ static bool on_glfw_thread() {
   return g_glfw && std::this_thread::get_id() == g_glfw_thread;
 }
 
-static void load_gamepad_mappings() {
+#ifdef LUNARIA_SDL_GAMEPADS
+static LunaSdlGamepads sdl_gamepads;
+#endif
+
+static bool initialize_gamepads() {
+#ifdef LUNARIA_SDL_GAMEPADS
+  if (!sdl_gamepads.initialize()) {
+    fprintf(stderr, "[gamepad] SDL initialization failed: %s\n", SDL_GetError());
+    return false;
+  }
+#else
   const char *mappings = getenv("SDL_GAMECONTROLLERCONFIG");
   if (mappings && *mappings && !glfwUpdateGamepadMappings(mappings))
     fprintf(stderr, "[gamepad] invalid SDL_GAMECONTROLLERCONFIG\n");
+#endif
+  return true;
 }
 
 static bool read_gamepad(int id, GLFWgamepadstate& state) {
+#ifdef LUNARIA_SDL_GAMEPADS
+  return sdl_gamepads.read(id, state);
+#else
   if (glfwGetGamepadState(id, &state)) return true;
 #ifdef _WIN32
   int axis_count, button_count, hat_count;
@@ -20023,28 +20041,62 @@ static bool read_gamepad(int id, GLFWgamepadstate& state) {
   const unsigned char *buttons = glfwGetJoystickButtons(id, &button_count);
   if (!buttons) return false;
   const unsigned char *hats = glfwGetJoystickHats(id, &hat_count);
-  return luna_read_generic_gamepad(axes, axis_count, buttons, button_count, hats, hat_count, state);
+  // GLFW appends four synthetic buttons per hat.
+  return luna_read_generic_gamepad(axes, axis_count, buttons, button_count - 4 * hat_count,
+                                   hats, hat_count, state);
 #else
   return false;
 #endif
+#endif
+}
+
+static std::string gamepad_guid(int id) {
+#ifdef LUNARIA_SDL_GAMEPADS
+  return sdl_gamepads.guid(id);
+#else
+  const char *guid = glfwGetJoystickGUID(id);
+  return guid ? guid : "";
+#endif
+}
+
+static std::string gamepad_name(int id) {
+#ifdef LUNARIA_SDL_GAMEPADS
+  const char *raw = sdl_gamepads.name(id);
+  std::string name = raw ? raw : "Gamepad";
+#else
+  const char *raw = glfwGetJoystickName(id);
+  std::string name = raw ? raw : "Gamepad";
+  const char *mapped = glfwGetGamepadName(id);
+  // The Windows device name alone can be ambiguous (for example, "Wireless Controller").
+  if (mapped && (!raw || strncmp(mapped, "XInput ", 7) != 0)) name = mapped;
+#endif
+  for (char& c : name) if ((unsigned char)c < 32) c = ' ';
+  return name;
 }
 
 extern "C" int arm_exec_list_gamepads(void) {
+#ifdef LUNARIA_SDL_GAMEPADS
+  if (!initialize_gamepads()) return 1;
+  sdl_gamepads.refresh();
+#else
   if (!glfwInit()) return 1;
-  load_gamepad_mappings();
+  initialize_gamepads();
+#endif
   for (int id = GLFW_JOYSTICK_1; id <= GLFW_JOYSTICK_LAST; ++id) {
+#ifdef LUNARIA_SDL_GAMEPADS
+    if (!sdl_gamepads.present(id)) continue;
+#else
     if (!glfwJoystickPresent(id)) continue;
+#endif
     GLFWgamepadstate state{};
     const bool compatible = read_gamepad(id, state);
-    const char *raw = glfwGetJoystickName(id);
-    const char *mapped = glfwGetGamepadName(id);
-    // The Windows device name alone can be ambiguous (for example, "Wireless Controller").
-    if (mapped && (!raw || strncmp(mapped, "XInput ", 7) != 0)) raw = mapped;
-    std::string name = raw ? raw : "Gamepad";
-    for (char& c : name) if ((unsigned char)c < 32) c = ' ';
-    printf("%d\t%d\t%s\n", id, compatible, name.c_str());
+    const std::string name = gamepad_name(id);
+    const std::string guid = gamepad_guid(id);
+    printf("%d\t%d\t%s\t%s\n", id, compatible, name.c_str(), guid.c_str());
   }
+#ifndef LUNARIA_SDL_GAMEPADS
   glfwTerminate();
+#endif
   return 0;
 }
 
@@ -20055,6 +20107,14 @@ static void poll_gamepad() {
     char *end;
     const long slot = strtol(value, &end, 10);
     return *end || slot < GLFW_JOYSTICK_1 || slot > GLFW_JOYSTICK_LAST ? -1 : (int)slot;
+  }();
+  static const std::string preferred_guid = [] {
+    const char *value = getenv("LUNARIA_GAMEPAD_GUID");
+    return value ? std::string(value) : std::string{};
+  }();
+  static const std::string preferred_name = [] {
+    const char *value = getenv("LUNARIA_GAMEPAD_NAME");
+    return value ? std::string(value) : std::string{};
   }();
   static const LunaPadMapping mapping = [] {
     LunaPadMapping result;
@@ -20069,16 +20129,21 @@ static void poll_gamepad() {
   static std::array<int64_t, LunaPadState::right_trigger + 1> pressed{};
   const uint64_t now = host_mono_ns();
   if (now < next_poll) return;
+#ifdef LUNARIA_SDL_GAMEPADS
+  if (active < 0) sdl_gamepads.refresh();
+  else sdl_gamepads.update();
+#endif
   GLFWgamepadstate raw{};
   const int before = active;
   if (active < 0) {
-    if (preferred >= 0) {
-      if (read_gamepad(preferred, raw)) active = preferred;
-    } else {
-      for (int id = GLFW_JOYSTICK_1; id <= GLFW_JOYSTICK_LAST; ++id) {
-        if (read_gamepad(id, raw)) { active = id; break; }
+    // GLFW assigns its slots independently in the launcher scan and game processes.
+    active = luna_find_gamepad(preferred, preferred < 0 || !preferred_guid.empty(), [&](int id) {
+      if (!preferred_guid.empty()) {
+        if (gamepad_guid(id) != preferred_guid ||
+            (!preferred_name.empty() && gamepad_name(id) != preferred_name)) return false;
       }
-    }
+      return read_gamepad(id, raw);
+    });
   } else if (!read_gamepad(active, raw)) {
     active = -1;
   }
@@ -20086,14 +20151,26 @@ static void poll_gamepad() {
   if (active != before) {
     dvm_set_gamepad(active >= 0);
     if (active >= 0) {
-      const char *name = glfwGetJoystickName(active);
-      const char *guid = glfwGetJoystickGUID(active);
-      fprintf(stderr, "[gamepad] connected: %s (%s, %s layout)\n",
-              name ? name : "Gamepad", guid ? guid : "unknown GUID",
-              glfwJoystickIsGamepad(active) ? "mapped" : "generic");
+      const std::string name = gamepad_name(active);
+      const std::string guid = gamepad_guid(active);
+#ifdef LUNARIA_SDL_GAMEPADS
+      const char *backend = "SDL";
+      const bool mapped = sdl_gamepads.mapped(active);
+#else
+      const char *backend = "GLFW";
+      const bool mapped = glfwJoystickIsGamepad(active);
+#endif
+      fprintf(stderr, "[gamepad] connected: %s (%s, %s %s layout)\n",
+              name.c_str(), guid.c_str(), backend, mapped ? "mapped" : "generic");
     } else {
       fprintf(stderr, "[gamepad] disconnected\n");
     }
+  }
+  static bool selection_logged;
+  if (!selection_logged && active < 0 && preferred >= 0) {
+    fprintf(stderr, "[gamepad] waiting for selected controller: %s (slot %d, GUID %s)\n",
+            preferred_name.c_str(), preferred, preferred_guid.c_str());
+    selection_logged = true;
   }
   // Losing focus or unplugging releases held buttons and recenters sticks.
   const LunaPadState pad = active >= 0 && glfwGetWindowAttrib(g_glfw, GLFW_FOCUSED) &&
@@ -20111,6 +20188,11 @@ static void poll_gamepad() {
   if (g_ndk_input_q.size() + events > NDK_INPUT_QUEUE_CAPACITY) {
     ndk_input_queue_full();
     return;
+  }
+  static bool input_logged;
+  if (!input_logged && active >= 0) {
+    fprintf(stderr, "[gamepad] first input queued for Android\n");
+    input_logged = true;
   }
   NdkInputEvent event{};
   event.event_ns = now;
@@ -20233,7 +20315,7 @@ static bool ensure_glfw_window() {
     fprintf(stderr, "[arm_exec] glfwInit failed\n");
     return false;
   }
-  load_gamepad_mappings();
+  initialize_gamepads();
   glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
   // Host window keeps OS chrome (title bar / borders) so the operator can move and focus it.
   glfwWindowHint(GLFW_DECORATED, GLFW_TRUE);
@@ -20273,6 +20355,7 @@ static bool ensure_glfw_window() {
     glfwSetWindowFocusCallback(g_glfw, glfw_focus_cb);
     glfwSetWindowCloseCallback(g_glfw, glfw_window_close_cb);
     glfwSetCharCallback(g_glfw, glfw_char_cb);
+    poll_gamepad();
   }
   return g_glfw != nullptr;
 }
@@ -64919,6 +65002,11 @@ mbsrtowcs_done:
     }
     g_ndk_input_cur = g_ndk_input_q.front();
     g_ndk_input_q.pop_front();
+    static bool gamepad_input_logged;
+    if (!gamepad_input_logged && g_ndk_input_cur.pad_source) {
+      fprintf(stderr, "[gamepad] Android read first input\n");
+      gamepad_input_logged = true;
+    }
     if (g_ndk_input_cur.pad_source && g_ndk_input_cur.type == NDK_INPUT_TYPE_KEY &&
         LUNARIA_ENV("LUNARIA_TRACE_GAMEPAD"))
       fprintf(stderr, "[gamepad] Android read key %d action %d\n",

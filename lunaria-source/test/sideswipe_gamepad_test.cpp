@@ -1,11 +1,20 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include "luna_gamepad.h"
+#ifdef LUNARIA_SDL_GAMEPADS
+#include "luna_sdl_gamepad.h"
+#endif
 #include <cassert>
 #include <cstdio>
 
 int main()
 {
+  const auto matching_device = [](int slot) { return slot == GLFW_JOYSTICK_3; };
+  assert(luna_find_gamepad(GLFW_JOYSTICK_3, true, matching_device) == GLFW_JOYSTICK_3);
+  assert(luna_find_gamepad(GLFW_JOYSTICK_1, true, matching_device) == GLFW_JOYSTICK_3);
+  assert(luna_find_gamepad(GLFW_JOYSTICK_1, false, matching_device) == -1);
+  assert(luna_find_gamepad(-1, true, matching_device) == GLFW_JOYSTICK_3);
+
   GLFWgamepadstate state{};
   state.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] = -1;
   state.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] = -1;
@@ -65,30 +74,67 @@ int main()
   assert(LunaPadState::read(mapping.apply(state)).buttons == LunaPadState::read(state).buttons);
 
   const float raw_axes[] = {-.5f, .75f, .5f, -.75f, -1.f, .5f};
-  unsigned char raw_buttons[16]{};
+  unsigned char raw_buttons[12]{};
   const unsigned char raw_hats[] = {GLFW_HAT_LEFT_UP};
-  assert(!luna_read_generic_gamepad(raw_axes, 3, raw_buttons, 16, raw_hats, 1, state));
-  assert(!luna_read_generic_gamepad(raw_axes, 4, raw_buttons, 13, raw_hats, 1, state));
-  assert(!luna_read_generic_gamepad(raw_axes, 4, raw_buttons, 16, nullptr, 0, state));
-  assert(luna_read_generic_gamepad(raw_axes, 4, raw_buttons, 16, raw_hats, 1, state));
+  assert(!luna_read_generic_gamepad(raw_axes, 3, raw_buttons, 12, raw_hats, 1, state));
+  assert(!luna_read_generic_gamepad(raw_axes, 4, raw_buttons, 9, raw_hats, 1, state));
+  assert(!luna_read_generic_gamepad(raw_axes, 4, raw_buttons, 12, nullptr, 0, state));
+  assert(luna_read_generic_gamepad(raw_axes, 4, raw_buttons, 12, raw_hats, 1, state));
   assert(state.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] == -1.f);
   assert(state.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] == -1.f);
   raw_buttons[0] = raw_buttons[7] = raw_buttons[9] = GLFW_PRESS;
-  assert(luna_read_generic_gamepad(raw_axes, 4, raw_buttons, 16, raw_hats, 1, state));
+  assert(luna_read_generic_gamepad(raw_axes, 4, raw_buttons, 12, raw_hats, 1, state));
   const auto generic = LunaPadState::read(state);
   assert(generic.buttons[GLFW_GAMEPAD_BUTTON_A] && generic.buttons[GLFW_GAMEPAD_BUTTON_START]);
   assert(generic.axes[0] == -.5f && generic.axes[1] == .75f);
   assert(generic.axes[11] == .5f && generic.axes[14] == -.75f);
   assert(generic.axes[15] == -1 && generic.axes[16] == -1);
   assert(!generic.buttons[LunaPadState::left_trigger] && generic.buttons[LunaPadState::right_trigger]);
-  assert(luna_read_generic_gamepad(raw_axes, 6, raw_buttons, 14, raw_hats, 1, state));
+  assert(luna_read_generic_gamepad(raw_axes, 6, raw_buttons, 10, raw_hats, 1, state));
   assert(state.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] == -1.f);
   assert(state.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] == .5f);
   const float shared_trigger_axes[] = {0.f, 0.f, -.5f, .25f, -.75f};
-  assert(luna_read_generic_gamepad(shared_trigger_axes, 5, raw_buttons, 14, raw_hats, 1, state));
+  assert(luna_read_generic_gamepad(shared_trigger_axes, 5, raw_buttons, 10, raw_hats, 1, state));
   assert(state.axes[GLFW_GAMEPAD_AXIS_RIGHT_X] == .25f);
   assert(state.axes[GLFW_GAMEPAD_AXIS_RIGHT_Y] == -.75f);
   assert(state.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] == -1.f);
   assert(state.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] == 0.f);
   puts("Gamepad mappings, generic joystick input, sticks and triggers passed");
+
+#ifdef LUNARIA_SDL_GAMEPADS
+  LunaSdlGamepads gamepads;
+  assert(gamepads.initialize());
+  SDL_VirtualJoystickDesc desc;
+  SDL_INIT_INTERFACE(&desc);
+  desc.name = "Lunaria virtual gamepad test";
+  desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+  desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+  desc.nbuttons = SDL_GAMEPAD_BUTTON_DPAD_RIGHT + 1;
+  const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+  assert(id);
+  gamepads.refresh();
+  int slot = luna_find_gamepad(-1, true, [&](int candidate) {
+    return gamepads.present(candidate) && std::string_view(gamepads.name(candidate)) == desc.name;
+  });
+  assert(slot >= 0 && gamepads.mapped(slot) && !gamepads.guid(slot).empty());
+  assert(gamepads.read(slot, state));
+  SDL_Joystick *joystick = SDL_OpenJoystick(id);
+  assert(joystick);
+  assert(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTX, -32768));
+  assert(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, -32768));
+  assert(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 32767));
+  assert(SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_SOUTH, true));
+  assert(SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, true));
+  gamepads.update();
+  assert(gamepads.read(slot, state));
+  const auto virtual_pad = LunaPadState::read(state);
+  assert(virtual_pad.axes[0] == -1.f && virtual_pad.axes[15] == 1.f);
+  assert(virtual_pad.buttons[GLFW_GAMEPAD_BUTTON_A]);
+  assert(!virtual_pad.buttons[LunaPadState::left_trigger] && virtual_pad.buttons[LunaPadState::right_trigger]);
+  assert(SDL_DetachVirtualJoystick(id));
+  gamepads.update();
+  assert(!gamepads.read(slot, state));
+  SDL_CloseJoystick(joystick);
+  puts("SDL virtual gamepad input and disconnect passed");
+#endif
 }

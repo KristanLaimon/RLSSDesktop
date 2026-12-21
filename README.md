@@ -10,7 +10,8 @@ Run `./Build-Portable.ps1` from PowerShell. It uses Go with CGO, the workspace's
 MSYS2 UCRT64 build tools, the ASTC static library, and the Windows Lunaria
 redistributable files under `lunaria/`. The output is
 `dist/RLSSDesk.exe` for Windows x64. The build packages an explicit list of
-runtime files, excluding the game's APK and local game data.
+runtime files, excluding the game's APK and local game data. The first build
+downloads and verifies the pinned SDL3 release if it is absent from `.deps/`.
 
 Open `RLSSDesk.exe` and select your Rocket League Sideswipe ARM64 APK. Set the
 FPS, resolution, performance profile and controller in the Fyne window, then
@@ -35,17 +36,21 @@ folder from `%LOCALAPPDATA%\RLSSDesk` and `preferences.json` from
 `%USERPROFILE%\AppData\Roaming\fyne\rlssdesk` into `RLSSDesk-data`. Copy any
 old `lunaria-*.log` files there if you want to keep them with the installation.
 
-Pair Bluetooth controllers in Windows Settings, then click **Detect controllers**
-in RLSSDesk. Lunaria uses the controller's GLFW profile when available and
-tries a generic dual-stick layout for compatible Windows HID controllers.
+Connect your controller over USB, its wireless receiver, or Bluetooth in
+Windows Settings, then click **Detect controllers** in RLSSDesk and select it.
+The Windows portable build uses [SDL3 gamepad profiles](https://wiki.libsdl.org/SDL3/CategoryGamepad)
+and Windows input APIs for Xbox, PlayStation, Switch and other supported
+controllers. Unmapped controllers with a compatible dual-stick HID layout
+use a generic profile.
 For the Krom Kexal, hold **X + HOME** for three seconds to try its Bluetooth
 Standard mode, then select **Krom Kexal** in Windows. Krom lists its USB cable
 and included 2.4 GHz receiver as the supported PC connections. See the
 [Krom Kexal manual](https://api.kromgaming.com/uploads/product/downloads/krom_kexal_quickguide-cgg1di0t2j.pdf#page=3).
 
-If a controller uses a different layout, set `SDL_GAMECONTROLLERCONFIG` to a
-GLFW-compatible mapping before starting RLSSDesk. The game session log shows
-the connected controller's GLFW GUID and whether it used a generic layout.
+If a controller uses a different layout, set `SDL_GAMECONTROLLERCONFIG` to an
+SDL mapping before starting RLSSDesk. The connected controller's GUID and its
+first input delivered to Android are recorded under `[gamepad]` in
+`RLSSDesk-data/logs/latest.log`.
 
 Open **Configure buttons…** under **Controller** to remap the controller used by
 Sideswipe. The Xbox controller image shows which button each field controls.
@@ -53,7 +58,7 @@ Each field names the in-game output and accepts one or more physical
 sources separated by commas. For example, set **B** to `Y, RT` to let either
 physical input press B. Empty fields keep their original behavior. The menu
 saves one mapping and applies it to the selected or automatically detected
-controller the next time you click **Play**. Lunaria remaps GLFW input
+controller the next time you click **Play**. Lunaria remaps the input
 internally, so ViGEmBus is unnecessary.
 
 ## Lua mods

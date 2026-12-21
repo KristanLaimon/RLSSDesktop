@@ -71,7 +71,11 @@ func (l launcher) command(ctx context.Context, args ...string) *exec.Cmd {
 	return cmd
 }
 
-func (l launcher) gamepads() ([]string, map[string]string, string, error) {
+type gamepadSelection struct {
+	slot, guid, name string
+}
+
+func (l launcher) gamepads() ([]string, map[string]gamepadSelection, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	output, err := l.command(ctx, "--list-gamepads").Output()
@@ -80,10 +84,10 @@ func (l launcher) gamepads() ([]string, map[string]string, string, error) {
 	}
 	var labels []string
 	var firstConnectedName string
-	slots := make(map[string]string)
+	selections := make(map[string]gamepadSelection)
 	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
-		fields := strings.SplitN(strings.TrimSuffix(line, "\r"), "\t", 3)
-		if len(fields) != 3 {
+		fields := strings.SplitN(strings.TrimSuffix(line, "\r"), "\t", 4)
+		if len(fields) < 3 {
 			continue
 		}
 		if firstConnectedName == "" {
@@ -92,10 +96,14 @@ func (l launcher) gamepads() ([]string, map[string]string, string, error) {
 		if fields[1] == "1" {
 			label := fields[0] + " · " + fields[2]
 			labels = append(labels, label)
-			slots[label] = fields[0]
+			selection := gamepadSelection{slot: fields[0], name: fields[2]}
+			if len(fields) == 4 {
+				selection.guid = fields[3]
+			}
+			selections[label] = selection
 		}
 	}
-	return labels, slots, firstConnectedName, nil
+	return labels, selections, firstConnectedName, nil
 }
 
 func main() {
@@ -249,13 +257,13 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	languageSelect.SetSelected(text("English", "Español"))
 
 	pads := widget.NewSelect(nil, nil)
-	slots := make(map[string]string)
+	selections := make(map[string]gamepadSelection)
 	var detectedLabels []string
 	var firstConnectedName string
 	controllerImage := launcherImage(disconnectedControllerArtwork)
 	controllerImage.Translucency = disconnectedControllerTranslucency
 	pads.OnChanged = func(selected string) {
-		if _, found := slots[selected]; !found {
+		if _, found := selections[selected]; !found {
 			selected = ""
 			if len(detectedLabels) != 0 {
 				selected = detectedLabels[0]
@@ -279,7 +287,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		selected := pads.Selected
 		pads.SetOptions(append([]string{text("Automatic", "Automático")}, detectedLabels...))
 		pads.SetSelectedIndex(0)
-		if _, found := slots[selected]; found {
+		if _, found := selections[selected]; found {
 			pads.SetSelected(selected)
 		}
 	}
@@ -320,7 +328,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 					setPadStatus("Could not detect controllers", "No se pudieron consultar los mandos")
 					return
 				}
-				detectedLabels, slots, firstConnectedName = labels, detected, firstName
+				detectedLabels, selections, firstConnectedName = labels, detected, firstName
 				refreshPads()
 				if len(labels) == 0 {
 					setPadStatus("No compatible controllers connected", "No hay mandos compatibles conectados")
@@ -365,7 +373,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		appliedPerformance := performanceKeys[performance.SelectedIndex()]
 		size := renderSizes[quality.SelectedIndex()]
 		windowTarget := renderSizes[windowSize.SelectedIndex()]
-		slot := slots[pads.Selected]
+		pad := selections[pads.Selected]
 		mapping := prefs.GamepadMapping
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -426,7 +434,9 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				if appliedOverlay {
 					showFPS = "1"
 				}
-				cmd.Env = append(cmd.Env, "LUNARIA_GAMEPAD_SLOT="+slot, "LUNARIA_REFRESH_HZ="+strconv.Itoa(requestedFPS),
+				cmd.Env = append(cmd.Env, "LUNARIA_GAMEPAD_SLOT="+pad.slot,
+					"LUNARIA_GAMEPAD_GUID="+pad.guid, "LUNARIA_GAMEPAD_NAME="+pad.name,
+					"LUNARIA_REFRESH_HZ="+strconv.Itoa(requestedFPS),
 					"LUNARIA_LOCALE="+appliedLanguage.gameLocale(),
 					"LUNARIA_GAMEPAD_MAPPING="+mapping,
 					"LUNARIA_A64_ENGINES="+engines, "LUNARIA_SHOW_FPS="+showFPS, "LUNARIA_RLSSDESK_PRESENCE=1")

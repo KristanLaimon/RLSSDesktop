@@ -45260,7 +45260,7 @@ aaudio_write_retry:
     static const bool trace_swap = LUNARIA_ENV("LUNARIA_TRACE_SWAP") != nullptr;
     static const bool render_stats = LUNARIA_ENV("LUNARIA_RLSSDESK_RENDER_STATS") != nullptr;
     const bool measure_swap = trace_swap || render_stats;
-    const uint64_t swap_t0 = trace_swap ? host_mono_ns() : 0;
+    const uint64_t swap_t0 = measure_swap ? host_mono_ns() : 0;
     {
       unsigned swap_depth = arm_lock_unlock_all();
       if (luna_comp_active()) {
@@ -45304,7 +45304,7 @@ aaudio_write_retry:
       static size_t frame_count = 0;
       static bool all_swaps_ok = true;
       const uint64_t swap_t1 = host_mono_ns();
-      if (trace_swap) in_swap_ns += swap_t1 - swap_t0;
+      in_swap_ns += swap_t1 - swap_t0;
       all_swaps_ok = all_swaps_ok && ok;
       if (last_swap_end) frame_times[frame_count++] = swap_t1 - last_swap_end;
       last_swap_end = swap_t1;
@@ -45324,6 +45324,13 @@ aaudio_write_retry:
           fprintf(stderr, "[rlssdesk-render-v1] %zu %llu %llu %llu\n", frame_count,
                   (unsigned long long)period_ns, (unsigned long long)frame_times[p95],
                   (unsigned long long)frame_times[frame_count - 1]);
+        if (render_stats && all_swaps_ok && period_ns != 0 &&
+            (double)frame_count * 1e9 / (double)period_ns < 15.0)
+          fprintf(stderr, "[rlssdesk-performance] fps=%.2f p95_ms=%.2f worst_ms=%.2f present_avg_ms=%.2f\n",
+                  (double)frame_count * 1e9 / (double)period_ns,
+                  (double)frame_times[p95] / 1e6,
+                  (double)frame_times[frame_count - 1] / 1e6,
+                  (double)in_swap_ns / (frame_count * 1e6));
         in_swap_ns = 0;
         frame_count = 0;
         all_swaps_ok = ok;

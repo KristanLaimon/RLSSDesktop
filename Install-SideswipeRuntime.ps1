@@ -6,6 +6,7 @@ $files = [ordered]@{
     'msys64/ucrt64/bin/libwinpthread-1.dll' = 'libwinpthread-1.dll'
     '.deps/SDL3-3.4.22/x86_64-w64-mingw32/bin/SDL3.dll' = 'SDL3.dll'
     '.deps/SDL3-3.4.22/LICENSE.txt' = 'licenses/SDL3.txt'
+    'astc-encoder/build-runtime/Source/libastcdec-sse4.1-shared.dll' = 'libastcdec-sse4.1-shared.dll'
     'lunaria-source/lunaria.exe' = 'lunaria-sideswipe.exe'
     'lunaria-source/lunaria-epic-return.exe' = 'lunaria-epic-return.exe'
     'assets/desktop-logo.png' = 'runtime/desktop-logo.png'

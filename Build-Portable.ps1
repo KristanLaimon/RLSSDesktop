@@ -46,6 +46,7 @@ try {
         'cert.pem' = (Join-Path $toolchain 'etc/ssl/cert.pem')
         'licenses/Lunaria.txt' = 'lunaria-source/LICENSE'
         'licenses/ASTC.txt' = 'astc-encoder/LICENSE.txt'
+        'libastcdec-sse4.1-shared.dll' = 'astc-encoder/build-runtime/Source/libastcdec-sse4.1-shared.dll'
         'licenses/simplewebp.txt' = 'lunaria-source/LICENSE.simplewebp'
         'SDL3.dll' = $sdlDLL
         'runtime/openh264.dll' = (Join-Path $runtimeRoot 'runtime/openh264.dll')
@@ -110,6 +111,7 @@ try {
     $env:CGO_ENABLED = '1'
     $env:GOOS = 'windows'
     $env:GOARCH = 'amd64'
+    $env:GOAMD64 = 'v1'
     $env:CC = Join-Path $toolchainBin 'gcc.exe'
     $env:PATH = "$toolchainBin;$env:PATH"
     $env:GOCACHE = Join-Path $PSScriptRoot '.deps/go-cache'

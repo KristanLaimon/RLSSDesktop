@@ -21073,6 +21073,27 @@ static EGLSurface create_host_window_surface(EGLConfig config, const std::vector
 
 // Initialize host-side EGL + GLES2 context and make it current.
 static bool g_activity_host_window;
+#ifdef _WIN32
+static std::atomic<uint64_t> g_sideswipe_program_cache_key{0};
+static constexpr char sideswipe_program_cache_path[] = "/ProgramBinaryCache";
+
+static void sideswipe_set_program_cache_renderer(const GLubyte *renderer,
+                                                  const GLubyte *version) {
+  const char *package = LUNARIA_ENV("ANDROID_PACKAGE_NAME");
+  if (!package || !luna_streq(package, "com.Psyonix.RL2D") ||
+      !renderer || !version) return;
+
+  // The guest reports a Mali identity for every ANGLE backend.
+  uint64_t key = UINT64_C(14695981039346656037);
+  for (const GLubyte *part : {renderer, version}) {
+    do {
+      key = (key ^ *part) * UINT64_C(1099511628211);
+    } while (*part++);
+  }
+  g_sideswipe_program_cache_key.store(key, std::memory_order_relaxed);
+}
+#endif
+
 static bool init_host_egl() {
   if (g_egl_ctx == EGL_NO_CONTEXT) g_host_ui_thread = std::this_thread::get_id();
   if (g_egl_ctx != EGL_NO_CONTEXT) {
@@ -21372,6 +21393,9 @@ static bool init_host_egl() {
     load_gl_procs();
     const GLubyte *host_version = glGetString(GL_VERSION);
     const GLubyte *host_renderer = glGetString(GL_RENDERER);
+#ifdef _WIN32
+    sideswipe_set_program_cache_renderer(host_renderer, host_version);
+#endif
     fprintf(stderr, "[arm_exec] init_host_egl: GL_VERSION=%s\n",
             host_version ? (const char *)host_version : "(null)");
     fprintf(stderr, "[arm_exec] init_host_egl: GL_RENDERER=%s\n",
@@ -26021,7 +26045,17 @@ static const char *map_guest_path_raw(const char *path, char *buf, size_t bufsz)
         if(!path_under(tail,prefix,strlen(prefix)))continue;
         const char *mount=lunaria_env(variables[i]);
         if(mount && *mount) {
-          int n=snprintf(buf,bufsz,"%s%s",mount,tail+strlen(prefix));
+          const char *relative = tail + strlen(prefix);
+          int n;
+#ifdef _WIN32
+          const uint64_t key = g_sideswipe_program_cache_key.load(std::memory_order_relaxed);
+          const size_t cache_len = sizeof sideswipe_program_cache_path - 1;
+          if (i == 0 && key && path_under(relative, sideswipe_program_cache_path, cache_len))
+            n = snprintf(buf, bufsz, "%s%s-%016" PRIx64 "%s", mount,
+                         sideswipe_program_cache_path, key, relative + cache_len);
+          else
+#endif
+            n = snprintf(buf, bufsz, "%s%s", mount, relative);
           if(n<0 || (size_t)n>=bufsz) {
             errno=ENAMETOOLONG;
             return nullptr;
@@ -26259,6 +26293,21 @@ static const char *unmap_guest_file(const char *path,char *buf,size_t capacity)
   if (selected>=0) {
     const char *tail=path+selected_length;
     int n;
+#ifdef _WIN32
+    const uint64_t key = g_sideswipe_program_cache_key.load(std::memory_order_relaxed);
+    if (selected == 0 && key) {
+      char cache_path[sizeof sideswipe_program_cache_path + 17];
+      const size_t cache_len = snprintf(cache_path, sizeof cache_path, "%s-%016" PRIx64,
+                                        sideswipe_program_cache_path, key);
+      if (path_under(tail, cache_path, cache_len)) {
+        n = snprintf(buf, capacity, "/storage/emulated/0/Android/data/%s/files%s%s",
+                     pkg, sideswipe_program_cache_path, tail + cache_len);
+        if (n >= 0 && (size_t)n < capacity) return buf;
+        errno = ENAMETOOLONG;
+        return nullptr;
+      }
+    }
+#endif
     if (selected<2) n=snprintf(buf,capacity,"/storage/emulated/0/Android/data/%s/%s%s",pkg,selected==0 ? "files" : "cache",tail);
     else if (selected==2) n=snprintf(buf,capacity,"/storage/emulated/0/Android/obb/%s%s",pkg,tail);
     else if (selected==3) n=snprintf(buf,capacity,"/data/data/%s%s",pkg,tail);

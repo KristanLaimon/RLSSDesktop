@@ -73539,9 +73539,6 @@ extern "C" void arm_exec_egl_swap(void) {
    * calls produce frames there. Borrowing it for invisible host UI both
    * wastes work and excludes the guest renderer on another host thread. */
   if (!g_glfw || luna_comp_active()) return;
-  /* Prefer the calling thread's guest context; only use the bootstrap host
-   * context when this thread never made one current. */
-  egl_rebind_for_host_entry();
   /* The fallback exists for a guest that never presents through the EGL bridge
    * at all (Unity hands the swap to its Java side). It must not run once the
    * guest has presented even once: eglSwapBuffers leaves the back buffer
@@ -73577,6 +73574,9 @@ extern "C" void arm_exec_egl_swap(void) {
 
   if (g_guest_egl_swap_count == 0 && !luna_comp_active() &&
       g_egl_dpy != EGL_NO_DISPLAY && g_egl_surf != EGL_NO_SURFACE) {
+    /* Bind only when the fallback draws. An idle pump would otherwise take
+     * the window surface from the guest renderer and force it to rebind. */
+    egl_rebind_for_host_entry();
     eglSwapBuffers(g_egl_dpy, g_egl_surf);
     gl_restore_texture_units();
     ++g_host_egl_swap_count;

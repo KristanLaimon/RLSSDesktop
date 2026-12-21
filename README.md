@@ -85,6 +85,12 @@ For CPU rendering, start at 640 × 360 with a 30 FPS target. The session log
 shows the active renderer. The render statistics mod records frame times.
 The launcher window itself still requires a working OpenGL driver.
 
+Every Sideswipe session writes `RLSSDesk-data/logs/latest.log`. Blocks below
+15 FPS include frame interval and presentation timings. If Lunaria exits after
+a fatal error, RLSSDesk saves `RLSSDesk-data/crash.log` and opens a report
+dialog with device details and recent diagnostic lines. Use **Copy report** to
+share it.
+
 ## Discord Rich Presence
 
 RLSSDesk publishes activity automatically to the desktop Discord client while

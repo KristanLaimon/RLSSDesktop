@@ -374,12 +374,16 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 			var session *modSession
 			var gameLog *os.File
 			var gameLogErr error
+			gameLogPath := filepath.Join(filepath.Dir(l.data), "logs", "latest.log")
 			var matchLog *sideswipeMatchLog
 			var frameLimitErr error
 			requestedFPS, _ := strconv.Atoi(appliedFPS)
 			if checkErr == nil {
 				mods, modsErr = listLuaMods(filepath.Join(executableDir, "mods"))
-				gameLog, gameLogErr = os.CreateTemp(filepath.Dir(l.data), "lunaria-*.log")
+				gameLogErr = os.MkdirAll(filepath.Dir(gameLogPath), 0700)
+				if gameLogErr == nil {
+					gameLog, gameLogErr = os.OpenFile(gameLogPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+				}
 				matchLog = newSideswipeMatchLog(l.data, appliedLanguage)
 				if len(mods) != 0 && gameLogErr == nil {
 					session, modsErr = prepareLuaMods(mods, gameLog.Name(), requestedFPS)
@@ -430,9 +434,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				if size.width != 0 {
 					cmd.Env = append(cmd.Env, fmt.Sprintf("LUNARIA_WIDTH=%d", size.width), fmt.Sprintf("LUNARIA_HEIGHT=%d", size.height))
 				}
-				if session != nil {
-					cmd.Env = append(cmd.Env, "LUNARIA_RLSSDESK_RENDER_STATS=1")
-				}
+				cmd.Env = append(cmd.Env, "LUNARIA_RLSSDESK_RENDER_STATS=1")
 				err := errors.Join(gameLogErr, frameLimitErr)
 				if err == nil {
 					cmd.Stdout, cmd.Stderr = gameLog, gameLog
@@ -493,10 +495,20 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 						browse.Enable()
 						languageSelect.Enable()
 						updateAPK()
-						if err == nil {
+						crashDetected := sessionLogIndicatesCrash(gameLogPath)
+						if err == nil && !crashDetected {
 							status.SetText("")
 						} else {
-							failureLog = gameLog.Name()
+							if err == nil {
+								err = errors.New("Lunaria recorded a fatal error before exiting")
+							}
+							failureLog = gameLogPath
+							deviceDetails := crashDeviceDetails(prefs, size, windowTarget, adapters)
+							report, reportErr := persistCrashReport(l.data, gameLogPath, err, deviceDetails)
+							if reportErr != nil {
+								report += "\nReport collection warning: " + reportErr.Error()
+							}
+							showCrashReport(window, prefs.Language, report)
 							status.SetText(text("Lunaria exited with an error. Log: ", "Lunaria terminó con un error. Registro: ") + failureLog)
 						}
 					})

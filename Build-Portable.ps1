@@ -32,6 +32,11 @@ try {
         & ./msys64/usr/bin/bash.exe ./build-lunaria.sh
         if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar Lunaria ($LASTEXITCODE)." }
     }
+    $imports = & (Join-Path $toolchainBin 'objdump.exe') -p 'lunaria-source/lunaria.exe' |
+        Select-String -Pattern '^\s*DLL Name:\s+SDL3\.dll\s*$' -Quiet
+    if ($LASTEXITCODE -ne 0 -or -not $imports) {
+        throw 'Lunaria debe estar compilado con SDL3 para crear el portable.'
+    }
 
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     $payload = Join-Path $PSScriptRoot 'cmd/sideswipe/payload/runtime.zip'

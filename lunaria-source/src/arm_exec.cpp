@@ -2987,6 +2987,7 @@ static uint32_t g_fast64_tolower_va      = 0;
 static uint32_t g_fast64_iswdigit_va     = 0;
 static uint32_t g_fast64_wcschr_va       = 0;
 static uint32_t g_fast64_memcpy_va       = 0;
+static uint32_t g_fast64_memcpy_chk_va   = 0;
 static uint32_t g_fast64_strlen_va       = 0;
 static uint32_t g_fast64_memset_va       = 0;
 static uint32_t g_fast64_strcmp_va       = 0;
@@ -3103,6 +3104,7 @@ static const std::unordered_map<std::string_view, DirectVaFn> &fast64_direct_va_
     {"pthread_getspecific", FV(g_fast64_getspecific_va)},
     {"pthread_setspecific", FV(g_fast64_setspecific_va)},
     {"memcpy",  FV(g_fast64_memcpy_va)},
+    {"__memcpy_chk", FV(g_fast64_memcpy_chk_va)},
     {"lunaria_memcpy_fallback", FV(g_fast64_memcpy_va)},
     {"strlen",  FV(g_fast64_strlen_va)},
     {"memset",  FV(g_fast64_memset_va)},
@@ -82760,7 +82762,8 @@ static void build_fast_rwlock_stubs64(ArmExecCtx &ctx) {
      * >= n. When dst is below src the subtraction wraps to a value far larger
      * than any n, and when dst is above src it is exactly the gap between them.
      * Only a real overlap goes to the host. */
-    const uint32_t mm[] = {                      /* +0x480 */
+    constexpr uint32_t memmove_offset = 0x480u;
+    const uint32_t mm[] = {
       0xF110005Fu,                 /* cmp  x2,#1024                    */
       0x54000388u,                 /* b.hi slow                        */
       0xCB010003u,                 /* sub  x3,x0,x1                    */
@@ -82776,6 +82779,20 @@ static void build_fast_rwlock_stubs64(ArmExecCtx &ctx) {
     };
     static_assert(sizeof mm / sizeof mm[0] == 31,
                   "the two b.cond offsets above are written for 31 words");
+    constexpr uint32_t memcpy_chk_offset = 0xDC0u;
+    constexpr int32_t memmove_branch =
+        (static_cast<int32_t>(memmove_offset) - static_cast<int32_t>(memcpy_chk_offset + 16)) / 4;
+    /* Keep the checked handler for an overflow or null pointer. The memmove
+     * stub already handles the small-copy cutoff and the host's overlap semantics. */
+    const uint32_t check[] = {
+      0xEB03005Fu,                        /* cmp x2, x3 */
+      0x54000088u,                        /* b.hi slow */
+      0xB4000060u,                        /* cbz x0, slow */
+      0xB4000041u,                        /* cbz x1, slow */
+      0x14000000u | (static_cast<uint32_t>(memmove_branch) & 0x03FFFFFFu),
+      0xD4000001u | (SVC_MEMCPY_CHK << 5), /* slow: svc #SVC_MEMCPY_CHK */
+      0xD65F03C0u,                        /* ret */
+    };
     const uint32_t ms[] = {                      /* +0x500 */
       0xF110005Fu, 0x540002C8u, 0xAA0003E3u, 0x12001C21u,
       0x4E010C20u, 0x4E083C05u, 0xF100805Fu, 0x540000A3u,
@@ -82804,7 +82821,8 @@ static void build_fast_rwlock_stubs64(ArmExecCtx &ctx) {
     }
     blobs[] = {
       { mc, sizeof mc / sizeof mc[0], 0x400u, &g_fast64_memcpy_va },
-      { mm, sizeof mm / sizeof mm[0], 0x480u, &g_fast64_memmove_va },
+      { mm, sizeof mm / sizeof mm[0], memmove_offset, &g_fast64_memmove_va },
+      { check, sizeof check / sizeof check[0], memcpy_chk_offset, &g_fast64_memcpy_chk_va },
       { ms, sizeof ms / sizeof ms[0], 0x500u, &g_fast64_memset_va },
       { sl, sizeof sl / sizeof sl[0], 0x580u, &g_fast64_strlen_va },
     };

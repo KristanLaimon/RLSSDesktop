@@ -64,7 +64,11 @@ to Sideswipe and Lunaria's virtual display when you click **Play**. On the
 direct rendering path, targets above 60 can render independently of the
 monitor's refresh rate. The statistics mod reports measured frame rates, which
 depend on the scene, resolution and hardware. Use the 640 × 360 render size to reduce
-the work per frame. A new game profile uses the game's own defaults until it
+the work per frame. To keep the game at that resolution in a larger window,
+set **Render size** to 640 × 360 and **Window size** to 1080p. An explicit
+window size keeps the render resolution fixed as you resize the window with
+ANGLE's fixed-size window surface support. **Match render size** keeps the
+original resize behavior. A new game profile uses the game's own defaults until it
 creates its graphics preferences. The launcher applies the selected target to
 those preferences the next time you open the game.
 

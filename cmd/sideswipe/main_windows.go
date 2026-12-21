@@ -37,6 +37,17 @@ var renderSizes = []resolution{
 	{"1920 × 1080 · Full HD", 1920, 1080},
 }
 
+func windowSizeEnvironment(size resolution) []string {
+	if size.width == 0 {
+		return nil
+	}
+	return []string{
+		"LUNARIA_RESIZE_MODE=fixed",
+		"LUNARIA_WINDOW_WIDTH=" + strconv.Itoa(size.width),
+		"LUNARIA_WINDOW_HEIGHT=" + strconv.Itoa(size.height),
+	}
+}
+
 type launcher struct {
 	runtime, data string
 }
@@ -190,6 +201,14 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	quality := widget.NewSelect(labels, nil)
 	quality.SetSelectedIndex(0)
 	quality.SetSelected(prefs.Quality)
+	windowLabels := append([]string(nil), labels...)
+	for index, size := range renderSizes {
+		if size.height >= 720 {
+			windowLabels[index] = strconv.Itoa(size.height) + "p"
+		}
+	}
+	windowSize := widget.NewSelect(windowLabels, nil)
+	windowSize.SetSelectedIndex(max(0, slices.Index(labels, prefs.WindowSize)))
 	graphics := widget.NewSelect(nil, nil)
 	graphicsIDs := []string{graphicsAutomatic, graphicsCPU}
 	for _, adapter := range adapters {
@@ -342,6 +361,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		appliedGraphics := graphicsSelection
 		appliedPerformance := performanceKeys[performance.SelectedIndex()]
 		size := renderSizes[quality.SelectedIndex()]
+		windowTarget := renderSizes[windowSize.SelectedIndex()]
 		slot := slots[pads.Selected]
 		mapping := prefs.GamepadMapping
 		go func() {
@@ -390,6 +410,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				}
 				cmd := l.command(context.Background(), "--profile", "default", appliedPath)
 				cmd.Env = append(cmd.Env, graphicsEnvironment(appliedGraphics)...)
+				cmd.Env = append(cmd.Env, windowSizeEnvironment(windowTarget)...)
 				engines := "2"
 				if appliedPerformance == "Paralelo" {
 					engines = "3"
@@ -452,6 +473,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 					prefs.APK = relative
 				}
 				prefs.Quality = size.label
+				prefs.WindowSize = windowTarget.label
 				prefs.Performance = appliedPerformance
 				prefs.ShowFPS = appliedOverlay
 				prefs.FPS = requestedFPS
@@ -498,7 +520,8 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		en, es string
 		input  fyne.CanvasObject
 	}{
-		{"Resolution", "Resolución", quality},
+		{"Render size", "Resolución", quality},
+		{"Window size", "Ventana", windowSize},
 		{"Graphics", "Gráficos", graphics},
 		{"Max FPS", "FPS máx.", fps},
 		{"Language", "Idioma", languageSelect},
@@ -518,9 +541,13 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 			items[index].Text = text(field.en, field.es)
 		}
 		qualityIndex, performanceIndex := quality.SelectedIndex(), performance.SelectedIndex()
+		windowIndex := windowSize.SelectedIndex()
 		labels[0] = text("Default", "Predeterminada")
 		quality.SetOptions(labels)
 		quality.SetSelectedIndex(qualityIndex)
+		windowLabels[0] = text("Match render size", "Igual a resolución")
+		windowSize.SetOptions(windowLabels)
+		windowSize.SetSelectedIndex(windowIndex)
 		graphics.SetOptions(graphicsLabels(prefs.Language, adapters))
 		graphics.SetSelectedIndex(slices.Index(graphicsIDs, graphicsSelection))
 		performance.SetOptions([]string{text("Balanced", "Equilibrado"), text("Parallel", "Paralelo")})

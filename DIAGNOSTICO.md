@@ -26,6 +26,8 @@ Con WARP, un Ryzen 5 5500 llegó a la pantalla de inicio de sesión a 640 × 360
 
 Con el mismo procesador y objetivo, 1.700 fotogramas a 1280 × 720 promediaron 19,86 FPS en la pantalla de inicio de sesión. A 1920 × 1080, 1.150 fotogramas del tutorial promediaron 10,52 FPS. La mediana del percentil 95 de las tandas fue de 54,24 ms a 720p y 103,53 ms a 1080p. La pantalla de inicio de sesión y el tutorial tienen cargas distintas.
 
+En otra comparación del tutorial con WARP, una ventana de 1920 × 1080 y un objetivo de 30 FPS, el renderizado a 1080p promedió 9,97 FPS en 750 fotogramas. Con **Ventana** en 1080p y **Resolución** en 640 × 360, el promedio subió a 28,95 FPS en 600 fotogramas. La mediana del percentil 95 bajó de 111,00 a 36,80 ms y la mediana del tiempo de presentación por tanda bajó de 79,55 a 11,37 ms.
+
 ## Lanzador Go y mando
 
 Compila con `go build -o Sideswipe.exe ./cmd/sideswipe` y abre `Sideswipe.exe` desde la raíz del proyecto. El lanzador abre su interfaz en el navegador local y permite buscar mandos, seleccionar uno o usar detección automática. El gráfico del mando viene de WinControllerNativeMapper. Los controles se entregan como eventos de mando de Android y Sideswipe decide qué acción corresponde a cada botón.
@@ -34,7 +36,7 @@ En Linux compila con `go build -o Sideswipe ./cmd/sideswipe` y pasa `-lunaria /r
 
 El objetivo de FPS admite valores de 30 a 180, con 60 por defecto. El lanzador sincroniza el ajuste de Sideswipe con la frecuencia que Lunaria anuncia en el display virtual, Choreographer y EGL. Por encima de 60 FPS, la presentación directa de EGL usa un techo de 180 FPS con el reloj de Lunaria y el planificador usa turnos de 4 ms. En la arena del tutorial, con objetivo de 120, tamaño inicial de 640 × 360 y perfil Paralelo, una muestra de 2.500 cuadros promedió 112,7 FPS. El resultado superó los 100 FPS en 48 de 50 tandas. El ritmo depende de la escena, la resolución y los recursos del equipo.
 
-El menú **Resolución de renderizado** ofrece HD (1280×720) y Full HD (1920×1080), además de las opciones anteriores. El cambio se aplica al iniciar el juego. En Windows, la ventana se puede redimensionar y maximizar con los controles habituales. Sideswipe ajusta su resolución de renderizado al área interior de la ventana.
+En Windows, **Resolución** define la resolución de renderizado inicial y **Ventana** permite elegir el tamaño inicial de la ventana. Con un tamaño de ventana explícito, ANGLE mantiene la resolución de renderizado al redimensionar o maximizar. La opción predeterminada ajusta la resolución de renderizado al área interior de la ventana.
 
 ## Acceso a Epic
 

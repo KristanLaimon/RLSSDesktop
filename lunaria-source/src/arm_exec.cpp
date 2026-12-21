@@ -14490,6 +14490,7 @@ static bool g_egl_guest_window_created = false;
 // drag the window edge, and both are surface changes the guest is told about.
 static int g_fb_w = 0;
 static int g_fb_h = 0;
+static std::atomic<bool> g_fixed_render_size{false};
 
 static void init_fb_size_from_env(void) {
   static bool done = false;
@@ -18509,6 +18510,11 @@ extern "C" int arm_exec_take_view_resize(int *w, int *h) {
   if (!g_view_size_dirty.exchange(false, std::memory_order_acq_rel)) return 0;
   int desired_w, desired_h;
   view_size_load(desired_w, desired_h);
+  if (g_fixed_render_size) {
+    if (w) *w = g_fb_w;
+    if (h) *h = g_fb_h;
+    return 1;
+  }
   /* SetDesiredViewSize arrives on UE's Android render/game thread.  Cocoa
    * requires all GLFW window mutations on the process main thread, which
    * is the loader pump calling this function.  Applying it in the JNI SVC
@@ -19389,11 +19395,20 @@ static bool host_window_scales() {
   return luna_comp_active() && mode && luna_streq(mode, "scale");
 }
 
+static bool fixed_render_size_requested() {
+#ifdef _WIN32
+  const char *mode = LUNARIA_ENV("LUNARIA_RESIZE_MODE");
+  return mode && luna_streq(mode, "fixed");
+#else
+  return false;
+#endif
+}
+
 static bool native_window_resolution() {
 #ifdef _WIN32
   static const bool enabled = [] {
     const char *mode = LUNARIA_ENV("LUNARIA_RESIZE_MODE");
-    return mode && luna_streq(mode, "fit");
+    return (mode && luna_streq(mode, "fit")) || fixed_render_size_requested();
   }();
   return enabled;
 #else
@@ -19528,6 +19543,7 @@ static void apply_display_size(int w, int h) {
 
 static void glfw_fb_size_cb(GLFWwindow *window, int w, int h) {
   if (w <= 0 || h <= 0) return;            /* minimised: nothing to draw to */
+  if (g_fixed_render_size) return;
 #if defined(__linux__)
   /* Keep the Wayland EGL wrapper in sync with the resized GLFW surface. */
   luna_os_native_window(window);
@@ -20168,7 +20184,17 @@ static bool ensure_glfw_window() {
   if (pbuffer && pbuffer[0] != '0') return false;
   if (g_egl_dpy != EGL_NO_DISPLAY) return false;
   init_fb_size_from_env();
-  fprintf(stderr, "[arm_exec] creating GLFW window (%dx%d)...\n", g_fb_w, g_fb_h);
+  int window_w = g_fb_w, window_h = g_fb_h;
+  const bool fixed = fixed_render_size_requested();
+  if (fixed) {
+    const long width = lunaria_env_long("LUNARIA_WINDOW_WIDTH", window_w);
+    const long height = lunaria_env_long("LUNARIA_WINDOW_HEIGHT", window_h);
+    if (width > 0 && width <= 4096 && height > 0 && height <= 4096) {
+      window_w = (int)width;
+      window_h = (int)height;
+    }
+  }
+  fprintf(stderr, "[arm_exec] creating GLFW window (%dx%d)...\n", window_w, window_h);
   if (!glfwInit()) {
     fprintf(stderr, "[arm_exec] glfwInit failed\n");
     return false;
@@ -20179,7 +20205,8 @@ static bool ensure_glfw_window() {
   g_glfw = (GLFWwindow *)luna_launcher_take_window();
   if (g_glfw) {
     fprintf(stderr, "[arm_exec] reusing APK progress window\n");
-  } else g_glfw = glfwCreateWindow(g_fb_w, g_fb_h, "Lunaria", nullptr, nullptr);
+    if (fixed) glfwSetWindowSize(g_glfw, window_w, window_h);
+  } else g_glfw = glfwCreateWindow(window_w, window_h, "Lunaria", nullptr, nullptr);
   /* Whoever created the window owns GLFW's event queue, and therefore the
    * clipboard selection round-trip (see arm_exec_clipboard_get). */
   g_glfw_thread = std::this_thread::get_id();
@@ -20187,13 +20214,13 @@ static bool ensure_glfw_window() {
   else {
     int fbw = 0, fbh = 0;
     glfwGetFramebufferSize(g_glfw, &fbw, &fbh);
-    if (fbw > 0 && fbh > 0 && (fbw != g_fb_w || fbh != g_fb_h)) {
+    if (!fixed && fbw > 0 && fbh > 0 && (fbw != g_fb_w || fbh != g_fb_h)) {
       fprintf(stderr, "[arm_exec] GLFW framebuffer %dx%d (requested %dx%d) — syncing FB\n",
               fbw, fbh, g_fb_w, g_fb_h);
       g_fb_w = fbw;
       g_fb_h = fbh;
     }
-    fprintf(stderr, "[arm_exec] GLFW window created (%dx%d)\n", g_fb_w, g_fb_h);
+    fprintf(stderr, "[arm_exec] GLFW window created (%dx%d)\n", fbw, fbh);
     /* Full screen is a menu setting kept in lunaria.conf.  The toggle is
      * applied on the window thread, which is this one once the pump runs. */
     {
@@ -21016,6 +21043,34 @@ static bool windows_angle_adapter_luid(EGLDisplay display, LUID &luid) {
 }
 #endif
 
+static EGLSurface create_host_window_surface(EGLConfig config, const std::vector<EGLint> &attrs = {}) {
+  const auto window = (EGLNativeWindowType)luna_os_native_window(g_glfw);
+#ifdef _WIN32
+  if (fixed_render_size_requested()) {
+    const char *extensions = eglQueryString(g_egl_dpy, EGL_EXTENSIONS);
+    if (extensions && strstr(extensions, "EGL_ANGLE_window_fixed_size")) {
+      std::vector<EGLint> fixed = attrs;
+      if (!fixed.empty()) fixed.pop_back();
+      fixed.insert(fixed.end(), {EGL_FIXED_SIZE_ANGLE, EGL_TRUE,
+                                 EGL_WIDTH, g_fb_w, EGL_HEIGHT, g_fb_h, EGL_NONE});
+      const EGLSurface surface = eglCreateWindowSurface(g_egl_dpy, config, window, fixed.data());
+      if (surface != EGL_NO_SURFACE) {
+        g_fixed_render_size = true;
+        int width, height;
+        glfwGetFramebufferSize(g_glfw, &width, &height);
+        fprintf(stderr, "[egl] fixed render size %dx%d in a %dx%d window\n", g_fb_w, g_fb_h, width, height);
+        return surface;
+      }
+      fprintf(stderr, "[egl] fixed-size window surface failed (err=0x%x)\n", eglGetError());
+    }
+    g_fixed_render_size = false;
+    fprintf(stderr, "[egl] fixed rendering unavailable; matching the window to the render size\n");
+    glfwSetWindowSize(g_glfw, g_fb_w, g_fb_h);
+  }
+#endif
+  return eglCreateWindowSurface(g_egl_dpy, config, window, attrs.empty() ? nullptr : attrs.data());
+}
+
 // Initialize host-side EGL + GLES2 context and make it current.
 static bool g_activity_host_window;
 static bool init_host_egl() {
@@ -21239,7 +21294,7 @@ static bool init_host_egl() {
   bool comp_wanted = false;
   if (has_window && g_glfw) {
     const char *ce = LUNARIA_ENV("LUNARIA_COMPOSITOR");
-    comp_wanted = !(ce && ce[0] == '0');
+    comp_wanted = !fixed_render_size_requested() && !(ce && ce[0] == '0');
     if (comp_wanted) {
       comp_win = (EGLNativeWindowType)luna_os_native_window(g_glfw);
       init_fb_size_from_env();
@@ -21254,8 +21309,7 @@ static bool init_host_egl() {
                         "a %dx%d unshown window; the compositor owns the "
                         "visible one\n", g_fb_w, g_fb_h);
     } else {
-      g_egl_surf = eglCreateWindowSurface(g_egl_dpy, g_egl_cfg,
-                        (EGLNativeWindowType)luna_os_native_window(g_glfw), nullptr);
+      g_egl_surf = create_host_window_surface(g_egl_cfg);
       if (g_egl_surf == EGL_NO_SURFACE)
         fprintf(stderr, "[arm_exec] init_host_egl: eglCreateWindowSurface failed (err=0x%x)"
                         " — falling back to pbuffer\n", eglGetError());
@@ -22107,8 +22161,7 @@ static uint32_t egl_host_create_window_surface(uint32_t config_handle,
   bool window_surface = g_egl_surf != EGL_NO_SURFACE && g_glfw &&
                         !luna_comp_active();
   if (g_egl_surf == EGL_NO_SURFACE && g_glfw && !luna_comp_active()) {
-    g_egl_surf = eglCreateWindowSurface(g_egl_dpy, cfg,
-                 (EGLNativeWindowType)luna_os_native_window(g_glfw), surface_attrs.data());
+    g_egl_surf = create_host_window_surface(cfg, surface_attrs);
     window_surface = g_egl_surf != EGL_NO_SURFACE;
     if (!window_surface) {
       const EGLint error = eglGetError();
@@ -41084,8 +41137,8 @@ __attribute__((noinline)) static void dispatch_svc_general(ArmExecCtx &ctx, uint
        * are inside the va_list x3 points at, not in x3/x4.  Read them
        * the way the JNI marshaller does rather than guessing a slot. */
       const int jni_variant = (int)svc_no - 61; /* 0 Method, 1 MethodV */
-      const int dw = (int)jni_arg_word(ctx, regs, jni_variant, 0);
-      const int dh = (int)jni_arg_word(ctx, regs, jni_variant, 1);
+      const int dw = g_fixed_render_size ? g_fb_w : (int)jni_arg_word(ctx, regs, jni_variant, 0);
+      const int dh = g_fixed_render_size ? g_fb_h : (int)jni_arg_word(ctx, regs, jni_variant, 1);
       const uint64_t requested = view_size_pack(dw, dh);
       if (dw > 0 && dh > 0 && dw <= 4096 && dh <= 4096 &&
           requested != g_desired_view_size.load(std::memory_order_acquire)) {
@@ -72628,12 +72681,25 @@ extern "C" void arm_exec_glfw_poll(void) {
   const uint64_t requested = g_requested_view_size.exchange(0);
   if (requested) {
     const int w = (int)(requested >> 32), h = (int)(uint32_t)requested;
-    if (!g_glfw || host_window_scales()) apply_display_size(w, h);
-    if (g_glfw) {
+    if (g_fixed_render_size && g_egl_surf != EGL_NO_SURFACE) {
+      if (!eglSurfaceAttrib(g_egl_dpy, g_egl_surf, EGL_WIDTH, w) ||
+          !eglSurfaceAttrib(g_egl_dpy, g_egl_surf, EGL_HEIGHT, h))
+        fprintf(stderr, "[egl] fixed framebuffer resize failed (err=0x%x)\n", eglGetError());
+      EGLint actual_w = 0, actual_h = 0;
+      if (eglQuerySurface(g_egl_dpy, g_egl_surf, EGL_WIDTH, &actual_w) &&
+          eglQuerySurface(g_egl_dpy, g_egl_surf, EGL_HEIGHT, &actual_h) &&
+          actual_w > 0 && actual_h > 0 && (actual_w != g_fb_w || actual_h != g_fb_h)) {
+        apply_display_size(actual_w, actual_h);
+        g_native_window_size_dirty = true;
+      }
+    } else if (g_glfw) {
+      if (host_window_scales()) apply_display_size(w, h);
       glfwSetWindowSize(g_glfw, w, h);
       int fw = 0, fh = 0;
       glfwGetFramebufferSize(g_glfw, &fw, &fh);
       glfw_fb_size_cb(g_glfw, fw, fh);
+    } else {
+      apply_display_size(w, h);
     }
   }
   if (g_glfw) poll_glfw_events();

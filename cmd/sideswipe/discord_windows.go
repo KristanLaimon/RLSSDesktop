@@ -39,7 +39,7 @@ func startDiscordPresence(ctx context.Context, matchLog *sideswipeMatchLog, matc
 		defer close(stopped)
 		logger := log.Default()
 		path := strings.TrimSuffix(gameLog, filepath.Ext(gameLog)) + ".discord.log"
-		if output, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600); err == nil {
+		if output, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600); err == nil {
 			defer output.Close()
 			logger = log.New(output, "", log.Ltime)
 		}

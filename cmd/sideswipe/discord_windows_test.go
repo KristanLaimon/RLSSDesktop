@@ -1,13 +1,34 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestDiscordPresenceResetsLatestLog(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "latest.discord.log")
+	if err := os.WriteFile(path, []byte("previous session\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	<-startDiscordPresence(ctx, newSideswipeMatchLog(dir, english), nil, filepath.Join(dir, "latest.log"))
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(contents) != 0 {
+		t.Fatalf("previous session is still in the latest Discord log: %s", contents)
+	}
+}
 
 func TestDiscordActivityRPC(t *testing.T) {
 	client, server := net.Pipe()

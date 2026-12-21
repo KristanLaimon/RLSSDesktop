@@ -62,7 +62,7 @@ func listLuaMods(dir string) ([]string, error) {
 
 func prepareLuaMods(paths []string, gameLog string, requestedFPS int) (*modSession, error) {
 	outputPath := strings.TrimSuffix(gameLog, filepath.Ext(gameLog)) + ".mods.log"
-	output, err := os.OpenFile(outputPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	output, err := os.OpenFile(outputPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		return nil, fmt.Errorf("No se pudo crear el registro de mods: %w", err)
 	}

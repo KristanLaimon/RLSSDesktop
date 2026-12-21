@@ -17,7 +17,11 @@ sideswipe.on("render.stats", function() error("test error") end)
 `), 0600); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, "lunaria-test.log")
+	path := filepath.Join(dir, "latest.log")
+	outputPath := filepath.Join(dir, "latest.mods.log")
+	if err := os.WriteFile(outputPath, []byte("previous session\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	gameLog, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
@@ -41,9 +45,12 @@ sideswipe.on("render.stats", function() error("test error") end)
 		t.Fatal(err)
 	}
 	<-finished
-	output, err := os.ReadFile(filepath.Join(dir, "lunaria-test.mods.log"))
+	output, err := os.ReadFile(outputPath)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if strings.Contains(string(output), "previous session") {
+		t.Fatalf("previous session is still in the latest mods log: %s", output)
 	}
 	for _, want := range []string{"[stats.lua] 60.0 FPS | P95 19.00 ms | max 26.00 ms | 50 intervalos", "[stats.lua] 50.0 FPS"} {
 		if !strings.Contains(string(output), want) {

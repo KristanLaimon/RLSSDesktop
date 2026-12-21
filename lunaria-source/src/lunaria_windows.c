@@ -2303,11 +2303,20 @@ int luna_file_rename(const char *from, const char *to)
     free(source);
     return -1;
   }
-  BOOL ok = MoveFileExW(source, target, MOVEFILE_REPLACE_EXISTING);
-  DWORD error = GetLastError();
+  DWORD error = ERROR_SUCCESS;
+  for (unsigned retries = 0; ; ++retries) {
+    if (MoveFileExW(source, target, MOVEFILE_REPLACE_EXISTING)) {
+      error = ERROR_SUCCESS;
+      break;
+    }
+    error = GetLastError();
+    // Sync clients and scanners can briefly open a guest file without sharing delete.
+    if (error != ERROR_SHARING_VIOLATION || retries == 5) break;
+    Sleep(50);
+  }
   free(source);
   free(target);
-  return ok ? 0 : luna_file_error(error);
+  return error == ERROR_SUCCESS ? 0 : luna_file_error(error);
 }
 int luna_file_unlink(const char *path)
 {

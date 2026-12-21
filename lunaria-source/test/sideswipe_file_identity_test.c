@@ -5,6 +5,40 @@
 #include <string.h>
 
 #ifdef _WIN32
+static DWORD WINAPI release_shader_cache(LPVOID handle)
+{
+  Sleep(50);
+  assert(CloseHandle(handle));
+  return 0;
+}
+
+static void test_shader_cache_rename(const char *dir)
+{
+  char cache[128], scan[128];
+  assert(snprintf(cache, sizeof cache, "%s/ProgramBinaryCache", dir) < (int)sizeof cache);
+  assert(snprintf(scan, sizeof scan, "%s/ProgramBinaryCache.scan", dir) < (int)sizeof scan);
+  FILE *stream = luna_file_fopen(cache, "wb");
+  assert(stream && fputs("cache", stream) >= 0 && luna_file_fclose(stream) == 0);
+
+  HANDLE reader = CreateFileA(cache, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                              NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  assert(reader != INVALID_HANDLE_VALUE);
+  assert(!MoveFileExA(cache, scan, MOVEFILE_REPLACE_EXISTING));
+  assert(GetLastError() == ERROR_SHARING_VIOLATION);
+  HANDLE release = CreateThread(NULL, 0, release_shader_cache, reader, 0, NULL);
+  assert(release);
+  assert(luna_file_rename(cache, scan) == 0);
+  assert(WaitForSingleObject(release, INFINITE) == WAIT_OBJECT_0);
+  assert(CloseHandle(release));
+
+  assert(luna_file_rename(scan, cache) == 0);
+  stream = luna_file_fopen(cache, "rb");
+  char contents[6];
+  assert(stream && fgets(contents, sizeof contents, stream) && luna_file_fclose(stream) == 0);
+  assert(strcmp(contents, "cache") == 0);
+  assert(luna_file_unlink(cache) == 0);
+}
+
 static void test_long_save_path(const char *dir)
 {
   char root[1024], parent[1024], storage[1024], scratch[1024], save[1024];
@@ -61,6 +95,7 @@ int main(void)
 
 #ifdef _WIN32
   test_long_save_path(dir);
+  test_shader_cache_rename(dir);
 #endif
 
   assert(remove(link) == 0);

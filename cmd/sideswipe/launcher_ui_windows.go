@@ -17,6 +17,9 @@ import (
 	"rlsideswipe/assets"
 )
 
+// Increment the minor version for each program improvement.
+const launcherVersion = "v0.12.0-beta"
+
 var (
 	menuBlue   = color.NRGBA{R: 42, G: 53, B: 88, A: 255}
 	panelBlack = color.NRGBA{R: 10, G: 10, B: 10, A: 255}
@@ -147,6 +150,7 @@ func mainMenu(setup, options, play, about, credits fyne.CanvasObject) fyne.Canva
 		launcherPlacement{container.NewVScroll(options), .45, .19, .53, .61},
 		launcherPlacement{launcherTextSize(play, 23), .438, .814, .137, .072},
 		launcherPlacement{about, .882, .83, .098, .064},
+		launcherPlacement{launcherHeading(launcherVersion, 16), .023, .938, .20, .05},
 		launcherPlacement{credits, .43, .895, .562, .096},
 	)
 }

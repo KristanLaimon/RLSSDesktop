@@ -20974,17 +20974,22 @@ static bool init_host_egl() {
                                     ? (EGLNativeDisplayType)luna_os_native_display() : EGL_DEFAULT_DISPLAY;
   EGLint major = 0, minor = 0;
 
-  /* ANGLE renderer selection is explicit: Windows tries D3D11 before
-   * Vulkan, while macOS tries Vulkan before Metal. An environment override
-   * can select Vulkan directly or Metal on macOS. */
+  /* Windows tries D3D11 before Vulkan, and macOS tries Vulkan before Metal.
+   * The Windows WARP override explicitly selects CPU rendering. */
 #if defined(__APPLE__) || defined(_WIN32)
   {
+    const char *backend = LUNARIA_ENV("LUNARIA_ANGLE_BACKEND");
+#ifdef _WIN32
+    const bool use_warp = backend && luna_streq(backend, "warp");
+#endif
     PFNEGLGETPLATFORMDISPLAYEXTPROC getPlatformDisplay =
       (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
     if (getPlatformDisplay) {
-      auto initialize_angle = [&](EGLint renderer, const char *name) {
+      auto initialize_angle = [&](EGLint renderer, const char *name, EGLint device_type = EGL_NONE) {
         const EGLint attrs[] = {
-          EGL_PLATFORM_ANGLE_TYPE_ANGLE, renderer, EGL_NONE
+          EGL_PLATFORM_ANGLE_TYPE_ANGLE, renderer,
+          device_type == EGL_NONE ? EGL_NONE : EGL_PLATFORM_ANGLE_DEVICE_TYPE_ANGLE,
+          device_type, EGL_NONE
         };
         EGLDisplay display = getPlatformDisplay(EGL_PLATFORM_ANGLE_ANGLE,
                                                 EGL_DEFAULT_DISPLAY, attrs);
@@ -20999,9 +21004,11 @@ static bool init_host_egl() {
                 name, major, minor, eglQueryString(g_egl_dpy, EGL_VENDOR));
         return true;
       };
-      const char *backend = LUNARIA_ENV("LUNARIA_ANGLE_BACKEND");
 #ifdef _WIN32
-      if (backend && luna_streq(backend, "vulkan")) {
+      if (use_warp) {
+        initialize_angle(EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE, "D3D11 WARP",
+                         EGL_PLATFORM_ANGLE_DEVICE_TYPE_D3D_WARP_ANGLE);
+      } else if (backend && luna_streq(backend, "vulkan")) {
         if (!initialize_angle(EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE, "Vulkan"))
           g_egl_dpy = EGL_NO_DISPLAY;
       } else if (!initialize_angle(EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE, "D3D11") &&
@@ -21018,6 +21025,12 @@ static bool init_host_egl() {
       }
 #endif
     }
+#ifdef _WIN32
+    if (use_warp && g_egl_dpy == EGL_NO_DISPLAY) {
+      fprintf(stderr, "[arm_exec] init_host_egl: requested CPU rendering is unavailable\n");
+      return false;
+    }
+#endif
   }
 #else
   // Headless first: the surfaceless Mesa platform gives a working GLES context.

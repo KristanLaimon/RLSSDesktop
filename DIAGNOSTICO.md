@@ -20,6 +20,10 @@ Compara los dos ejecutables con la RX 580 activa, en la misma arena de entrenami
 
 Con el mod `stats.lua` activo, el registro `RLSSDesk-data/lunaria-*.mods.log` incluye FPS, percentil 95 y máximo de cada tanda. Conserva el registro de cada ejecución y apunta si alguna pulsación llegó tarde o se perdió. El registro principal `lunaria-*.log` identifica el renderizador ANGLE y avisa si se llenó la cola de entrada.
 
+### Renderizado por CPU con WARP
+
+Con WARP, un Ryzen 5 5500 llegó a la pantalla de inicio de sesión a 640 × 360. Después de la carga, 1.700 fotogramas promediaron 29,99 FPS con un objetivo de 30. La mediana del percentil 95 de las tandas de 50 fotogramas fue de 35,92 ms y el intervalo máximo fue de 54,13 ms. La prueba de juego sin conexión llegó al aviso de licencia del perfil nuevo. Queda pendiente medir una arena.
+
 ## Lanzador Go y mando
 
 Compila con `go build -o Sideswipe.exe ./cmd/sideswipe` y abre `Sideswipe.exe` desde la raíz del proyecto. El lanzador abre su interfaz en el navegador local y permite buscar mandos, seleccionar uno o usar detección automática. El gráfico del mando viene de WinControllerNativeMapper. Los controles se entregan como eventos de mando de Android y Sideswipe decide qué acción corresponde a cada botón.

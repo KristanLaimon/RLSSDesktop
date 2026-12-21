@@ -17171,28 +17171,40 @@ static void *host_gl_proc(std::initializer_list<const char *> names) {
   return nullptr;
 }
 
-/* An exported core symbol is not proof that the current GLES context supports
- * it. ANGLE exports 3.2 entry points on a 3.1 context too; extension calls must
- * use their enabled extension entry points there. Resolve per current context,
- * rather than retaining a choice made on the first context used by the app. */
+/* ANGLE exports 3.2 symbols even on a 3.1 context, where the enabled extension
+ * spelling must be used. Cache the selection for each guest context. */
+static std::map<uint32_t, std::map<std::string_view, void *>> g_gl_promoted_procs;
 static void *host_gl_promoted_proc(const char *core, int major, int minor,
                                    std::initializer_list<std::pair<const char *, const char *>> extensions) {
+  auto *procs = g_egl_bound_handle ? &g_gl_promoted_procs[g_egl_bound_handle] : nullptr;
+  if (procs) {
+    auto it = procs->find(core);
+    if (it != procs->end()) return it->second;
+  }
   const char *version = (const char *)glGetString(GL_VERSION);
+  if (!version) return nullptr;
   int host_major = 0, host_minor = 0;
-  if (version && sscanf(version, "OpenGL ES %d.%d", &host_major, &host_minor) == 2 &&
-      (host_major > major || (host_major == major && host_minor >= minor)))
-    return host_gl_proc({core});
-  const char *supported = (const char *)glGetString(GL_EXTENSIONS);
-  if (!supported) return nullptr;
-  for (auto entry : extensions) {
-    size_t length = strlen(entry.second);
-    for (const char *at = strstr(supported, entry.second); at;
-         at = strstr(at + length, entry.second)) {
-      if ((at == supported || at[-1] == ' ') && (!at[length] || at[length] == ' '))
-        if (auto proc = host_gl_proc({entry.first})) return proc;
+  void *proc = nullptr;
+  if (sscanf(version, "OpenGL ES %d.%d", &host_major, &host_minor) == 2 &&
+      (host_major > major || (host_major == major && host_minor >= minor))) {
+    proc = host_gl_proc({core});
+  } else {
+    const char *supported = (const char *)glGetString(GL_EXTENSIONS);
+    if (!supported) return nullptr;
+    for (auto entry : extensions) {
+      size_t length = strlen(entry.second);
+      for (const char *at = strstr(supported, entry.second); at;
+           at = strstr(at + length, entry.second)) {
+        if ((at == supported || at[-1] == ' ') && (!at[length] || at[length] == ' ')) {
+          proc = host_gl_proc({entry.first});
+          if (proc) break;
+        }
+      }
+      if (proc) break;
     }
   }
-  return nullptr;
+  if (procs) procs->emplace(core, proc);
+  return proc;
 }
 
 // UE4 blends glyphs and UI layers per draw buffer. ANGLE exposes the core
@@ -19223,6 +19235,17 @@ static std::deque<NdkInputEvent> g_ndk_input_q;
 static NdkInputEvent g_ndk_input_cur = {};
 static int  g_ndk_input_pipe[2] = { -1, -1 };
 static bool g_ndk_input_attached = false;
+static constexpr size_t NDK_INPUT_QUEUE_CAPACITY = 256;
+
+/* The looper polls for readability, so one byte covers every pending event. */
+static void ndk_input_enqueue(const NdkInputEvent &event) {
+  const bool was_empty = g_ndk_input_q.empty();
+  g_ndk_input_q.push_back(event);
+  if (was_empty) {
+    const char byte = 1;
+    while (luna_fd_write(g_ndk_input_pipe[1], &byte, 1) < 0 && errno == EINTR) {}
+  }
+}
 
 /* "The guest has stopped reading its input queue."
  *
@@ -19235,15 +19258,16 @@ static bool g_ndk_input_attached = false;
 static void ndk_input_queue_full(void) {
   static uint64_t dropped = 0;
   if (dropped == 0 || (dropped % 64) == 0)
-    fprintf(stderr, "[ainput] input queue full (256 events unread, %llu "
-                    "dropped) — the guest has stopped calling "
-                    "AInputQueue_getEvent\n", (unsigned long long)dropped);
+    fprintf(stderr, "[ainput] input queue full (%zu events unread, %llu "
+                    "previous drops)\n", g_ndk_input_q.size(),
+            (unsigned long long)dropped);
   ++dropped;
 }
 
 static void ndk_input_push(const TouchEvent &ev) {
+  ArmLockGuard guard;
   if (g_ndk_input_pipe[0] < 0) return;
-  if (g_ndk_input_q.size() >= 256) {
+  if (g_ndk_input_q.size() >= NDK_INPUT_QUEUE_CAPACITY) {
     ndk_input_queue_full();
     return;
   }
@@ -19254,9 +19278,7 @@ static void ndk_input_push(const TouchEvent &ev) {
   n.event_ns = ev.event_ms * 1000000ll;
   n.down_ns = ev.down_ms * 1000000ll;
   n.touch = ev;
-  g_ndk_input_q.push_back(n);
-  const char b = 1;
-  if (luna_fd_write(g_ndk_input_pipe[1], &b, 1) != 1) { }
+  ndk_input_enqueue(n);
 }
 
 static void keymap_size(float &w, float &h);
@@ -19321,18 +19343,17 @@ static void touch_contact(int id, int action, float x, float y) {
 }
 
 static void ndk_input_push_key(int action, int keycode, int metastate) {
+  ArmLockGuard guard;
   if (g_ndk_input_pipe[0] < 0) return;
-  if (g_ndk_input_q.size() >= 256) {
+  if (g_ndk_input_q.size() >= NDK_INPUT_QUEUE_CAPACITY) {
     ndk_input_queue_full();
     return;
   }
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   const int64_t now = (int64_t)ts.tv_sec * 1'000'000'000ll + ts.tv_nsec;
-  g_ndk_input_q.push_back({NDK_INPUT_TYPE_KEY, action, 0.f, 0.f,
-                           keycode, metastate, 0, now, now});
-  const char b = 1;
-  if (luna_fd_write(g_ndk_input_pipe[1], &b, 1) != 1) { /* pipe full */ }
+  ndk_input_enqueue({NDK_INPUT_TYPE_KEY, action, 0.f, 0.f,
+                     keycode, metastate, 0, now, now});
 }
 
 /* Create the queue on demand and hand back its guest-visible handle.  The
@@ -20031,21 +20052,24 @@ static void poll_gamepad() {
       : LunaPadState{};
   if (pad.buttons == previous.buttons && pad.axes == previous.axes) return;
   ArmLockGuard guard;
-  if (g_ndk_input_pipe[0] < 0 || g_ndk_input_q.size() + pad.buttons.size() + 1 > 256) return;
-  auto enqueue = [](const NdkInputEvent& event) {
-    g_ndk_input_q.push_back(event);
-    const char byte = 1;
-    (void)luna_fd_write(g_ndk_input_pipe[1], &byte, 1);
-  };
+  if (g_ndk_input_pipe[0] < 0) return;
+  const bool axes_changed = pad.axes != previous.axes;
+  size_t events = axes_changed;
+  for (size_t i = 0; i < pad.buttons.size(); ++i)
+    events += pad.buttons[i] != previous.buttons[i];
+  if (g_ndk_input_q.size() + events > NDK_INPUT_QUEUE_CAPACITY) {
+    ndk_input_queue_full();
+    return;
+  }
   NdkInputEvent event{};
   event.event_ns = now;
-  if (pad.axes != previous.axes) {
+  if (axes_changed) {
     event.action = 2;
     event.pad_source = LUNA_PAD_STICK;
     event.axes = pad.axes;
     event.touch.x = event.x = pad.axes[0];
     event.touch.y = event.y = pad.axes[1];
-    enqueue(event);
+    ndk_input_enqueue(event);
   }
   for (size_t i = 0; i < pad.buttons.size(); ++i) {
     if (pad.buttons[i] == previous.buttons[i]) continue;
@@ -20055,7 +20079,7 @@ static void poll_gamepad() {
     event.keycode = LunaPadState::keys[i];
     if (pad.buttons[i]) pressed[i] = now;
     event.down_ns = pressed[i];
-    enqueue(event);
+    ndk_input_enqueue(event);
   }
   previous = pad;
 }
@@ -21822,6 +21846,7 @@ static int egl_host_make_current(uint32_t draw_h, uint32_t read_h,
 static int egl_host_destroy_context(uint32_t h) {
   /* Retire the handle so eglGetCurrentContext can never report a context the
    * caller already destroyed. */
+  g_gl_promoted_procs.erase(h);
   if (h >= ARM_EGL_CTXTAB_BASE &&
       h - ARM_EGL_CTXTAB_BASE < g_egl_ctx_tab.size()) {
     EGLContext dead = g_egl_ctx_tab[h - ARM_EGL_CTXTAB_BASE];
@@ -21936,6 +21961,7 @@ static uint32_t egl_host_create_window_surface(uint32_t config_handle,
     if (g_egl_surf != EGL_NO_SURFACE)
       eglDestroySurface(g_egl_dpy, g_egl_surf);
     if (g_egl_ctx != EGL_NO_CONTEXT) {
+      g_gl_promoted_procs.erase(ARM_EGL_CONTEXT);
       g_gl_ctx_destroyed.fetch_add(1, std::memory_order_relaxed);
       eglDestroyContext(g_egl_dpy, g_egl_ctx);
     }
@@ -22160,6 +22186,7 @@ extern "C" int arm_exec_egl_terminate(void) {
   if (!g_egl_guest_refs) return EGL_TRUE;
   --g_egl_guest_refs;
   if (g_egl_guest_refs || g_egl_host_reference) return EGL_TRUE;
+  g_gl_promoted_procs.clear();
   return eglTerminate(g_egl_dpy);
 }
 
@@ -32178,6 +32205,19 @@ static void a64_lock_boost_drop(void) {
  * relaxed CAS; this thread only ever reads that value. */
 static std::mutex              g_sleep_timer_mx;
 #ifdef _WIN32
+static HANDLE create_high_resolution_timer() {
+  const char *enabled = LUNARIA_ENV("LUNARIA_TIMER_1MS");
+  if (!enabled || strcmp(enabled, "1")) return nullptr;
+  return CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                TIMER_MODIFY_STATE | SYNCHRONIZE);
+}
+
+static bool start_relative_timer(HANDLE timer, std::chrono::nanoseconds duration) {
+  LARGE_INTEGER due;
+  due.QuadPart = -(duration.count() + 99) / 100;
+  return timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
+}
+
 // A single host thread services all guest sleep deadlines. Keep its wait
 // interruptible when another engine publishes an earlier deadline.
 class GuestTimerWait {
@@ -32185,12 +32225,8 @@ class GuestTimerWait {
   HANDLE changed = nullptr, timer = nullptr;
 public:
   GuestTimerWait() {
-    const char *enabled = getenv("LUNARIA_TIMER_1MS");
-    if (!enabled || strcmp(enabled, "1")) return;
     changed = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (changed)
-      timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
-                                     TIMER_MODIFY_STATE | SYNCHRONIZE);
+    if (changed) timer = create_high_resolution_timer();
   }
   ~GuestTimerWait() {
     if (timer) CloseHandle(timer);
@@ -32204,9 +32240,7 @@ public:
   void wait_for(std::unique_lock<std::mutex>& lock, std::chrono::nanoseconds duration,
                 Predicate ready) {
     if (ready()) return;
-    LARGE_INTEGER due;
-    due.QuadPart = -(duration.count() + 99) / 100;
-    if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
+    if (start_relative_timer(timer, duration)) {
       HANDLE handles[] = {changed, timer};
       lock.unlock();
       const DWORD result = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
@@ -32220,6 +32254,20 @@ static GuestTimerWait g_sleep_timer_cv;
 #else
 static std::condition_variable g_sleep_timer_cv;
 #endif
+
+static void wait_for_direct_present(std::chrono::steady_clock::time_point deadline) {
+#ifdef _WIN32
+  const auto remaining = deadline - std::chrono::steady_clock::now();
+  if (remaining <= std::chrono::nanoseconds::zero()) return;
+  // A millisecond of rounding is a large part of a 180 FPS frame.
+  static thread_local const std::unique_ptr<void, decltype(&CloseHandle)> timer(
+      create_high_resolution_timer(), CloseHandle);
+  if (start_relative_timer(timer.get(), remaining) &&
+      WaitForSingleObject(timer.get(), INFINITE) == WAIT_OBJECT_0) return;
+#endif
+  std::this_thread::sleep_until(deadline);
+}
+
 static std::atomic<bool>       g_sleep_timer_stop{false};
 static std::thread             g_sleep_timer_host_thread;
 /* Virtual Linux tracing state. Host ptrace must never be used for a guest:
@@ -45071,7 +45119,7 @@ aaudio_write_retry:
           static Clock::time_point next_present;
           constexpr auto min_period = std::chrono::nanoseconds(
               (1'000'000'000LL + LUNA_DISPLAY_MAX_HZ - 1) / LUNA_DISPLAY_MAX_HZ);
-          std::this_thread::sleep_until(next_present);
+          wait_for_direct_present(next_present);
           next_present = Clock::now() + min_period;
         }
         ok = eglSwapBuffers(g_egl_dpy, g_egl_surf);
@@ -64618,9 +64666,10 @@ mbsrtowcs_done:
         LUNARIA_ENV("LUNARIA_TRACE_GAMEPAD"))
       fprintf(stderr, "[gamepad] Android read key %d action %d\n",
               g_ndk_input_cur.keycode, g_ndk_input_cur.action);
-    char drain;
-    if (g_ndk_input_pipe[0] >= 0)
-      (void)!luna_fd_read(g_ndk_input_pipe[0], &drain, 1);
+    if (g_ndk_input_q.empty() && g_ndk_input_pipe[0] >= 0) {
+      char drain;
+      while (luna_fd_read(g_ndk_input_pipe[0], &drain, 1) < 0 && errno == EINTR) {}
+    }
     const GuestVA out = argp(1);
     if (out) {
       if (ctx.is_arm64) ctx.mem.write64(out, a64_guest_va(ARM_AINPUTEVENT));

@@ -14,6 +14,12 @@ Para medir el ritmo de fotogramas se puede activar `LUNARIA_TRACE_SWAP=1`. Cada 
 
 Cuando el hilo de renderizado ARM64 tiene trabajo, ahora despierta el bucle gráfico de inmediato. Después de cargar la arena, una prueba de 3300 fotogramas dio 59,5 FPS de media. La media de los percentiles 95 de cada tanda bajó de unos 22 ms a 19,7 ms. Aún pueden aparecer cuadros más largos y tirones al cambiar de escena.
 
+### Reproducir los tirones reportados con la RX 580
+
+Compara los dos ejecutables con la RX 580 activa, en la misma arena de entrenamiento y con la misma resolución, perfil de rendimiento y mando. Empieza con el objetivo de FPS que usó el tester. Recoge una muestra después de cargar la arena y repite la misma secuencia de conducción, salto e impulso. Si aparecen tirones, repite la prueba a 60 FPS para medir cuánto cambia la regularidad al reducir la carga.
+
+Con el mod `stats.lua` activo, el registro `RLSSDesk-data/lunaria-*.mods.log` incluye FPS, percentil 95 y máximo de cada tanda. Conserva el registro de cada ejecución y apunta si alguna pulsación llegó tarde o se perdió. El registro principal `lunaria-*.log` identifica el renderizador ANGLE y avisa si se llenó la cola de entrada.
+
 ## Lanzador Go y mando
 
 Compila con `go build -o Sideswipe.exe ./cmd/sideswipe` y abre `Sideswipe.exe` desde la raíz del proyecto. El lanzador abre su interfaz en el navegador local y permite buscar mandos, seleccionar uno o usar detección automática. El gráfico del mando viene de WinControllerNativeMapper. Los controles se entregan como eventos de mando de Android y Sideswipe decide qué acción corresponde a cada botón.

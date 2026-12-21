@@ -19,6 +19,7 @@ $settings = @{
     PATH = "$toolchainBin;$env:PATH"
     SSL_CERT_FILE = $certificateBundle
     LUNARIA_GUEST_LIBC = '0'
+    LUNARIA_GL_BATCH = $(if ($env:LUNARIA_GL_BATCH) { $env:LUNARIA_GL_BATCH } else { '1' })
     LUNARIA_A64_FASTMEM = '1'
     LUNARIA_TIMER_1MS = '1'
     LUNARIA_SIDESWIPE_ASTC = '1'

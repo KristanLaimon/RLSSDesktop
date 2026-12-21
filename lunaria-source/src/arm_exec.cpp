@@ -83917,6 +83917,10 @@ static bool load_elf64(ArmExecCtx &ctx, const char *path,
    * ABIs.  In particular, do not run bionic's linker bootstrap or ctors. */
   const char *image_name = std::strrchr(path, '/');
   image_name = image_name ? image_name + 1 : path;
+  const bool guest_helper_image = luna_streq(image_name, "liblunaria_guest.so");
+  // In GL-only mode this image provides queue entry points without interposing libc.
+  const char *guest_libc = LUNARIA_ENV("LUNARIA_GUEST_LIBC");
+  const bool guest_gl_only = guest_helper_image && guest_libc && luna_streq(guest_libc, "0");
   const char *syslib_dir = std::getenv("LUNARIA_SYSLIB_DIR");
   const size_t syslib_len = syslib_dir ? std::strlen(syslib_dir) : 0u;
   const bool syslib_libc = syslib_len != 0u &&
@@ -83929,7 +83933,7 @@ static bool load_elf64(ArmExecCtx &ctx, const char *path,
    * soname); putting every bionic definition in the global group would make
    * app imports that have no SVC bind to half-initialised pure-libc code and
    * SEGV (a UnityInitApplication loop). */
-  struct ln64_module *lnmod = dynamic_off
+  struct ln64_module *lnmod = dynamic_off && !guest_gl_only
                               ? ln64_add(path, backing_base, dynamic_off, g_a64_loading_main,
                                          g_a64_loading_main)
                               : nullptr;
@@ -84267,7 +84271,7 @@ static bool load_elf64(ArmExecCtx &ctx, const char *path,
       if (!n || !*n) continue;
       if (luna_streq(n, "JNI_OnLoad") && dynsym[i].st_value)
         jni_onload_va = guest_base + dynsym[i].st_value;
-      if (dynsym[i].st_shndx != SHN_UNDEF && dynsym[i].st_value) {
+      if (!guest_gl_only && dynsym[i].st_shndx != SHN_UNDEF && dynsym[i].st_value) {
         /* A pure-code image is not a process-global libc.  Keep its
          * allocator/stdio/thread/data symbols out of dlsym and the
          * legacy global map as well as out of relocation selection. */
@@ -84288,7 +84292,7 @@ static bool load_elf64(ArmExecCtx &ctx, const char *path,
     /* The emulator's own guest-side libc.  Its functions replace the SVCs
      * of the same name for every library bound after it, and the state
      * they share with the emulator is published into its two variables. */
-    if (!std::strcmp(image_name, "liblunaria_guest.so")) {
+    if (guest_helper_image) {
       for (size_t i = 0; i < dynsym_n; ++i) {
         const char *n = dynstr + dynsym[i].st_name;
         if (!n || !*n || dynsym[i].st_shndx == SHN_UNDEF ||
@@ -84302,6 +84306,14 @@ static bool load_elf64(ArmExecCtx &ctx, const char *path,
         } else if (!std::strcmp(n, "lunaria_heap_mem")) {
           const uint64_t mem = (uint64_t)heap_of(ctx)->mem;
           std::memcpy(ctx.mem.ptr(va), &mem, 8);
+        } else if (!std::strcmp(n, "lunaria_glq_ids")) {
+          uint32_t *ids = (uint32_t *)ctx.mem.ptr(va);
+          for (size_t k = 0; k < sizeof g_glq_names / sizeof g_glq_names[0]; ++k) {
+            const uint32_t no = lookup_symbol_svc(g_glq_names[k]);
+            ids[k] = no == UINT32_MAX ? 0u : no;
+          }
+        } else if (guest_gl_only) {
+          continue;
         } else if (!std::strcmp(n, "lunaria_wall_counter")) {
           /* CNTVCT_EL0 is the wall clock at CNTFRQ unless the run
            * counts instructions instead. */
@@ -84311,12 +84323,6 @@ static bool load_elf64(ArmExecCtx &ctx, const char *path,
           std::memcpy(ctx.mem.ptr(va), &wall, 8);
         } else if (!std::strcmp(n, "lunaria_tz")) {
           g_guest_tz_va = va;
-        } else if (!std::strcmp(n, "lunaria_glq_ids")) {
-          uint32_t *ids = (uint32_t *)ctx.mem.ptr(va);
-          for (size_t k = 0; k < sizeof g_glq_names / sizeof g_glq_names[0]; ++k) {
-            const uint32_t no = lookup_symbol_svc(g_glq_names[k]);
-            ids[k] = no == UINT32_MAX ? 0u : no;
-          }
         } else if (!std::strcmp(n, "lunaria_realtime_offset_ns")) {
           struct timespec rt, mono;
           clock_gettime(CLOCK_REALTIME, &rt);
@@ -84331,10 +84337,12 @@ static bool load_elf64(ArmExecCtx &ctx, const char *path,
           g_guest_provider[n] = va;
         }
       }
-      arm_exec_publish_tz_table(ctx);
-      fprintf(stderr, "[arm64] guest libc: %zu functions from %s "
-                      "(heap at 0x%llx)\n", g_guest_provider.size(), path,
-              (unsigned long long)(uintptr_t)heap_of(ctx)->ctl);
+      if (!guest_gl_only) {
+        arm_exec_publish_tz_table(ctx);
+        fprintf(stderr, "[arm64] guest libc: %zu functions from %s "
+                        "(heap at 0x%llx)\n", g_guest_provider.size(), path,
+                (unsigned long long)(uintptr_t)heap_of(ctx)->ctl);
+      }
     }
 
     /* Resolve reusable host implementations for functions exported by
@@ -84765,6 +84773,21 @@ static bool load_elf64(ArmExecCtx &ctx, const char *path,
                     "slot(s) changed during constructor execution\n", path,
             corrupt_got);
     return false;
+  }
+
+  if (guest_gl_only && dynsym && dynstr && glq_enabled()) {
+    size_t count = 0;
+    for (size_t i = 0; i < dynsym_n; ++i) {
+      const auto &symbol = dynsym[i];
+      if (symbol.st_shndx == SHN_UNDEF || !symbol.st_value ||
+          ELF64_ST_TYPE(symbol.st_info) != STT_FUNC) continue;
+      const char *name = dynstr + symbol.st_name;
+      if (glq_is_batched_name(name)) {
+        g_guest_provider[name] = guest_base + symbol.st_value;
+        ++count;
+      }
+    }
+    fprintf(stderr, "[arm64] guest GL queue: %zu functions from %s\n", count, path);
   }
 
   fprintf(stderr, "[arm64] %s loaded: base=0x%llx lo=0x%08x hi=0x%08x\n",

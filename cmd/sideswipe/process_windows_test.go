@@ -2,14 +2,28 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/aperturerobotics/go-winjob"
 )
+
+func TestLauncherGraphicsBatchDefaultAndOverride(t *testing.T) {
+	l := launcher{runtime: t.TempDir()}
+	t.Setenv("LUNARIA_GL_BATCH", "")
+	if !slices.Contains(l.command(context.Background()).Environ(), "LUNARIA_GL_BATCH=1") {
+		t.Fatal("graphics batching should be enabled by default")
+	}
+	t.Setenv("LUNARIA_GL_BATCH", "0")
+	if !slices.Contains(l.command(context.Background()).Environ(), "LUNARIA_GL_BATCH=0") {
+		t.Fatal("the graphics batching opt-out should reach Lunaria")
+	}
+}
 
 func TestClosingJobStopsGame(t *testing.T) {
 	if os.Getenv("RLSSDESK_PROCESS_FIXTURE") == "1" {

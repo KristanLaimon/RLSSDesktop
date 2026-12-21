@@ -283,11 +283,13 @@ static void a64_preload_platform_libs(void)
    * relocations need the linker entry points at load time. */
   if (guest_dir) {
     const char *off = getenv("LUNARIA_GUEST_LIBC");
-    if (!(off && luna_streq(off, "0")) &&
+    const char *batch = getenv("LUNARIA_GL_BATCH");
+    const bool gl_only = off && luna_streq(off, "0");
+    if ((!gl_only || (batch && luna_streq(batch, "1"))) &&
         (size_t)snprintf(libpath, sizeof libpath,
                          "%s/liblunaria_guest.so", guest_dir) < sizeof libpath &&
         stat(libpath, &stbuf) == 0 && arm64_elf_is_arm64(libpath)) {
-      printf("preloading arm64 guest libc: %s\n", libpath);
+      printf("preloading arm64 guest %s: %s\n", gl_only ? "GL queue" : "libc", libpath);
       if (arm64_exec_load_library(libpath, 0) < 0)
         warnx("failed to load guest libc %s", libpath);
     }

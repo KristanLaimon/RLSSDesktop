@@ -65,6 +65,9 @@ func (l launcher) command(ctx context.Context, args ...string) *exec.Cmd {
 		"LUNARIA_COMPOSITOR=0", "LUNARIA_TIMER_1MS=1",
 		"LUNARIA_EPIC_BROWSER=1", "LUNARIA_EPIC_RETURN=1", "LUNARIA_RESIZE_MODE=fit",
 		"LUNARIA_PROFILE_PROMPT=0")
+	if os.Getenv("LUNARIA_GL_BATCH") == "" {
+		cmd.Env = append(cmd.Env, "LUNARIA_GL_BATCH=1")
+	}
 	return cmd
 }
 

@@ -7,6 +7,7 @@ $ssl = Join-Path $fixture 'msys64/ucrt64/etc/ssl'
 $probe = Join-Path $runtime 'lunaria-sideswipe.exe'
 $gcc = Join-Path $workspace 'msys64/ucrt64/bin/gcc.exe'
 $previousPath = $env:PATH
+$previousGLBatch = $env:LUNARIA_GL_BATCH
 
 try {
     New-Item -ItemType Directory -Path $runtime, $toolchain, $ssl | Out-Null
@@ -15,6 +16,7 @@ try {
     $returnHandler = Join-Path $runtime 'lunaria-epic-return.exe'
     New-Item -ItemType File -Path $returnHandler | Out-Null
     $env:PATH = "$(Split-Path $gcc);$env:PATH"
+    $env:LUNARIA_GL_BATCH = $null
     & $gcc (Join-Path $PSScriptRoot 'launcher_probe.c') -o $probe
     if ($LASTEXITCODE -ne 0) { throw 'No se pudo compilar la prueba del lanzador.' }
 
@@ -23,6 +25,7 @@ try {
     $expected = @(
         "cwd=$runtime", "apk=$(Join-Path $fixture 'RL_Sideswipe.apk')",
         "SSL_CERT_FILE=$(Join-Path $ssl 'cert.pem')", 'LUNARIA_GUEST_LIBC=0',
+        'LUNARIA_GL_BATCH=1',
         'LUNARIA_A64_FASTMEM=1', 'LUNARIA_SIDESWIPE_ASTC=1', 'LUNARIA_COMPOSITOR=0', 'LUNARIA_RESIZE_MODE=fit',
         'LUNARIA_LOCALE=es-MX', 'LUNARIA_TIMEZONE=America/Chihuahua',
         'LUNARIA_SHOW_FPS=1', 'LUNARIA_EPIC_BROWSER=1', 'LUNARIA_EPIC_RETURN=1',
@@ -36,13 +39,15 @@ try {
     $callerProbe = @'
 $ErrorActionPreference = 'Stop'
 $env:LUNARIA_GUEST_LIBC = 'sentinel-libc'
+$env:LUNARIA_GL_BATCH = '0'
 $env:SSL_CERT_FILE = 'sentinel-cert'
 $env:LUNARIA_LOCALE = 'sentinel-locale'
 $env:LUNARIA_EPIC_BROWSER = '0'
 $originalPath = $env:PATH
 $originalLocation = (Get-Location).Path
-& (Join-Path $PSScriptRoot 'Run-Sideswipe.ps1') | Out-Null
-if ($LASTEXITCODE -ne 37 -or $env:LUNARIA_GUEST_LIBC -ne 'sentinel-libc' -or
+$output = & (Join-Path $PSScriptRoot 'Run-Sideswipe.ps1')
+if ($LASTEXITCODE -ne 37 -or 'LUNARIA_GL_BATCH=0' -notin $output -or $env:LUNARIA_GL_BATCH -ne '0' -or
+    $env:LUNARIA_GUEST_LIBC -ne 'sentinel-libc' -or
     $env:LUNARIA_LOCALE -ne 'sentinel-locale' -or $env:LUNARIA_EPIC_BROWSER -ne '0' -or
     $env:SSL_CERT_FILE -ne 'sentinel-cert' -or $env:PATH -ne $originalPath -or
     (Get-Location).Path -ne $originalLocation) { exit 1 }
@@ -70,6 +75,7 @@ exit 0
     Write-Output 'Launcher environment, exit status, missing Epic handler and missing certificate passed'
 } finally {
     $env:PATH = $previousPath
+    $env:LUNARIA_GL_BATCH = $previousGLBatch
     if (Test-Path -LiteralPath $fixture) {
         $resolved = (Resolve-Path -LiteralPath $fixture).Path
         $expectedPrefix = [System.IO.Path]::GetFullPath($workspace).TrimEnd('\') + '\.launcher-test-'

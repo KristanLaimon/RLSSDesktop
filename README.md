@@ -35,6 +35,18 @@ folder from `%LOCALAPPDATA%\RLSSDesk` and `preferences.json` from
 `%USERPROFILE%\AppData\Roaming\fyne\rlssdesk` into `RLSSDesk-data`. Copy any
 old `lunaria-*.log` files there if you want to keep them with the installation.
 
+Pair Bluetooth controllers in Windows Settings, then click **Detect controllers**
+in RLSSDesk. Lunaria uses the controller's GLFW profile when available and
+tries a generic dual-stick layout for compatible Windows HID controllers.
+For the Krom Kexal, hold **X + HOME** for three seconds to try its Bluetooth
+Standard mode, then select **Krom Kexal** in Windows. Krom lists its USB cable
+and included 2.4 GHz receiver as the supported PC connections. See the
+[Krom Kexal manual](https://api.kromgaming.com/uploads/product/downloads/krom_kexal_quickguide-cgg1di0t2j.pdf#page=3).
+
+If a controller uses a different layout, set `SDL_GAMECONTROLLERCONFIG` to a
+GLFW-compatible mapping before starting RLSSDesk. The game session log shows
+the connected controller's GLFW GUID and whether it used a generic layout.
+
 Open **Configure buttons…** under **Controller** to remap the controller used by
 Sideswipe. The Xbox controller image shows which button each field controls.
 Each field names the in-game output and accepts one or more physical

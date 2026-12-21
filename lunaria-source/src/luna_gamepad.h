@@ -116,6 +116,48 @@ class LunaPadMapping {
     return -1;
   }
 };
+
+inline bool luna_read_generic_gamepad(const float* axes, int axis_count,
+                                      const unsigned char* buttons, int button_count,
+                                      const unsigned char* hats, int hat_count,
+                                      GLFWgamepadstate& state) {
+  // GLFW appends four synthetic buttons per hat to the physical buttons.
+  if (!axes || !buttons || !hats || axis_count < 4 || axis_count > 6 ||
+      hat_count != 1 || button_count < 10 + 4) return false;
+  button_count -= 4;
+  const bool digital_triggers = button_count >= 12;
+  state = {};
+  for (int i = 0; i <= GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER; ++i)
+    state.buttons[i] = buttons[i];
+  const int back = digital_triggers ? 8 : 6;
+  state.buttons[GLFW_GAMEPAD_BUTTON_BACK] = buttons[back];
+  state.buttons[GLFW_GAMEPAD_BUTTON_START] = buttons[back + 1];
+  state.buttons[GLFW_GAMEPAD_BUTTON_LEFT_THUMB] = buttons[back + 2];
+  state.buttons[GLFW_GAMEPAD_BUTTON_RIGHT_THUMB] = buttons[back + 3];
+  state.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] = !!(hats[0] & GLFW_HAT_UP);
+  state.buttons[GLFW_GAMEPAD_BUTTON_DPAD_RIGHT] = !!(hats[0] & GLFW_HAT_RIGHT);
+  state.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN] = !!(hats[0] & GLFW_HAT_DOWN);
+  state.buttons[GLFW_GAMEPAD_BUTTON_DPAD_LEFT] = !!(hats[0] & GLFW_HAT_LEFT);
+  std::copy_n(axes, 4, state.axes);
+  float left = -1.f;
+  float right = -1.f;
+  if (digital_triggers) {
+    left = buttons[6] == GLFW_PRESS ? 1.f : -1.f;
+    right = buttons[7] == GLFW_PRESS ? 1.f : -1.f;
+  } else if (axis_count == 5) {
+    // DirectInput can expose both triggers on a centered Z axis.
+    state.axes[GLFW_GAMEPAD_AXIS_RIGHT_X] = axes[3];
+    state.axes[GLFW_GAMEPAD_AXIS_RIGHT_Y] = axes[4];
+    left = std::max(axes[2], 0.f) * 2.f - 1.f;
+    right = std::max(-axes[2], 0.f) * 2.f - 1.f;
+  } else if (axis_count == 6) {
+    left = axes[4];
+    right = axes[5];
+  }
+  state.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] = left;
+  state.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] = right;
+  return true;
+}
 #else
 void dvm_set_gamepad(bool connected);
 #endif

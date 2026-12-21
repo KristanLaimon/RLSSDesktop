@@ -20008,20 +20008,41 @@ static bool on_glfw_thread() {
   return g_glfw && std::this_thread::get_id() == g_glfw_thread;
 }
 
-/* GLFW's event pump belongs to the thread that owns the host window. Guest
- * JNI/render threads may reach the same scheduling and present paths, but
- * must leave event delivery to that owner (AppKit requires the main thread). */
+static void load_gamepad_mappings() {
+  const char *mappings = getenv("SDL_GAMECONTROLLERCONFIG");
+  if (mappings && *mappings && !glfwUpdateGamepadMappings(mappings))
+    fprintf(stderr, "[gamepad] invalid SDL_GAMECONTROLLERCONFIG\n");
+}
+
+static bool read_gamepad(int id, GLFWgamepadstate& state) {
+  if (glfwGetGamepadState(id, &state)) return true;
+#ifdef _WIN32
+  int axis_count, button_count, hat_count;
+  const float *axes = glfwGetJoystickAxes(id, &axis_count);
+  if (!axes) return false;
+  const unsigned char *buttons = glfwGetJoystickButtons(id, &button_count);
+  if (!buttons) return false;
+  const unsigned char *hats = glfwGetJoystickHats(id, &hat_count);
+  return luna_read_generic_gamepad(axes, axis_count, buttons, button_count, hats, hat_count, state);
+#else
+  return false;
+#endif
+}
+
 extern "C" int arm_exec_list_gamepads(void) {
   if (!glfwInit()) return 1;
+  load_gamepad_mappings();
   for (int id = GLFW_JOYSTICK_1; id <= GLFW_JOYSTICK_LAST; ++id) {
     if (!glfwJoystickPresent(id)) continue;
+    GLFWgamepadstate state{};
+    const bool compatible = read_gamepad(id, state);
     const char *raw = glfwGetJoystickName(id);
     const char *mapped = glfwGetGamepadName(id);
     // The Windows device name alone can be ambiguous (for example, "Wireless Controller").
     if (mapped && (!raw || strncmp(mapped, "XInput ", 7) != 0)) raw = mapped;
     std::string name = raw ? raw : "Gamepad";
     for (char& c : name) if ((unsigned char)c < 32) c = ' ';
-    printf("%d\t%d\t%s\n", id, glfwJoystickIsGamepad(id), name.c_str());
+    printf("%d\t%d\t%s\n", id, compatible, name.c_str());
   }
   glfwTerminate();
   return 0;
@@ -20052,19 +20073,27 @@ static void poll_gamepad() {
   const int before = active;
   if (active < 0) {
     if (preferred >= 0) {
-      if (glfwGetGamepadState(preferred, &raw)) active = preferred;
+      if (read_gamepad(preferred, raw)) active = preferred;
     } else {
       for (int id = GLFW_JOYSTICK_1; id <= GLFW_JOYSTICK_LAST; ++id) {
-        if (glfwGetGamepadState(id, &raw)) { active = id; break; }
+        if (read_gamepad(id, raw)) { active = id; break; }
       }
     }
-  } else if (!glfwGetGamepadState(active, &raw)) {
+  } else if (!read_gamepad(active, raw)) {
     active = -1;
   }
   next_poll = now + (active < 0 ? 500000000ull : 4000000ull);
   if (active != before) {
     dvm_set_gamepad(active >= 0);
-    fprintf(stderr, "[gamepad] %s\n", active >= 0 ? "connected" : "disconnected");
+    if (active >= 0) {
+      const char *name = glfwGetJoystickName(active);
+      const char *guid = glfwGetJoystickGUID(active);
+      fprintf(stderr, "[gamepad] connected: %s (%s, %s layout)\n",
+              name ? name : "Gamepad", guid ? guid : "unknown GUID",
+              glfwJoystickIsGamepad(active) ? "mapped" : "generic");
+    } else {
+      fprintf(stderr, "[gamepad] disconnected\n");
+    }
   }
   // Losing focus or unplugging releases held buttons and recenters sticks.
   const LunaPadState pad = active >= 0 && glfwGetWindowAttrib(g_glfw, GLFW_FOCUSED) &&
@@ -20106,6 +20135,9 @@ static void poll_gamepad() {
   previous = pad;
 }
 
+/* GLFW's event pump belongs to the thread that owns the host window. Guest
+ * JNI/render threads may reach the same scheduling and present paths, but
+ * must leave event delivery to that owner (AppKit requires the main thread). */
 static void poll_glfw_events() {
   if (!on_glfw_thread()) return;
   glfwPollEvents();
@@ -20201,6 +20233,7 @@ static bool ensure_glfw_window() {
     fprintf(stderr, "[arm_exec] glfwInit failed\n");
     return false;
   }
+  load_gamepad_mappings();
   glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
   // Host window keeps OS chrome (title bar / borders) so the operator can move and focus it.
   glfwWindowHint(GLFW_DECORATED, GLFW_TRUE);

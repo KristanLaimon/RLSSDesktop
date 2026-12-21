@@ -1446,6 +1446,53 @@ static wchar_t *luna_file_wide(const char *path)
   return wide;
 }
 
+static int file_path_is_absolute(const wchar_t *path)
+{
+  return path[0] == L'/' || path[0] == L'\\' ||
+         (path[0] && path[1] == L':' && (path[2] == L'/' || path[2] == L'\\'));
+}
+
+static wchar_t *file_windows_path(int dirfd, const char *path)
+{
+  wchar_t *wide = luna_file_wide(path);
+  /* Win32 directory creation needs room for an 8.3 name within MAX_PATH. */
+  if (!wide || wcslen(wide) < MAX_PATH - 12 ||
+      (dirfd != LUNA_AT_FDCWD && !file_path_is_absolute(wide)) ||
+      !wcsncmp(wide, L"\\\\?\\", 4) || !wcsncmp(wide, L"\\\\.\\", 4)) return wide;
+
+  /* Extended paths require a normalized absolute path. */
+  DWORD length = GetFullPathNameW(wide, 0, NULL, NULL);
+  if (!length) {
+    DWORD error = GetLastError();
+    free(wide);
+    luna_file_error(error);
+    return NULL;
+  }
+  wchar_t *extended = malloc(((size_t)length + 8) * sizeof *extended);
+  if (!extended) {
+    free(wide);
+    return NULL;
+  }
+  wchar_t *full = extended + 8;
+  DWORD written = GetFullPathNameW(wide, length, full, NULL);
+  DWORD error = GetLastError();
+  free(wide);
+  if (!written || written >= length) {
+    free(extended);
+    luna_file_error(written ? ERROR_FILENAME_EXCED_RANGE : error);
+    return NULL;
+  }
+  for (wchar_t *p = full; *p; ++p) if (*p == L'/') *p = L'\\';
+  if (full[0] == L'\\' && full[1] == L'\\') {
+    memmove(extended + 8, full + 2, (written - 1) * sizeof *extended);
+    memcpy(extended, L"\\\\?\\UNC\\", 8 * sizeof *extended);
+  } else {
+    memmove(extended + 4, full, (written + 1) * sizeof *extended);
+    memcpy(extended, L"\\\\?\\", 4 * sizeof *extended);
+  }
+  return extended;
+}
+
 bool luna_os_open_https(const char *url)
 {
   if (!url || _strnicmp(url, "https://", 8)) return false;
@@ -1461,9 +1508,7 @@ bool luna_os_open_https(const char *url)
 static HANDLE file_native_open(int dirfd, wchar_t *path, DWORD access,
                                DWORD creation, DWORD attributes)
 {
-  int absolute = path[0] == L'/' || path[0] == L'\\' ||
-                 (path[0] && path[1] == L':' && (path[2] == L'/' || path[2] == L'\\'));
-  if (dirfd == LUNA_AT_FDCWD || absolute)
+  if (dirfd == LUNA_AT_FDCWD || file_path_is_absolute(path))
     return CreateFileW(path, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                        NULL, creation, attributes, NULL);
   intptr_t root = file_descriptor_handle(dirfd);
@@ -1529,7 +1574,7 @@ int luna_file_openat(int dirfd, const char *path, int flags, unsigned mode)
     errno = (flags & _O_CREAT) ? EINVAL : EISDIR;
     return -1;
   }
-  wchar_t *wide = luna_file_wide(path);
+  wchar_t *wide = file_windows_path(dirfd, path);
   if (!wide) return -1;
   DWORD access = (flags & _O_RDWR) ? GENERIC_READ | GENERIC_WRITE :
                  (flags & _O_WRONLY) ? GENERIC_WRITE : GENERIC_READ;
@@ -1599,7 +1644,7 @@ int luna_file_unlinkat(int dirfd, const char *path, int flags)
     errno = EINVAL;
     return -1;
   }
-  wchar_t *wide = luna_file_wide(path);
+  wchar_t *wide = file_windows_path(dirfd, path);
   if (!wide) return -1;
   HANDLE handle = file_native_open(dirfd, wide, DELETE | FILE_READ_ATTRIBUTES,
                                    OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS);
@@ -1638,7 +1683,7 @@ int luna_file_accessat(int dirfd, const char *path, int mode, int flags)
     errno = EINVAL;
     return -1;
   }
-  wchar_t *wide = luna_file_wide(path);
+  wchar_t *wide = file_windows_path(dirfd, path);
   if (!wide) return -1;
   DWORD access = FILE_READ_ATTRIBUTES | (mode & 4 ? GENERIC_READ : 0) |
                  (mode & 2 ? GENERIC_WRITE : 0) | (mode & 1 ? GENERIC_EXECUTE : 0);
@@ -1737,7 +1782,7 @@ ptrdiff_t luna_file_readlink(const char *path, char *buffer, size_t capacity)
     errno = EFAULT;
     return -1;
   }
-  wchar_t *wide = luna_file_wide(path);
+  wchar_t *wide = file_windows_path(LUNA_AT_FDCWD, path);
   if (!wide) return -1;
   HANDLE handle = file_native_open(LUNA_AT_FDCWD, wide, FILE_READ_ATTRIBUTES, OPEN_EXISTING,
                                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
@@ -1855,7 +1900,7 @@ int luna_file_infoat(int dirfd, const char *path, luna_file_info *info, int flag
   if (!*path && (flags & LUNA_AT_EMPTY_PATH) && dirfd != LUNA_AT_FDCWD)
     return luna_file_fd_info(dirfd, info);
   const char *query = !*path && (flags & LUNA_AT_EMPTY_PATH) ? "." : path;
-  wchar_t *wide = luna_file_wide(query);
+  wchar_t *wide = file_windows_path(dirfd, query);
   if (!wide) return -1;
   HANDLE handle = file_native_open(dirfd, wide, FILE_READ_ATTRIBUTES, OPEN_EXISTING,
                                    FILE_FLAG_BACKUP_SEMANTICS | (flags & LUNA_AT_NOFOLLOW ? FILE_FLAG_OPEN_REPARSE_POINT : 0));
@@ -2001,7 +2046,7 @@ long luna_file_pathconf(const char *path, int name)
     errno = EINVAL;
     return -1;
   }
-  wchar_t *wide = luna_file_wide(path);
+  wchar_t *wide = file_windows_path(LUNA_AT_FDCWD, path);
   if (!wide) return -1;
   HANDLE handle = file_native_open(LUNA_AT_FDCWD, wide, FILE_READ_ATTRIBUTES,
                                    OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
@@ -2056,7 +2101,7 @@ int luna_file_chmodat(int dirfd, const char *path, unsigned mode, int flags)
     errno = EINVAL;
     return -1;
   }
-  wchar_t *wide = luna_file_wide(path);
+  wchar_t *wide = file_windows_path(dirfd, path);
   if (!wide) return -1;
   HANDLE handle = file_native_open(dirfd, wide, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
                                    OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS |
@@ -2149,7 +2194,7 @@ int luna_file_link(const char *from, const char *to)
 int luna_file_mkdir(const char *path, unsigned mode)
 {
   (void)mode;
-  wchar_t *wide = luna_file_wide(path);
+  wchar_t *wide = file_windows_path(LUNA_AT_FDCWD, path);
   if (!wide) return -1;
   int result = _wmkdir(wide);
   free(wide);
@@ -2198,7 +2243,7 @@ int luna_file_timesat(int dirfd, const char *path, const luna_file_time times[2]
   FILETIME native[2];
   const FILETIME *values[2];
   if (file_native_times(times, native, values)) return -1;
-  wchar_t *wide = luna_file_wide(path);
+  wchar_t *wide = file_windows_path(dirfd, path);
   if (!wide) return -1;
   HANDLE handle = file_native_open(dirfd, wide, FILE_WRITE_ATTRIBUTES, OPEN_EXISTING,
                                    FILE_FLAG_BACKUP_SEMANTICS | (flags & LUNA_AT_NOFOLLOW ? FILE_FLAG_OPEN_REPARSE_POINT : 0));
@@ -2234,7 +2279,7 @@ int luna_file_set_modified(const char *path, int64_t ms)
     errno = EINVAL;
     return -1;
   }
-  wchar_t *wide = luna_file_wide(path);
+  wchar_t *wide = file_windows_path(LUNA_AT_FDCWD, path);
   if (!wide) return -1;
   HANDLE handle = CreateFileW(wide, FILE_WRITE_ATTRIBUTES,
                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
@@ -2251,10 +2296,11 @@ int luna_file_set_modified(const char *path, int64_t ms)
 }
 int luna_file_rename(const char *from, const char *to)
 {
-  wchar_t *source = luna_file_wide(from), *target = luna_file_wide(to);
-  if (!source || !target) {
+  wchar_t *source = file_windows_path(LUNA_AT_FDCWD, from);
+  if (!source) return -1;
+  wchar_t *target = file_windows_path(LUNA_AT_FDCWD, to);
+  if (!target) {
     free(source);
-    free(target);
     return -1;
   }
   BOOL ok = MoveFileExW(source, target, MOVEFILE_REPLACE_EXISTING);
@@ -2265,7 +2311,7 @@ int luna_file_rename(const char *from, const char *to)
 }
 int luna_file_unlink(const char *path)
 {
-  wchar_t *wide = luna_file_wide(path);
+  wchar_t *wide = file_windows_path(LUNA_AT_FDCWD, path);
   if (!wide) return -1;
   int result = _wunlink(wide);
   free(wide);
@@ -2407,7 +2453,7 @@ int luna_file_mkstemps(char *pattern, int suffix_length)
 }
 char *luna_file_realpath(const char *path, char *result, size_t capacity)
 {
-  wchar_t *wide = luna_file_wide(path);
+  wchar_t *wide = file_windows_path(LUNA_AT_FDCWD, path);
   if (!wide) return NULL;
   HANDLE handle = CreateFileW(wide, 0,
                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,

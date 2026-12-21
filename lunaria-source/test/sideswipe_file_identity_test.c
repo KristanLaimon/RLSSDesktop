@@ -2,6 +2,39 @@
 #include "lunaria_os.h"
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
+
+#ifdef _WIN32
+static void test_long_save_path(const char *dir)
+{
+  char root[1024], parent[1024], storage[1024], scratch[1024], save[1024];
+  char component[129];
+  memset(component, 'a', sizeof component - 1);
+  component[sizeof component - 1] = '\0';
+  assert(luna_file_realpath(dir, root, sizeof root));
+  assert(snprintf(parent, sizeof parent, "%s/%s", root, component) < (int)sizeof parent);
+  assert(snprintf(storage, sizeof storage, "%s/%s", parent, component) < (int)sizeof storage);
+  assert(snprintf(scratch, sizeof scratch, "%s/EosSaveData.tmp", storage) < (int)sizeof scratch);
+  assert(snprintf(save, sizeof save, "%s/EosSaveData", storage) < (int)sizeof save);
+  assert(strlen(save) > 260);
+  assert(luna_file_mkdir(parent, 0700) == 0);
+  assert(luna_file_mkdir(storage, 0700) == 0);
+
+  FILE *f = luna_file_fopen(save, "wb");
+  assert(f && fputs("old", f) >= 0 && fclose(f) == 0);
+  f = luna_file_fopen(scratch, "wb");
+  assert(f && fputs("new", f) >= 0 && fclose(f) == 0);
+  assert(luna_file_rename(scratch, save) == 0);
+  f = luna_file_fopen(save, "rb");
+  char contents[4];
+  assert(f && fgets(contents, sizeof contents, f) && fclose(f) == 0);
+  assert(strcmp(contents, "new") == 0);
+
+  assert(luna_file_unlink(save) == 0);
+  assert(luna_file_unlinkat(LUNA_AT_FDCWD, storage, LUNA_AT_REMOVEDIR) == 0);
+  assert(luna_file_unlinkat(LUNA_AT_FDCWD, parent, LUNA_AT_REMOVEDIR) == 0);
+}
+#endif
 
 int main(void)
 {
@@ -25,6 +58,10 @@ int main(void)
   assert(first.device == alias.device && first.inode == alias.inode);
   assert(first.device != second.device || first.inode != second.inode);
   assert(first.device != directory.device || first.inode != directory.inode);
+
+#ifdef _WIN32
+  test_long_save_path(dir);
+#endif
 
   assert(remove(link) == 0);
   assert(remove(file) == 0);

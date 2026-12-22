@@ -1,5 +1,5 @@
-#[unsafe(no_mangle)]
-pub extern "C" fn luna_default_guest_rlimit(resource: u32, arm64: bool, stack_size: u64) -> u64 {
+#[safer_ffi::ffi_export]
+pub fn luna_default_guest_rlimit(resource: u32, arm64: bool, stack_size: u64) -> u64 {
     const RLIMIT_STACK: u32 = 3;
     const RLIMIT_NOFILE: u32 = 7;
     const RLIMIT_AS: u32 = 9;

@@ -13,6 +13,7 @@ const MIN_REFRESH_HZ: u32 = 30;
 const DEFAULT_REFRESH_HZ: u32 = 60;
 const MAX_REFRESH_HZ: u32 = 180;
 
+#[safer_ffi::derive_ReprC]
 #[repr(C)]
 #[derive(Default)]
 struct FrameSample {
@@ -41,8 +42,8 @@ thread_local! {
     static NEXT_PRESENT: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn luna_display_refresh_hz() -> u32 {
+#[safer_ffi::ffi_export]
+fn luna_display_refresh_hz() -> u32 {
     static DISPLAY_REFRESH_HZ: OnceLock<u32> = OnceLock::new();
     *DISPLAY_REFRESH_HZ.get_or_init(|| {
         std::env::var("LUNARIA_REFRESH_HZ")
@@ -52,8 +53,8 @@ extern "C" fn luna_display_refresh_hz() -> u32 {
     })
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn luna_wait_for_direct_present() {
+#[safer_ffi::ffi_export]
+fn luna_wait_for_direct_present() {
     const PERIOD: Duration = Duration::from_nanos(NS_PER_SECOND.div_ceil(MAX_REFRESH_HZ as u64));
     NEXT_PRESENT.with(|next| {
         if let Some(deadline) = next.get() {
@@ -73,8 +74,8 @@ extern "C" fn luna_wait_for_direct_present() {
     });
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn luna_record_present(start_ns: u64, end_ns: u64, ok: bool, sample: &mut FrameSample) {
+#[safer_ffi::ffi_export]
+fn luna_record_present(start_ns: u64, end_ns: u64, ok: bool, sample: &mut FrameSample) {
     *sample = HISTORY.lock().unwrap().record(start_ns, end_ns, ok);
 }
 

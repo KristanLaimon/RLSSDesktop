@@ -1,4 +1,4 @@
-use core::ffi::{CStr, c_char};
+use crate::bridge::Bytes;
 
 pub(crate) fn valid_scheme(scheme: &[u8]) -> bool {
     scheme.len() == 36
@@ -35,29 +35,19 @@ fn allowed(package: &[u8], url: &[u8]) -> bool {
         && safe_url(url)
 }
 
-// All three C entry points accept null or a NUL-terminated string valid for the call.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn luna_epic_scheme_valid(scheme: *const c_char) -> bool {
-    !scheme.is_null() && valid_scheme(unsafe { CStr::from_ptr(scheme) }.to_bytes())
+#[safer_ffi::ffi_export]
+fn luna_epic_scheme_bytes(scheme: Bytes<'_>) -> bool {
+    valid_scheme(&scheme)
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn luna_epic_return_valid(scheme: *const c_char, uri: *const c_char) -> bool {
-    if scheme.is_null() || uri.is_null() {
-        return false;
-    }
-    let uri = unsafe { CStr::from_ptr(uri) }.to_bytes();
-    valid_return(uri) && uri.get(..36) == Some(unsafe { CStr::from_ptr(scheme) }.to_bytes())
+#[safer_ffi::ffi_export]
+fn luna_epic_return_bytes(scheme: Bytes<'_>, uri: Bytes<'_>) -> bool {
+    valid_return(&uri) && uri.get(..36) == Some(scheme.as_slice())
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn luna_epic_browser_allowed(package: *const c_char, url: *const c_char) -> bool {
-    !package.is_null()
-        && !url.is_null()
-        && allowed(
-            unsafe { CStr::from_ptr(package) }.to_bytes(),
-            unsafe { CStr::from_ptr(url) }.to_bytes(),
-        )
+#[safer_ffi::ffi_export]
+fn luna_epic_origin_bytes(package: Bytes<'_>, url: Bytes<'_>) -> bool {
+    allowed(&package, &url)
 }
 
 #[test]
@@ -81,16 +71,8 @@ fn epic_origins_only_for_sideswipe() {
     ] {
         assert!(!allowed(game, invalid.as_bytes()));
     }
-    unsafe {
-        assert!(!luna_epic_browser_allowed(
-            core::ptr::null(),
-            c"https://epicgames.com/".as_ptr()
-        ));
-        assert!(!luna_epic_browser_allowed(
-            c"com.Psyonix.RL2D".as_ptr(),
-            core::ptr::null()
-        ));
-    }
+    assert!(!allowed(b"", login));
+    assert!(!allowed(game, b""));
 }
 
 #[test]
@@ -99,18 +81,8 @@ fn return_requires_the_registered_scheme() {
     assert!(!valid_scheme(b"eos.fake"));
     assert!(!valid_scheme(b"eos.0123456789abcdef0123456789abcde\\"));
     assert!(!valid_scheme(b"https"));
-    unsafe {
-        assert!(luna_epic_return_valid(
-            scheme.as_ptr(),
-            c"eos.0123456789abcdef0123456789abcdef://test/?x=1&y=2".as_ptr()
-        ));
-        assert!(!luna_epic_return_valid(
-            scheme.as_ptr(),
-            c"eos.0123456789abcdef0123456789abcdee://test/".as_ptr()
-        ));
-        assert!(!luna_epic_return_valid(
-            scheme.as_ptr(),
-            c"https://www.epicgames.com/".as_ptr()
-        ));
-    }
+    let check = |uri: &[u8]| luna_epic_return_bytes(scheme.to_bytes().into(), uri.into());
+    assert!(check(b"eos.0123456789abcdef0123456789abcdef://test/?x=1&y=2"));
+    assert!(!check(b"eos.0123456789abcdef0123456789abcdee://test/"));
+    assert!(!check(b"https://www.epicgames.com/"));
 }

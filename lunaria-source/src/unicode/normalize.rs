@@ -2,11 +2,7 @@
 // Copyright © 2026 Yuichiro Nakada / Project Lunaria
 
 use super::{idn::prep_flags, properties, tables};
-use crate::c_string::owned;
-use core::{
-    ffi::{CStr, c_char},
-    ptr,
-};
+use crate::bridge::{Bytes, Output, output};
 
 // Ordinals of java.text.Normalizer.Form.
 pub(super) const NFD: i32 = 0;
@@ -14,16 +10,15 @@ pub(super) const NFC: i32 = 1;
 pub(super) const NFKD: i32 = 2;
 pub(super) const NFKC: i32 = 3;
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn luna_unicode_normalize(input: *const c_char, form: i32) -> *mut c_char {
-    if input.is_null() || !(NFD..=NFKC).contains(&form) {
-        return ptr::null_mut();
+#[safer_ffi::ffi_export]
+fn luna_normalize_bytes(input: Bytes<'_>, form: i32) -> Option<Output> {
+    if !(NFD..=NFKC).contains(&form) {
+        return None;
     }
-    let bytes = unsafe { CStr::from_ptr(input) }.to_bytes();
-    if bytes.is_ascii() {
-        return owned(bytes);
+    if input.is_ascii() {
+        return Some(output(input.to_vec()));
     }
-    normalize_bytes(bytes, form).map_or(ptr::null_mut(), |result| owned(&result))
+    normalize_bytes(&input, form).map(output)
 }
 
 pub(super) fn normalize_bytes(bytes: &[u8], form: i32) -> Option<Vec<u8>> {
@@ -31,8 +26,8 @@ pub(super) fn normalize_bytes(bytes: &[u8], form: i32) -> Option<Vec<u8>> {
     encode(&normalize(&input, form, false)?)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn luna_uc_compose(first: i32, second: i32) -> i32 {
+#[safer_ffi::ffi_export]
+fn luna_uc_compose(first: i32, second: i32) -> i32 {
     compose(first as u32, second as u32).map_or(-1, |cp| cp as i32)
 }
 

@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright © 2026 Yuichiro Nakada / Project Lunaria
 
-use core::{
-    cmp::Ordering,
-    ffi::{CStr, c_char},
-};
+use crate::bridge::{Bytes, slice};
+use core::cmp::Ordering;
 
+#[safer_ffi::derive_ReprC]
 #[repr(C)]
 struct Binary128 {
     lo: u64,
@@ -25,51 +24,27 @@ const SIGN: u128 = 1 << 127;
 const INFINITY: u128 = 0x7fff << FRACTION_BITS;
 const FRACTION_MASK: u128 = (1 << FRACTION_BITS) - 1;
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn luna_binary128_from_string(
-    input: *const c_char,
-    end: *mut *mut c_char,
-) -> Binary128 {
-    let (bits, offset) = if input.is_null() {
-        (0, 0)
-    } else {
-        parse(unsafe { CStr::from_ptr(input) }.to_bytes())
-    };
-    if !end.is_null() {
-        unsafe { *end = input.wrapping_add(offset).cast_mut() };
-    }
-    Binary128 {
-        hi: (bits >> 64) as u64,
-        lo: bits as u64,
-    }
+#[safer_ffi::ffi_export]
+fn luna_binary128_bytes(input: Bytes<'_>, end: &mut usize) -> Binary128 {
+    parse_binary128(&input, end)
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn luna_binary128_from_wstring(
-    input: *const WideChar,
-    end: *mut *mut WideChar,
-) -> Binary128 {
-    let (bits, offset) = if input.is_null() {
-        (0, 0)
-    } else {
-        let mut count = 0;
-        // Only the ASCII prefix can be part of a number. Its length is also the wide offset.
-        while matches!(unsafe { *input.add(count) } as u32, 1..=127) {
-            count += 1;
-        }
-        let mut ascii = Vec::new();
-        if ascii.try_reserve_exact(count).is_err() {
-            (0, 0)
-        } else {
-            for i in 0..count {
-                ascii.push(unsafe { *input.add(i) } as u8);
-            }
-            parse(&ascii)
-        }
-    };
-    if !end.is_null() {
-        unsafe { *end = input.wrapping_add(offset).cast_mut() };
+#[safer_ffi::ffi_export]
+fn luna_binary128_wide(input: slice::Ref<'_, WideChar>, end: &mut usize) -> Binary128 {
+    // The ASCII prefix consumes the same number of bytes and wide code units.
+    let count = input.iter().take_while(|&&ch| matches!(ch as u32, 1..=127)).count();
+    let mut ascii = Vec::new();
+    if ascii.try_reserve_exact(count).is_err() {
+        *end = 0;
+        return Binary128 { hi: 0, lo: 0 };
     }
+    ascii.extend(input[..count].iter().map(|&ch| ch as u8));
+    parse_binary128(&ascii, end)
+}
+
+fn parse_binary128(input: &[u8], end: &mut usize) -> Binary128 {
+    let (bits, offset) = parse(input);
+    *end = offset;
     Binary128 {
         hi: (bits >> 64) as u64,
         lo: bits as u64,
@@ -422,11 +397,11 @@ mod tests {
         assert_eq!(parse(b"nan(unclosed"), (INFINITY | (1 << 111), 3));
         assert_eq!(parse(b" -xyz"), (0, 0));
         let input = c"  1.25e+tail";
-        let mut end = core::ptr::null_mut();
-        let value = unsafe { luna_binary128_from_string(input.as_ptr(), &mut end) };
+        let mut end = usize::MAX;
+        let value = luna_binary128_bytes(input.to_bytes().into(), &mut end);
         assert_eq!(value.hi, 0x3fff400000000000);
         assert_eq!(value.lo, 0);
-        assert_eq!(unsafe { end.offset_from(input.as_ptr()) }, 6);
+        assert_eq!(end, 6);
         let wide = [
             b'2' as WideChar,
             b'.' as WideChar,
@@ -434,9 +409,9 @@ mod tests {
             0xe9,
             0,
         ];
-        let mut end = core::ptr::null_mut();
-        let value = unsafe { luna_binary128_from_wstring(wide.as_ptr(), &mut end) };
+        let mut end = usize::MAX;
+        let value = luna_binary128_wide(wide.as_slice().into(), &mut end);
         assert_eq!(value.hi, 0x4000400000000000);
-        assert_eq!(unsafe { end.offset_from(wide.as_ptr()) }, 3);
+        assert_eq!(end, 3);
     }
 }

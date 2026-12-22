@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright © 2026 Yuichiro Nakada / Project Lunaria
 
-use core::{
-    ffi::{CStr, c_char},
-    ptr,
-};
+use crate::bridge::{Bytes, Output, output};
 
 // Longest legacy prefixes come first. These replacements match Android ICU.
 const LEGACY: &[(&[u8], &[u8])] = &[
@@ -54,20 +51,16 @@ struct Subtags<'a> {
     end: usize,
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn luna_uc_language_tag(tag: *const c_char, error: *mut usize) -> *mut c_char {
-    if tag.is_null() || error.is_null() {
-        return ptr::null_mut();
-    }
-    unsafe { error.write(usize::MAX) };
-    let bytes = unsafe { CStr::from_ptr(tag) }.to_bytes();
-    match canonicalize(bytes) {
-        Ok(value) => crate::c_string::owned(&value),
+#[safer_ffi::ffi_export]
+fn luna_language_tag_bytes(tag: Bytes<'_>, error: &mut usize) -> Option<Output> {
+    *error = usize::MAX;
+    match canonicalize(&tag) {
+        Ok(value) => Some(output(value)),
         Err(TagError::Invalid(offset)) => {
-            unsafe { error.write(offset) };
-            ptr::null_mut()
+            *error = offset;
+            None
         }
-        Err(TagError::NoMemory) => ptr::null_mut(),
+        Err(TagError::NoMemory) => None,
     }
 }
 

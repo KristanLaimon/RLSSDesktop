@@ -9,6 +9,7 @@ mod lunaria_windows_poll;
 
 mod arm_lock;
 mod binary128;
+mod bridge;
 mod c_string;
 mod guest_stack;
 mod host_errno;

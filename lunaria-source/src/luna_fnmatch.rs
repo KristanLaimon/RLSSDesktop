@@ -3,14 +3,14 @@
 // from musl 1.2.5 src/regex/fnmatch.c. See src/lib/musl/COPYRIGHT.
 
 use crate::unicode;
-use core::ffi::{CStr, c_char, c_int};
+use crate::bridge::Bytes;
+use core::ffi::c_int;
 
 const PATHNAME: c_int = 1;
 const NO_ESCAPE: c_int = 2;
 const PERIOD: c_int = 4;
 const LEADING_DIR: c_int = 8;
 const CASEFOLD: c_int = 16;
-const NO_MATCH: c_int = 1;
 const INVALID_SCALAR: i32 = -1;
 const SLASH: i32 = b'/' as i32;
 
@@ -24,18 +24,9 @@ enum Token<'a> {
     End,
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn luna_fnmatch(
-    pattern: *const c_char,
-    text: *const c_char,
-    flags: c_int,
-) -> c_int {
-    if pattern.is_null() || text.is_null() {
-        return NO_MATCH;
-    }
-    let pattern = unsafe { CStr::from_ptr(pattern) }.to_bytes();
-    let text = unsafe { CStr::from_ptr(text) }.to_bytes();
-    c_int::from(!matches_pattern(pattern, text, flags))
+#[safer_ffi::ffi_export]
+fn luna_fnmatch_bytes(pattern: Bytes<'_>, text: Bytes<'_>, flags: c_int) -> c_int {
+    c_int::from(!matches_pattern(&pattern, &text, flags))
 }
 
 fn matches_pattern(mut pattern: &[u8], mut text: &[u8], flags: c_int) -> bool {

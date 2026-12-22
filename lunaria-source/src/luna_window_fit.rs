@@ -1,5 +1,6 @@
-use core::ffi::{CStr, c_char};
+use crate::bridge::Bytes;
 
+#[safer_ffi::derive_ReprC]
 #[repr(C)]
 #[derive(Default)]
 pub struct Aspect {
@@ -7,6 +8,7 @@ pub struct Aspect {
     height: i32,
 }
 
+#[safer_ffi::derive_ReprC]
 #[repr(C)]
 pub struct Fit {
     x: i32,
@@ -15,14 +17,12 @@ pub struct Fit {
     height: i32,
 }
 
-/// # Safety
-/// The caller supplies a null pointer or a readable NUL-terminated environment value.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn luna_parse_window_aspect(value: *const c_char) -> Aspect {
-    if value.is_null() {
-        return Aspect::default();
-    }
-    let bytes = unsafe { CStr::from_ptr(value) }.to_bytes();
+#[safer_ffi::ffi_export]
+fn luna_window_aspect_bytes(bytes: Bytes<'_>) -> Aspect {
+    parse_aspect(&bytes)
+}
+
+fn parse_aspect(bytes: &[u8]) -> Aspect {
     let mut parts = bytes.split(|&c| c == b':');
     match (
         parts.next().and_then(dimension),
@@ -34,8 +34,8 @@ pub unsafe extern "C" fn luna_parse_window_aspect(value: *const c_char) -> Aspec
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn luna_fit_window(
+#[safer_ffi::ffi_export]
+pub fn luna_fit_window(
     width: i32,
     height: i32,
     aspect_width: i32,
@@ -86,18 +86,14 @@ fn parse_and_center() {
         (c"4:3", 4, 3, 960),
         (c" 16: +9", 16, 9, 1280),
     ] {
-        let aspect = unsafe { luna_parse_window_aspect(ratio.as_ptr()) };
+        let aspect = parse_aspect(ratio.to_bytes());
         assert_eq!((aspect.width, aspect.height), (width, height));
         let fit = luna_fit_window(1280, 720, aspect.width, aspect.height);
         assert_eq!((fit.width, fit.height), (fitted, 720));
     }
-    assert_eq!(
-        unsafe { luna_parse_window_aspect(core::ptr::null()) }.width,
-        0
-    );
     for invalid in [c"", c"16:0", c"16:9junk", c"100:9", c"16:9:1"] {
         assert_eq!(
-            unsafe { luna_parse_window_aspect(invalid.as_ptr()) }.width,
+            parse_aspect(invalid.to_bytes()).width,
             0
         );
     }

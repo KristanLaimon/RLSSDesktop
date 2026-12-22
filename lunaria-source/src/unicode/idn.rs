@@ -5,11 +5,7 @@ use super::{
     normalize::{NFKC, decode, encode, normalize},
     tables,
 };
-use crate::c_string::owned;
-use core::{
-    ffi::{CStr, c_char},
-    ptr,
-};
+use crate::bridge::{Bytes, Output, output};
 
 const ALLOW_UNASSIGNED: u32 = 1;
 const USE_STD3_ASCII_RULES: u32 = 2;
@@ -18,17 +14,12 @@ const PROHIBITED: u8 = 2;
 const RIGHT_TO_LEFT: u8 = 4;
 const LEFT_TO_RIGHT: u8 = 8;
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn luna_idn_convert(
-    input: *const c_char,
-    flags: u32,
-    ascii: bool,
-) -> *mut c_char {
-    if input.is_null() || flags & !(ALLOW_UNASSIGNED | USE_STD3_ASCII_RULES) != 0 {
-        return ptr::null_mut();
+#[safer_ffi::ffi_export]
+fn luna_idn_bytes(input: Bytes<'_>, flags: u32, ascii: bool) -> Option<Output> {
+    if flags & !(ALLOW_UNASSIGNED | USE_STD3_ASCII_RULES) != 0 {
+        return None;
     }
-    let input = unsafe { CStr::from_ptr(input) }.to_bytes();
-    convert(input, flags, ascii).map_or(ptr::null_mut(), |bytes| owned(&bytes))
+    convert(&input, flags, ascii).map(output)
 }
 
 fn convert(bytes: &[u8], flags: u32, ascii: bool) -> Option<Vec<u8>> {

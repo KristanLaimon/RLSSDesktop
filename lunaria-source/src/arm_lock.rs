@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright © 2026 Yuichiro Nakada / Project Lunaria
 
+#![forbid(unsafe_code)]
+
 use std::{
     cell::Cell,
     collections::VecDeque,
@@ -49,8 +51,8 @@ thread_local! {
     static WAITER: Arc<Waiter> = Arc::new(Waiter::default());
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn arm_lock_acquire() {
+#[safer_ffi::ffi_export]
+fn arm_lock_acquire() {
     if DEPTH.get() != 0 {
         DEPTH.set(DEPTH.get() + 1);
         return;
@@ -73,8 +75,8 @@ extern "C" fn arm_lock_acquire() {
     DEPTH.set(1);
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn arm_lock_release() {
+#[safer_ffi::ffi_export]
+fn arm_lock_release() {
     let depth = DEPTH.get();
     if depth == 0 {
         return;
@@ -107,13 +109,13 @@ extern "C" fn arm_lock_release() {
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn arm_lock_held() -> bool {
+#[safer_ffi::ffi_export]
+fn arm_lock_held() -> bool {
     DEPTH.get() != 0
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn arm_lock_unlock_all() -> u32 {
+#[safer_ffi::ffi_export]
+fn arm_lock_unlock_all() -> u32 {
     let depth = DEPTH.get();
     if depth != 0 {
         SAVED_TAG.set(TAG.get());
@@ -123,8 +125,8 @@ extern "C" fn arm_lock_unlock_all() -> u32 {
     depth
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn arm_lock_relock(depth: u32) {
+#[safer_ffi::ffi_export]
+fn arm_lock_relock(depth: u32) {
     if depth != 0 {
         arm_lock_acquire();
         TAG.set(SAVED_TAG.get());
@@ -132,58 +134,58 @@ extern "C" fn arm_lock_relock(depth: u32) {
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn arm_lock_yield() {
+#[safer_ffi::ffi_export]
+fn arm_lock_yield() {
     if arm_lock_waiters() != 0 {
         arm_lock_relock(arm_lock_unlock_all());
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn arm_lock_waiters() -> u32 {
+#[safer_ffi::ffi_export]
+fn arm_lock_waiters() -> u32 {
     WAITERS.load(Relaxed)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn arm_lock_tag(tag: u32) -> u32 {
+#[safer_ffi::ffi_export]
+fn arm_lock_tag(tag: u32) -> u32 {
     TAG.replace(if (tag as usize) < TAG_COUNT { tag } else { 0 })
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn arm_lock_tag_take_ns(tag: u32) -> u64 {
+#[safer_ffi::ffi_export]
+fn arm_lock_tag_take_ns(tag: u32) -> u64 {
     TAG_NS.get(tag as usize).map_or(0, |ns| ns.swap(0, Relaxed))
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn arm_lock_held_ns() -> u64 {
+#[safer_ffi::ffi_export]
+fn arm_lock_held_ns() -> u64 {
     HELD_NS.load(Relaxed)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn arm_lock_wait_ns() -> u64 {
+#[safer_ffi::ffi_export]
+fn arm_lock_wait_ns() -> u64 {
     WAIT_NS.load(Relaxed)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn arm_lock_max_wait_ns() -> u64 {
+#[safer_ffi::ffi_export]
+fn arm_lock_max_wait_ns() -> u64 {
     MAX_WAIT_NS.swap(0, Relaxed)
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn arm_lock_max_hold_ns(tag: *mut u32) -> u64 {
-    if !tag.is_null() {
-        unsafe { tag.write(MAX_HOLD_TAG.load(Relaxed)) };
+#[safer_ffi::ffi_export]
+fn arm_lock_max_hold_ns(tag: Option<&mut u32>) -> u64 {
+    if let Some(tag) = tag {
+        *tag = MAX_HOLD_TAG.load(Relaxed);
     }
     MAX_HOLD_NS.swap(0, Relaxed)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn arm_parallel_engines() -> bool {
+#[safer_ffi::ffi_export]
+fn arm_parallel_engines() -> bool {
     PARALLEL.load(Relaxed)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn arm_set_parallel_engines(on: bool) {
+#[safer_ffi::ffi_export]
+fn arm_set_parallel_engines(on: bool) {
     PARALLEL.store(on, Relaxed);
 }
 

@@ -2,7 +2,8 @@
 // Copyright © 2026 Yuichiro Nakada / Project Lunaria
 
 use super::{Properties, character, properties};
-use core::{ffi::c_char, ptr, slice};
+use crate::bridge::{Buffer, slice};
+use core::ffi::c_char;
 
 const LINE: u8 = 1;
 const GRAPHEME: u8 = 2;
@@ -39,8 +40,8 @@ pub(super) enum Grapheme {
     Other, Cr, Lf, Control, Extend, Zwj, RegionalIndicator, Prepend, SpacingMark, L, V, T, Lv, Lvt,
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn luna_uc_grapheme_break(cp: i32) -> *const c_char {
+#[safer_ffi::ffi_export]
+fn luna_uc_grapheme_break(cp: i32) -> *const c_char {
     use Grapheme::*;
     match character(cp).map_or(Other, |p| p.grapheme) {
         Other => c"Other",
@@ -117,25 +118,16 @@ impl Boundary {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn luna_uc_breaks_utf16(
-    text: *const u16,
-    length: usize,
-    result: *mut u8,
-) -> bool {
-    if result.is_null()
-        || length > i32::MAX as usize
-        || length > isize::MAX as usize / size_of::<u16>()
-    {
+#[safer_ffi::ffi_export]
+fn luna_boundaries_utf16(text: slice::Ref<'_, u16>, result: Buffer<'_>) -> bool {
+    boundaries(&text, result.as_slice())
+}
+
+fn boundaries(input: &[u16], breaks: &mut [u8]) -> bool {
+    let length = input.len();
+    if length > i32::MAX as usize || breaks.len() != length + 1 {
         return false;
     }
-    let input = if length == 0 {
-        &[]
-    } else if text.is_null() {
-        return false;
-    } else {
-        unsafe { slice::from_raw_parts(text, length) }
-    };
     let mut points = Vec::new();
     if points.try_reserve_exact(length).is_err() {
         return false;
@@ -146,8 +138,7 @@ unsafe extern "C" fn luna_uc_breaks_utf16(
         points.push(Boundary::new(cp, start, &points));
         start += if cp > 0xffff { 2 } else { 1 };
     }
-    unsafe { ptr::write_bytes(result, 0, length + 1) };
-    let breaks = unsafe { slice::from_raw_parts_mut(result, length + 1) };
+    breaks.fill(0);
     breaks[0] = GRAPHEME;
     let mut pictographic = false;
     let mut joined = false;
@@ -300,9 +291,8 @@ mod tests {
         ] {
             let input: Vec<_> = text.encode_utf16().collect();
             let mut breaks = vec![0; input.len() + 1];
-            assert!(unsafe {
-                luna_uc_breaks_utf16(input.as_ptr(), input.len(), breaks.as_mut_ptr())
-            });
+            assert!(boundaries(&input, &mut breaks));
+            assert!(!boundaries(&input, &mut breaks[..input.len()]));
             assert_eq!(breaks, expected, "{text:?}");
         }
     }

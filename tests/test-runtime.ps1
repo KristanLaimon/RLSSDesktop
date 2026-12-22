@@ -23,11 +23,12 @@ try {
     $hostObject = Join-Path $output 'lunaria_windows.o'
     Invoke-RuntimeTestCommand gcc.exe ($flags + @('-c', 'lunaria-source/src/lunaria_windows.c', '-o', $hostObject))
     foreach ($name in @('file_identity', 'random_fd', 'socket_options', 'poll', 'timezone',
-                         'rlimit', 'audio_clock', 'browser', 'resident', 'gamepad', 'window_fit')) {
+                         'rlimit', 'audio_clock', 'browser', 'resident', 'gamepad', 'window_fit', 'angle_cache')) {
         $source = "lunaria-source/test/sideswipe_${name}_test"
         $exe = Join-Path $output "$name.exe"
         if (Test-Path -LiteralPath "$source.cpp") {
             $testFlags = @()
+            if ($name -eq 'angle_cache') { $testFlags = @('-lz') }
             if ($name -eq 'gamepad' -and (Test-Path -LiteralPath "$sdl/bin/SDL3.dll")) {
                 $testFlags = @('-DLUNARIA_SDL_GAMEPADS', "-I$sdl/include", "-L$sdl/lib", '-lSDL3')
             }
@@ -35,7 +36,8 @@ try {
         } else {
             Invoke-RuntimeTestCommand gcc.exe ($flags + @("$source.c", $hostObject, '-o', $exe) + $libraries)
         }
-        Invoke-RuntimeTestCommand $exe
+        Push-Location -LiteralPath $output
+        try { Invoke-RuntimeTestCommand $exe } finally { Pop-Location }
     }
 } finally {
     $env:PATH = $previousPath

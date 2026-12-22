@@ -690,7 +690,7 @@ SDL_GAMEPAD_CPPFLAGS = -DLUNARIA_SDL_GAMEPADS -I$(SDL_GAMEPAD_ROOT)/include
 $(ARM_EXEC_OBJ): src/luna_sdl_gamepad.h $(SDL_GAMEPAD_ROOT)/include/SDL3/SDL_gamepad.h
 endif
 $(ARM_EXEC_OBJ): | $(BUILD_DIR)
-$(ARM_EXEC_OBJ): src/arm_exec.cpp src/arm_exec.h src/luna_media_codec.h src/lunaria_os.h src/luna_boot.h src/arm.h src/svc_ids.h src/lib/guest.c src/jvm/jvm.h src/binary128.h src/linker64.h src/trace.h $(DYNARMIC_LIB)
+$(ARM_EXEC_OBJ): src/arm_exec.cpp src/arm_exec.h src/luna_angle_cache.h src/luna_media_codec.h src/lunaria_os.h src/luna_boot.h src/arm.h src/svc_ids.h src/lib/guest.c src/jvm/jvm.h src/binary128.h src/linker64.h src/trace.h $(DYNARMIC_LIB)
 	$(CXX) -std=c++20 $(OPTFLAGS) -fPIC \
 	    $(SANITIZE) \
 	    $(DYNARMIC_INCS) \

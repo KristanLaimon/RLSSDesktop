@@ -124,6 +124,13 @@ For CPU rendering, start at 640 × 360 with a 30 FPS target. The session log
 shows the active renderer. The render statistics mod records frame times.
 The launcher window itself still requires a working OpenGL driver.
 
+On supported ANGLE builds, Lunaria saves compiled programs as you play and
+loads them into memory on the next launch. Each renderer and driver version
+gets its own file under `RLSSDesk-data/game/cache/angle/`, capped at 32 MiB or
+8,192 records. A new GPU, driver or WARP run may need to compile programs
+again. Set `LUNARIA_ANGLE_CACHE=0` before starting the launcher to disable
+this cache. Unreal's own program cache stays active.
+
 Every Sideswipe session writes `RLSSDesk-data/logs/latest.log`. Blocks below
 15 FPS include frame interval and presentation timings. If Lunaria exits after
 a fatal error, RLSSDesk saves `RLSSDesk-data/crash.log` and opens a report

@@ -452,6 +452,7 @@ static inline const char *android_gai_strerror(int error)
 #ifdef _WIN32
 #include <d3d11.h>
 #include <dxgi.h>
+#include "luna_angle_cache.h"
 #endif
 #include <GLES2/gl2.h>
 
@@ -21259,6 +21260,9 @@ static void sideswipe_set_program_cache_renderer(const GLubyte *renderer,
     } while (*part++);
   }
   g_sideswipe_program_cache_key.store(key, std::memory_order_relaxed);
+  const char *enabled = LUNARIA_ENV("LUNARIA_ANGLE_CACHE");
+  if (!enabled || enabled[0] != '0')
+    luna_angle_cache::install(g_egl_dpy, LUNARIA_ENV("LUNARIA_DATA_ROOT"), key);
 }
 #endif
 

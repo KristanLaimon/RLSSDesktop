@@ -78,6 +78,7 @@ extern bool luna_vk_available(void) DVM_OPTIONAL_SYMBOL;
 #include <openssl/rand.h>
 #include <openssl/rsa.h>
 #include <openssl/x509.h>
+#include "luna_certs_ffi.h"
 #include "luna_unicode.h"
 #include <math.h>
 #ifndef _WIN32

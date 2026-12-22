@@ -101,7 +101,7 @@ int luna_symlink_directory_close(luna_directory *dir);
 int luna_android_fs_prepare(const char *root);
 void luna_android_mount_device(const char *path,luna_file_info *info);
 int luna_android_fs_inode(const char *guest_path, luna_file_info *info);
-/* ---- CA certificates (luna_certs.c) ---- */
+/* ---- CA certificates (luna_certs.rs) ---- */
 
 /* Caller owns the stream. Respects the host OpenSSL CA-file configuration. */
 FILE *luna_certs_open_system_bundle(void);

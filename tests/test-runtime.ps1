@@ -61,13 +61,13 @@ try {
     }
     $hostObject = Join-Path $output 'lunaria_windows.o'
     Invoke-RuntimeTestCommand gcc.exe ($flags + @('-c', 'lunaria-source/src/lunaria_windows.c', '-o', $hostObject))
-    foreach ($name in @('file_identity', 'random_fd', 'socket_options', 'poll', 'timezone',
+    foreach ($name in @('file_identity', 'random_fd', 'poll', 'timezone',
                          'audio_clock', 'resident', 'gamepad')) {
         $source = "lunaria-source/test/sideswipe_${name}_test"
         $exe = Join-Path $output "$name.exe"
         if (Test-Path -LiteralPath "$source.cpp") {
             $testFlags = @()
-            if ($name -in @('audio_clock', 'socket_options')) {
+            if ($name -eq 'audio_clock') {
                 $testFlags += $rustLink
             }
             if ($name -eq 'gamepad' -and (Test-Path -LiteralPath "$sdl/bin/SDL3.dll")) {

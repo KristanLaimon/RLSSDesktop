@@ -629,7 +629,7 @@ PATH_GEOMETRY_HDR = src/luna_poly_ops.h
 DVM_SRC = src/dvm/calendar.c $(PATH_GEOMETRY_SRC) src/luna_unicode.c src/dvm/dex.c src/dvm/dvm.c src/dvm/dvm_runtime.c src/dvm/dvm_jni.c \
           src/dvm/dvm_net.c src/dvm/dvm_media.c src/dvm/regex.c src/dvm/charset.c src/dvm/apk_signers.c src/dvm/dvm_sqlite.c \
           src/webview_cdp.c $(WEBVIEW_CDP_HOST_SRC)
-DVM_SRC += src/luna_process_ipc.c src/luna_certs.c
+DVM_SRC += src/luna_process_ipc.c
 # Every header under src/ is an input of the emulator: dvm_runtime.c is a unity
 # build that #includes the dvm_*.h family, so a hand-kept list silently misses new
 # ones (an edited header then did not rebuild libjvm.so).  Track them all.
@@ -675,10 +675,7 @@ libpthread.so: runtime/libpthread.so
 
 # arm_exec.o: compiled with C++20 and dynarmic headers; linked into lunaria
 ifneq ($(strip $(ASTC_LIB)),)
-ASTC_OBJECT = $(BUILD_DIR)/luna_astc.o
 ASTC_CPPFLAGS = -DLUNARIA_SIDESWIPE_ASTC -I$(ASTC_INCLUDE)
-$(ASTC_OBJECT): src/luna_astc.cpp src/luna_astc.h | $(BUILD_DIR)
-	$(CXX) -std=c++20 $(OPTFLAGS) -fPIC $(ASTC_CPPFLAGS) -Isrc -c $< -o $@
 endif
 ARM_EXEC_OBJ = $(BUILD_DIR)/arm_exec$(if $(strip $(SDL_GAMEPAD_ROOT)),-sdl).o
 ifneq ($(strip $(SDL_GAMEPAD_ROOT)),)
@@ -693,13 +690,15 @@ HOST_OS_TEST_RUST = $(RUST_RUNTIME)
 else ifeq ($(LUNA_OS_NAME),Darwin)
 RUST_LIBS = -lSystem -lresolv
 # libjvm resolves these Rust functions from the executable at load time.
-RUST_EXPORTS = -Wl,-u,_luna_java_file_normalize,-u,_luna_java_file_resolve,-u,_luna_fnmatch_with_unicode,-u,_luna_uc_language_tag,-u,_luna_display_refresh_hz
+RUST_EXPORTS = -Wl,-u,_luna_java_file_normalize,-u,_luna_java_file_resolve,-u,_luna_fnmatch_with_unicode,-u,_luna_uc_language_tag,-u,_luna_display_refresh_hz \
+              -Wl,-u,_luna_certs_open_bundle_with,-u,_luna_certs_make_cache_with
 else
 ifneq (,$(filter -m32,$(CFLAGS) $(LDFLAGS)))
 RUST_TARGET ?= i686-unknown-linux-gnu
 endif
 RUST_LIBS = -ldl -lpthread -lm -lrt -lutil
-RUST_EXPORTS = -Wl,-u,luna_java_file_normalize,-u,luna_java_file_resolve,-u,luna_fnmatch_with_unicode,-u,luna_uc_language_tag,-u,luna_display_refresh_hz
+RUST_EXPORTS = -Wl,-u,luna_java_file_normalize,-u,luna_java_file_resolve,-u,luna_fnmatch_with_unicode,-u,luna_uc_language_tag,-u,luna_display_refresh_hz \
+              -Wl,-u,luna_certs_open_bundle_with,-u,luna_certs_make_cache_with
 endif
 RUST_RUNTIME = target/$(if $(RUST_TARGET),$(RUST_TARGET)/)release/liblunaria.a
 $(RUST_RUNTIME): Cargo.toml Cargo.lock $(RUST_SOURCES)
@@ -950,12 +949,12 @@ $(HOST_EXPORT): Makefile scripts/windows-exports.py $(LUNARIA_OBJECTS) $(HOST_DL
 $(LUNARIA_BIN): $(HOST_EXPORT) $(HOST_DL_LIBS) $(HOST_JVM_LIB) $(WINDOWS_STUB_OBJECTS)
 endif
 
-$(LUNARIA_BIN): $(LUNARIA_OBJECTS) $(RUST_RUNTIME) $(ASTC_OBJECT) $(ASTC_LIB) $(HOST_LINK_ALIASES) $(libs)
+$(LUNARIA_BIN): $(LUNARIA_OBJECTS) $(RUST_RUNTIME) $(ASTC_LIB) $(HOST_LINK_ALIASES) $(libs)
 	$(CXX) -std=c++20 $(WINDOWS_CRT_FLAGS) $(WINDOWS_ENTRY_FLAGS) $(OPTFLAGS) $(HOST_EXPORT) \
 	    $(SANITIZE) \
 	    $(LUNARIA_LIBDIRS) $(HOST_RPATH) $(LDFLAGS) \
 	    $(LUNARIA_OBJECTS) \
-	    $(DYNARMIC_LIBS) $(ASTC_OBJECT) $(ASTC_LIB) \
+	    $(DYNARMIC_LIBS) $(ASTC_LIB) \
 	    $(WINDOWS_STUB_OBJECTS) \
 	    $(HOST_DL_LIBS) -lpthread $(HOST_JVM_LIB) \
 	    $(RUST_EXPORTS) $(RUST_RUNTIME) $(RUST_LIBS) \
@@ -3787,10 +3786,8 @@ web-services-test: lunaria $(BUILD_DIR)/egl-thread/code/classes.dex $(BUILD_DIR)
 	@ANDROID_PACKAGE_CODE_PATH="$(BUILD_DIR)/egl-thread/code" python3 test/run_guest_results.py $(BUILD_DIR)/web_services32.so $(BUILD_DIR)/web_services64.so
 
 .PHONY: certs-cache-test
-certs-cache-test: $(BUILD_DIR)/test_certs_cache
-	$(BUILD_DIR)/test_certs_cache
-$(BUILD_DIR)/test_certs_cache: test/certs_cache_test.c src/luna_certs.c src/lunaria_file.h $(LUNA_OS_OBJ) | $(BUILD_DIR)
-	$(CC) -std=c11 -g -O1 -D_GNU_SOURCE -Isrc $(CPPFLAGS) test/certs_cache_test.c src/luna_certs.c $(LUNA_OS_OBJ) $(HOST_CRYPTO_LIBS) $(HOST_WINDOW_LIBS) $(HOST_AUDIO_LIBS) $(HOST_SYSTEM_DL_LIBS) $(HOST_GL_LIBS) -lm -o $@
+certs-cache-test:
+	MAKEFLAGS= cargo test --locked --lib $(if $(RUST_TARGET),--target $(RUST_TARGET)) luna_certs
 
 $(eval $(call GUEST_ABI_TEST,jni_direct_buffer_race,test/jni_direct_buffer_race_test.c,$(ABI32_CC),-std=c11))
 $(eval $(call GUEST_ABI_TEST,alooper_vsync,test/alooper_vsync_test.c,$(ABI32_CC),-std=c11))

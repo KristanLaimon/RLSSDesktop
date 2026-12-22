@@ -16,7 +16,6 @@ pub(crate) fn set(error: c_int) {
     unsafe { errno_location().write(error) };
 }
 
-#[cfg(test)]
 pub(crate) fn get() -> c_int {
     unsafe { errno_location().read() }
 }

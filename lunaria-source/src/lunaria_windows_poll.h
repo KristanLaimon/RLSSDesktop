@@ -1,63 +1,35 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* Socket and eventfd readiness in the Android descriptor table. */
-
+/* Descriptor lookup and blocking stay behind socket_lock. Rust owns the
+ * epoll watch list, Winsock snapshot and guest readiness history. */
 enum {
   WIN_EPOLL_IN = 0x001, WIN_EPOLL_OUT = 0x004,
-  WIN_EPOLL_ERR = 0x008, WIN_EPOLL_HUP = 0x010,
   WIN_EPOLL_RDNORM = 0x040, WIN_EPOLL_WRNORM = 0x100,
-  WIN_EPOLL_RDHUP = 0x2000,
-  WIN_EPOLL_ONESHOT = 0x40000000u,
   WIN_EPOLL_ADD = 1, WIN_EPOLL_DEL = 2, WIN_EPOLL_MOD = 3
 };
-
 #define WIN_EPOLL_READ (WIN_EPOLL_IN | WIN_EPOLL_RDNORM)
 #define WIN_EPOLL_WRITE (WIN_EPOLL_OUT | WIN_EPOLL_WRNORM)
-#define WIN_EPOLL_EDGE UINT32_C(0x80000000)
-#define WIN_EPOLL_MASK (WIN_EPOLL_READ | WIN_EPOLL_WRITE | WIN_EPOLL_ERR | \
-                        WIN_EPOLL_HUP | WIN_EPOLL_RDHUP | WIN_EPOLL_ONESHOT | WIN_EPOLL_EDGE)
 #define WIN_EVENT_MAX_COUNT (UINT64_MAX - UINT64_C(1))
 
-struct win_epoll_entry {
-  int fd;
-  struct socket_state *description;
-  luna_os_poll_event interest;
+struct win_readiness {
+  SOCKET socket;
+  uint32_t event_ready;
   uint64_t read_epoch, write_epoch;
-  uint32_t observed, pending;
-  bool disabled;
 };
-
-struct win_epoll {
-  struct win_epoll_entry *entries;
-  WSAPOLLFD *native;
-  size_t count, capacity, cursor;
+enum win_epoll_change_result {
+  WIN_EPOLL_OK, WIN_EPOLL_EXISTS, WIN_EPOLL_MISSING, WIN_EPOLL_NO_MEMORY
 };
+extern struct win_epoll *win_epoll_new(void);
+extern bool win_epoll_supported(uint32_t events);
+extern void win_epoll_forget(struct win_epoll *poller, const void *description);
+extern enum win_epoll_change_result win_epoll_change(struct win_epoll *poller, int op, int fd,
+                                                     const void *description, const luna_os_poll_event *interest);
+extern int win_epoll_scan(struct win_epoll *poller, luna_os_poll_event *events, int capacity,
+                          void (*snapshot)(const void *, struct win_readiness *));
 
-static void win_epoll_free(struct win_epoll *poller)
-{
-  if (!poller) return;
-  free(poller->entries);
-  free(poller->native);
-  free(poller);
-}
-
-static void win_epoll_remove_at(struct win_epoll *poller, size_t at)
-{
-  --poller->count;
-  memmove(&poller->entries[at], &poller->entries[at + 1],
-          (poller->count - at) * sizeof *poller->entries);
-  if (poller->cursor > at) --poller->cursor;
-  if (poller->cursor >= poller->count) poller->cursor = 0;
-}
-
-/* Watches follow an open file description across dup and disappear on last close. */
 static void win_epoll_forget_locked(struct socket_state *description)
 {
-  for (struct socket_fd *fd = sockets; fd; fd = fd->next) {
-    struct win_epoll *poller = fd->state->poller;
-    if (!poller) continue;
-    for (size_t i = poller->count; i > 0; --i)
-      if (poller->entries[i - 1].description == description) win_epoll_remove_at(poller, i - 1);
-  }
+  for (struct socket_fd *fd = sockets; fd; fd = fd->next)
+    if (fd->state->poller) win_epoll_forget(fd->state->poller, description);
 }
 
 static int win_event_transfer(int fd, uint64_t *count, bool writing)
@@ -172,7 +144,7 @@ static void win_socket_io_completed(int fd, SOCKET socket, bool writing, bool pe
 
 int luna_os_poll_create(int cloexec)
 {
-  struct win_epoll *poller = calloc(1, sizeof *poller);
+  struct win_epoll *poller = win_epoll_new();
   if (!poller) {
     errno = ENOMEM;
     return -1;
@@ -191,21 +163,6 @@ int luna_os_poll_create(int cloexec)
   return fd;
 }
 
-static int win_epoll_grow(struct win_epoll *poller)
-{
-  if (poller->count < poller->capacity) return 0;
-  const size_t capacity = poller->capacity ? poller->capacity * 2 : 16;
-  if (capacity > INT_MAX || capacity > SIZE_MAX / sizeof *poller->entries) return ENOMEM;
-  struct win_epoll_entry *entries = realloc(poller->entries, capacity * sizeof *entries);
-  if (!entries) return ENOMEM;
-  poller->entries = entries;
-  WSAPOLLFD *native = realloc(poller->native, capacity * sizeof *native);
-  if (!native) return ENOMEM;
-  poller->native = native;
-  poller->capacity = capacity;
-  return 0;
-}
-
 int luna_os_poll_ctl(int pollfd, int op, int fd, const luna_os_poll_event *event)
 {
   if (op != WIN_EPOLL_ADD && op != WIN_EPOLL_MOD && op != WIN_EPOLL_DEL) {
@@ -216,7 +173,7 @@ int luna_os_poll_ctl(int pollfd, int op, int fd, const luna_os_poll_event *event
     errno = EFAULT;
     return -1;
   }
-  if (op != WIN_EPOLL_DEL && (event->events & ~(uint32_t)WIN_EPOLL_MASK)) {
+  if (op != WIN_EPOLL_DEL && !win_epoll_supported(event->events)) {
     errno = EOPNOTSUPP;
     return -1;
   }
@@ -235,19 +192,12 @@ int luna_os_poll_ctl(int pollfd, int op, int fd, const luna_os_poll_event *event
   } else if (watched->state->kind == WIN_FD_EPOLL) {
     error = EOPNOTSUPP;
   } else {
-    struct win_epoll *poller = owner->state->poller;
-    size_t i = 0;
-    for (; i < poller->count; ++i)
-      if (poller->entries[i].fd == fd && poller->entries[i].description == watched->state) break;
-    if (op == WIN_EPOLL_ADD && i < poller->count) error = EEXIST;
-    else if (op != WIN_EPOLL_ADD && i == poller->count) error = ENOENT;
-    else if (op == WIN_EPOLL_DEL) win_epoll_remove_at(poller, i);
-    else {
-      if (op == WIN_EPOLL_ADD && !(error = win_epoll_grow(poller))) ++poller->count;
-      if (!error)
-        poller->entries[i] = (struct win_epoll_entry) {
-          .fd = fd, .description = watched->state, .interest = *event,
-        };
+    const luna_os_poll_event *interest = op == WIN_EPOLL_DEL ? NULL : event;
+    switch (win_epoll_change(owner->state->poller, op, fd, watched->state, interest)) {
+    case WIN_EPOLL_OK: break;
+    case WIN_EPOLL_EXISTS: error = EEXIST; break;
+    case WIN_EPOLL_MISSING: error = ENOENT; break;
+    case WIN_EPOLL_NO_MEMORY: error = ENOMEM; break;
     }
   }
   if (!error) WakeAllConditionVariable(&descriptor_changed);
@@ -256,60 +206,13 @@ int luna_os_poll_ctl(int pollfd, int op, int fd, const luna_os_poll_event *event
   return error ? -1 : 0;
 }
 
-static uint32_t win_epoll_socket_ready(short native)
+static void win_epoll_snapshot(const void *description, struct win_readiness *ready)
 {
-  uint32_t events = 0;
-  if (native & POLLIN) events |= WIN_EPOLL_READ;
-  if (native & POLLOUT) events |= WIN_EPOLL_WRITE;
-  if (native & (POLLERR | POLLNVAL)) events |= WIN_EPOLL_ERR;
-  if (native & POLLHUP) events |= WIN_EPOLL_HUP | WIN_EPOLL_RDHUP | WIN_EPOLL_READ;
-  return events;
-}
-
-static int win_epoll_scan_locked(struct win_epoll *poller, luna_os_poll_event *events, int capacity)
-{
-  bool have_native = false;
-  for (size_t i = 0; i < poller->count; ++i) {
-    const struct win_epoll_entry *entry = &poller->entries[i];
-    const uint32_t wanted = entry->interest.events;
-    WSAPOLLFD *native = &poller->native[i];
-    *native = (WSAPOLLFD){.fd = INVALID_SOCKET};
-    if (entry->disabled || entry->description->kind != WIN_FD_SOCKET) continue;
-    have_native = true;
-    native->fd = entry->description->watch_socket;
-    if (wanted & (WIN_EPOLL_READ | WIN_EPOLL_RDHUP)) native->events |= POLLIN;
-    if (wanted & WIN_EPOLL_WRITE) native->events |= POLLOUT;
-  }
-  if (have_native && WSAPoll(poller->native, (ULONG)poller->count, 0) == SOCKET_ERROR)
-    return failed();
-
-  int found = 0;
-  const size_t first = poller->cursor;
-  size_t i = first;
-  for (size_t visited = 0; visited < poller->count; ++visited, i = (i + 1) % poller->count) {
-    struct win_epoll_entry *entry = &poller->entries[i];
-    if (entry->disabled) continue;
-    struct socket_state *watched = entry->description;
-    uint32_t ready = watched->kind == WIN_FD_EVENT ? win_event_ready(watched) :
-                      win_epoll_socket_ready(poller->native[i].revents);
-    ready &= entry->interest.events | WIN_EPOLL_ERR | WIN_EPOLL_HUP;
-    if (entry->interest.events & WIN_EPOLL_EDGE) {
-      uint32_t changed = ready & ~entry->observed;
-      if (watched->read_epoch != entry->read_epoch) changed |= ready & WIN_EPOLL_READ;
-      if (watched->write_epoch != entry->write_epoch) changed |= ready & WIN_EPOLL_WRITE;
-      entry->read_epoch = watched->read_epoch;
-      entry->write_epoch = watched->write_epoch;
-      entry->observed = ready;
-      entry->pending = (entry->pending & ready) | changed;
-      ready = entry->pending;
-    }
-    if (!ready || found == capacity) continue;
-    events[found++] = (luna_os_poll_event){.events = ready, .data = entry->interest.data};
-    entry->pending = 0;
-    entry->disabled = !!(entry->interest.events & WIN_EPOLL_ONESHOT);
-    poller->cursor = (i + 1) % poller->count;
-  }
-  return found;
+  const struct socket_state *state = description;
+  ready->socket = state->kind == WIN_FD_SOCKET ? state->watch_socket : INVALID_SOCKET;
+  ready->event_ready = state->kind == WIN_FD_EVENT ? win_event_ready(state) : 0;
+  ready->read_epoch = state->read_epoch;
+  ready->write_epoch = state->write_epoch;
 }
 
 int luna_os_poll_wait(int pollfd, luna_os_poll_event *events, int max_events, int timeout_ms)
@@ -335,7 +238,8 @@ int luna_os_poll_wait(int pollfd, luna_os_poll_event *events, int max_events, in
       break;
     }
     identity = fd->state->identity;
-    ready = win_epoll_scan_locked(fd->state->poller, events, max_events);
+    ready = win_epoll_scan(fd->state->poller, events, max_events, win_epoll_snapshot);
+    if (ready < 0) ready = failed();
     if (ready || !timeout_ms) break;
     const ULONGLONG elapsed = GetTickCount64() - started;
     if (timeout_ms > 0 && elapsed >= (ULONGLONG)timeout_ms) break;

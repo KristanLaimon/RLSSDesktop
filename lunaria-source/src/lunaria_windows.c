@@ -3039,7 +3039,7 @@ struct socket_fd {
 static struct socket_fd *sockets;
 static CONDITION_VARIABLE descriptor_changed = CONDITION_VARIABLE_INIT;
 static uint64_t descriptor_identity;
-static void win_epoll_free(struct win_epoll *poller);
+extern void win_epoll_free(struct win_epoll *poller);
 static void win_epoll_forget_locked(struct socket_state *description);
 static INIT_ONCE startup_once = INIT_ONCE_STATIC_INIT;
 static int startup_error;

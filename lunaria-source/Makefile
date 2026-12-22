@@ -689,19 +689,22 @@ ifneq ($(strip $(SDL_GAMEPAD_ROOT)),)
 SDL_GAMEPAD_CPPFLAGS = -DLUNARIA_SDL_GAMEPADS -I$(SDL_GAMEPAD_ROOT)/include
 $(ARM_EXEC_OBJ): src/luna_sdl_gamepad.h $(SDL_GAMEPAD_ROOT)/include/SDL3/SDL_gamepad.h
 endif
-RUSTC ?= rustc
-RUST_SOURCES = src/lib.rs src/luna_window_fit.rs src/luna_rlimit.rs src/luna_epic_browser.rs
+RUST_SOURCES = $(wildcard src/*.rs)
 ifeq ($(LUNARIA_BIN),lunaria.exe)
 RUST_TARGET ?= x86_64-pc-windows-gnu
-RUST_RUNTIME = target/$(RUST_TARGET)/release/liblunaria.a
 RUST_LIBS = -lkernel32 -lntdll -luserenv -lws2_32 -ldbghelp
-$(RUST_RUNTIME): Cargo.toml Cargo.lock $(RUST_SOURCES) src/luna_epic_windows.rs
-	MAKEFLAGS= cargo build --locked --release --target $(RUST_TARGET) --target-dir target --lib
+HOST_OS_TEST_RUST = $(RUST_RUNTIME)
+else ifeq ($(LUNA_OS_NAME),Darwin)
+RUST_LIBS = -lSystem -lresolv
 else
-RUST_RUNTIME = $(BUILD_DIR)/lunaria_rust.o
-$(BUILD_DIR)/lunaria_rust.o: $(RUST_SOURCES) | $(BUILD_DIR)
-	MAKEFLAGS= $(RUSTC) --edition 2024 --crate-type lib --emit=obj -C panic=abort -O $(if $(RUST_TARGET),--target $(RUST_TARGET)) $< -o $@
+ifneq (,$(filter -m32,$(CFLAGS) $(LDFLAGS)))
+RUST_TARGET ?= i686-unknown-linux-gnu
 endif
+RUST_LIBS = -ldl -lpthread -lm -lrt -lutil
+endif
+RUST_RUNTIME = target/$(if $(RUST_TARGET),$(RUST_TARGET)/)release/liblunaria.a
+$(RUST_RUNTIME): Cargo.toml Cargo.lock $(RUST_SOURCES)
+	MAKEFLAGS= cargo build --locked --release $(if $(RUST_TARGET),--target $(RUST_TARGET)) --target-dir target --lib
 
 $(ARM_EXEC_OBJ): src/luna_window_fit.h | $(BUILD_DIR)
 $(ARM_EXEC_OBJ): src/arm_exec.cpp src/arm_exec.h src/luna_media_codec.h src/lunaria_os.h src/luna_boot.h src/arm.h src/svc_ids.h src/lib/guest.c src/jvm/jvm.h src/binary128.h src/linker64.h src/trace.h $(DYNARMIC_LIB)
@@ -710,13 +713,6 @@ $(ARM_EXEC_OBJ): src/arm_exec.cpp src/arm_exec.h src/luna_media_codec.h src/luna
 	    $(DYNARMIC_INCS) \
 	    $(CPPFLAGS) $(ASTC_CPPFLAGS) $(SDL_GAMEPAD_CPPFLAGS) -D_GNU_SOURCE \
 	    -c src/arm_exec.cpp -o $@
-
-# Plain C11, and its own translation unit: the binary128 parser touches
-# nothing else in the emulator.  Not macOS-only despite the reason it exists —
-# AArch64 long double is binary128 on every host (see the file's header).
-$(BUILD_DIR)/binary128.o: | $(BUILD_DIR)
-$(BUILD_DIR)/binary128.o: src/binary128.c src/binary128.h
-	$(CC) -std=c11 $(OPTFLAGS) -fPIC $(CPPFLAGS) -c src/binary128.c -o $@
 
 test/test_pcm_queue: test/pcm_queue_test.c src/arm_exec.h
 	$(CC) -std=c11 $(OPTFLAGS) -Wall -Wextra -Isrc test/pcm_queue_test.c -o $@
@@ -914,7 +910,7 @@ symlink-file-test: test/symlink_file_test.c src/lunaria_file.c src/lunaria_file.
 
 $(ARM_EXEC_OBJ): src/lunaria_file.h src/lib/inc/log_assert.h src/luna_windows_socket_options.h src/luna_astc.h src/luna_astc_upload.h src/luna_rlimit.h src/luna_gamepad.h
 
-LUNARIA_OBJECTS = $(BUILD_DIR)/apk.o $(BUILD_DIR)/loader.o $(ARM_EXEC_OBJ) $(BUILD_DIR)/luna_vulkan.o $(BUILD_DIR)/luna_media_codec.o $(BUILD_DIR)/luna_qfkey.o $(BUILD_DIR)/binary128.o $(BUILD_DIR)/linker64.o $(BUILD_DIR)/arm.o $(BUILD_DIR)/stb_vorbis.o $(BUILD_DIR)/luna_host.o $(LUNA_OS_OBJ) $(LUNA_FNM_OBJ)
+LUNARIA_OBJECTS = $(BUILD_DIR)/apk.o $(BUILD_DIR)/loader.o $(ARM_EXEC_OBJ) $(BUILD_DIR)/luna_vulkan.o $(BUILD_DIR)/luna_media_codec.o $(BUILD_DIR)/luna_qfkey.o $(BUILD_DIR)/linker64.o $(BUILD_DIR)/arm.o $(BUILD_DIR)/stb_vorbis.o $(BUILD_DIR)/luna_host.o $(LUNA_OS_OBJ) $(LUNA_FNM_OBJ)
 ifneq (,$(filter src/lunaria_windows.c,$(LUNA_OS_SRC)))
 WINDOWS_STUBS = ANDROID LOG OPENSLES MEDIANDK
 WINDOWS_STUB_OBJECTS = $(addprefix $(BUILD_DIR)/stub_,$(addsuffix .o,$(WINDOWS_STUBS)))
@@ -949,8 +945,9 @@ $(foreach s,$(WINDOWS_JVM_SRC),$(eval $(call WINDOWS_JVM_COMPILE,$(s))))
 $(BUILD_DIR)/wj_src_luna_process_ipc.o: src/luna_process_ipc_windows.h src/lunaria_os.h src/luna_google.h
 HOST_DL_LIBS = $(WINDOWS_DL_OBJS)
 HOST_JVM_LIB = $(WINDOWS_JVM_OBJS) $(WINDOWS_JVM_UI)
-$(HOST_EXPORT): scripts/windows-exports.py $(LUNARIA_OBJECTS) $(HOST_DL_LIBS) $(HOST_JVM_LIB) $(WINDOWS_STUB_OBJECTS)
+$(HOST_EXPORT): Makefile scripts/windows-exports.py $(LUNARIA_OBJECTS) $(HOST_DL_LIBS) $(HOST_JVM_LIB) $(WINDOWS_STUB_OBJECTS)
 	python3 scripts/windows-exports.py "$(HOST_NM)" "$@" $(LUNARIA_OBJECTS) $(HOST_DL_LIBS) $(HOST_JVM_LIB) $(WINDOWS_STUB_OBJECTS)
+	printf '  %s\n' luna_binary128_from_string luna_binary128_from_wstring >> "$@"
 $(LUNARIA_BIN): $(HOST_EXPORT) $(HOST_DL_LIBS) $(HOST_JVM_LIB) $(WINDOWS_STUB_OBJECTS)
 endif
 
@@ -966,7 +963,7 @@ $(LUNARIA_BIN): $(LUNARIA_OBJECTS) $(RUST_RUNTIME) $(ASTC_OBJECT) $(ASTC_LIB) $(
 	    $(HOST_WINDOW_LIBS) $(HOST_GL_LIBS) $(HOST_Z_LIBS) $(HOST_CRYPTO_LIBS) $(HOST_CHARSET_LIBS) \
 	    $(HOST_AUDIO_LIBS) $(HOST_NATIVE_LIBS) -o $@
 
-lunaria-epic-return.exe: Cargo.toml Cargo.lock src/luna_epic_return.rs $(RUST_SOURCES) src/luna_epic_windows.rs
+lunaria-epic-return.exe: Cargo.toml Cargo.lock $(RUST_SOURCES)
 	cargo build --locked --release --target x86_64-pc-windows-gnu --target-dir target --bin lunaria-epic-return
 	cp target/x86_64-pc-windows-gnu/release/$@ $@
 
@@ -2465,12 +2462,8 @@ test/test_webview_cdp_host: test/test_webview_cdp_host.c $(WEBVIEW_CDP_HOST_SRC)
 	    test/test_webview_cdp_host.c $(WEBVIEW_CDP_HOST_SRC) \
 	    src/webview_cdp.c -o $@
 
-test/test_binary128: test/binary128_test.cpp src/binary128.c src/binary128.h
-	$(CC) -std=c11 -O2 -g -Isrc -c src/binary128.c -o test/binary128_c.o
-	$(CXX) -std=c++20 -O2 -g -Isrc test/binary128_test.cpp test/binary128_c.o -o $@
-
-binary128-test: test/test_binary128
-	./test/test_binary128
+binary128-test:
+	MAKEFLAGS= cargo test --locked --lib $(if $(RUST_TARGET),--target $(RUST_TARGET)) binary128
 
 test/test_os_event: test/os_event_test.c $(BUILD_DIR)/lunaria_os.o src/lunaria_os.h
 	$(CC) -std=c11 -O2 $(CPPFLAGS) -Isrc test/os_event_test.c $(BUILD_DIR)/lunaria_os.o \
@@ -2633,7 +2626,7 @@ endif
 HOST_TEST_EXE_SUFFIX = $(if $(filter src/lunaria_windows.c,$(LUNA_OS_SRC)),.exe)
 HOST_MEMORY_TEST = $(BUILD_DIR)/test_host_memory$(HOST_TEST_EXE_SUFFIX)
 ifneq (,$(filter src/lunaria_windows.c,$(LUNA_OS_SRC)))
-HOST_OS_TEST_LIBS = $(HOST_NATIVE_LIBS)
+HOST_OS_TEST_LIBS = $(HOST_OS_TEST_RUST) $(RUST_LIBS) $(HOST_NATIVE_LIBS)
 endif
 $(HOST_MEMORY_TEST): test/host_memory_test.c src/lunaria_os.h src/arm.h $(LUNA_OS_OBJ) $(BUILD_DIR)/arm.o
 	$(CC) $(CFLAGS) $(CPPFLAGS) -D_GNU_SOURCE test/host_memory_test.c $(LUNA_OS_OBJ) $(BUILD_DIR)/arm.o \
@@ -2681,6 +2674,7 @@ $(HOST_FILE_TEST): test/host_file_test.c src/lunaria_os.h $(LUNA_OS_OBJ)
 host-file-test: $(HOST_FILE_TEST)
 	$(HOST_FILE_TEST)
 .PHONY: host-file-test
+$(HOST_MEMORY_TEST) $(HOST_SOCKET_TEST) $(HOST_TIMER_TEST) $(HOST_ELF_TEST) $(HOST_FILE_TEST): $(HOST_OS_TEST_RUST)
 
 $(BUILD_DIR)/luna_host.o: src/luna_host.c src/lunaria_os.h | $(BUILD_DIR)
 	$(CC) -std=c11 $(OPTFLAGS) -D_GNU_SOURCE -fPIC $(CPPFLAGS) -c $< -o $@
@@ -3353,8 +3347,8 @@ pbe-test: test/test_dvm
 
 $(eval $(call GUEST_ABI_TEST,aaudio-contract,test/aaudio_contract_test.c,$(ABI32_CC),-std=c11))
 
-$(BUILD_DIR)/test_aaudio_stream: test/aaudio_stream_core_test.cpp src/aaudio_stream.h | $(BUILD_DIR)
-	$(CXX) -std=c++17 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Isrc $< -o $@
+$(BUILD_DIR)/test_aaudio_stream: test/aaudio_stream_core_test.cpp src/aaudio_stream.h $(RUST_RUNTIME) | $(BUILD_DIR)
+	$(CXX) -std=c++17 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Isrc $< $(RUST_RUNTIME) $(RUST_LIBS) -o $@
 $(ARM_EXEC_OBJ): src/aaudio_stream.h
 .PHONY: aaudio-contract-test aaudio-core-test
 aaudio-core-test: $(BUILD_DIR)/test_aaudio_stream

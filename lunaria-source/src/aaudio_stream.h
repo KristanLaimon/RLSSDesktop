@@ -14,7 +14,7 @@
  * * are hints and never reported as negotiated capabilities of that sink.
  */
 #pragma once
-#include <algorithm>
+#include <utility>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -35,163 +35,47 @@ struct Config {
   int32_t capacity=0,sharing=1,performance=10,device=0;
   int32_t usage=1,content_type=2,input_preset=6;
   uint64_t data_cb=0,user_data=0,error_cb=0,error_user=0;
-  int validate() const {
-    if(direction!=0 && direction!=1)return illegal;
-    if(sharing!=0 && sharing!=1)return illegal;
-    if(performance<10 || performance>12)return illegal;
-    if(usage!=0 && usage!=1 && usage!=2 && usage!=3 && usage!=4 && usage!=5 && usage!=6 && usage!=10 && usage!=11 && usage!=12 && usage!=13 && usage!=14 && usage!=16 && !(usage>=1000 && usage<=1003))return illegal;
-    if(content_type<0 || content_type>4)return illegal;
-    if(input_preset!=0 && input_preset!=1 && input_preset!=5 && input_preset!=6 && input_preset!=7 && input_preset!=9 && input_preset!=10)return illegal;
-
-    if(channels<0 || channels>32 || capacity<0 || device<0 || callback_frames<0 || callback_frames>1024*1024)return out_of_range;
-    if(format<0 || format>4)return invalid_format;
-    if(sample_rate && (sample_rate<8000 || sample_rate>1600000))return invalid_rate;
-    return ok;
-  }
 };
-struct Stream : Config {
+
+struct StreamState {
   State state=open;
   uint32_t burst=0,buffer_size=0,worker_tid=0,callback_args=0;
   uint64_t next_due_ns=0,presentation_end_ns=0,frames_written=0,frames_read=0;
   bool callback_pending=false,underflow=false,drain_on_stop=false;
   int32_t xruns=0;
   uint32_t head=0,queued=0,phase=0;
-  std::vector<int16_t> pcm;
+  int16_t *pcm=nullptr;
+};
+
+extern "C" {
+int luna_aaudio_negotiate(Config *, StreamState *);
+void luna_aaudio_release(StreamState *);
+bool luna_aaudio_playing(const StreamState *);
+void luna_aaudio_update_state(StreamState *, uint64_t);
+uint32_t luna_aaudio_sample_bytes(const Config *);
+uint32_t luna_aaudio_available(const StreamState *);
+void luna_aaudio_advance_clock(const Config *, StreamState *, uint64_t);
+int luna_aaudio_resize(const Config *, StreamState *, int32_t);
+void luna_aaudio_clear(StreamState *);
+int luna_aaudio_enqueue(const Config *, StreamState *, const void *, uint32_t);
+uint32_t luna_aaudio_mix(const Config *, StreamState *, int32_t *, uint32_t, uint32_t, uint32_t, bool);
+}
+
+struct Stream : Config, StreamState {
   explicit Stream(const Config &config=Config{}):Config(config) {}
-  int negotiate() {
-    int error=validate();
-    if(error)return error;
-    /* There is no capture endpoint in the host audio backend yet. Do not
-     * open a microphone stream that fabricates captured silence. */
-    if(direction)return unavailable;
-    if(device && device!=1)return unavailable;
-    if(!channels)channels=2;
-    if(!format)format=2;
-    if(!sample_rate)sample_rate=48000;
-    device=1;
-    sharing=1;
-    performance=10;
-    burst=(uint32_t)std::max(1,sample_rate/100); // the shared sink's 10 ms quantum
-    if(!callback_frames)callback_frames=(int32_t)burst;
-    uint64_t requested=capacity ? (uint32_t)capacity : (uint64_t)burst*8;
-    requested=std::max(requested,(uint64_t)(uint32_t)callback_frames*2);
-    requested=std::max(requested,(uint64_t)burst*2);
-    if(requested>INT32_MAX || requested*(uint32_t)channels>SIZE_MAX/sizeof(int16_t))return out_of_range;
-    capacity=(int32_t)requested;
-    buffer_size=(uint32_t)capacity;
-    try {
-      pcm.resize((size_t)capacity*(uint32_t)channels);
-    }
-    catch(...) {
-      return no_memory;
-    }
-    return ok;
-  }
-  bool playing() const {
-    return state==started || (state==stopping && drain_on_stop);
-  }
-  void update_state(uint64_t now) {
-    if(state==stopping && !worker_tid && (!drain_on_stop || (!queued && now>=presentation_end_ns)))state=stopped;
-  }
-  unsigned sample_bytes() const {
-    return format==1 ? 2u : format==3 ? 3u : 4u;
-  }
-  uint32_t available() const {
-    return queued>=buffer_size ? 0 : buffer_size-queued;
-  }
-  /* A late wakeup must not delay every subsequent audio callback. Keep a
-   * fixed sample clock, with at most four bursts of lead after a restart.
-   * Reset the clock across long stalls instead of replaying a backlog. */
-  void advance_callback_clock(uint64_t now) {
-    const uint64_t rate=(uint32_t)sample_rate;
-    const uint64_t period=(uint32_t)callback_frames*1000000000ull/rate;
-    const uint64_t window=buffer_size*1000000000ull/rate;
-    if(!next_due_ns || now-next_due_ns>window) {
-      const uint64_t lead=std::min(buffer_size,4u*burst)*1000000000ull/rate;
-      next_due_ns=now-std::min(now,lead);
-    }
-    next_due_ns+=period;
-  }
-  int resize(int32_t requested) {
-    if(requested<0)return out_of_range;
-    int32_t minimum=std::max<int32_t>((int32_t)burst,data_cb ? callback_frames : 0);
-    buffer_size=(uint32_t)std::min<int32_t>(capacity,std::max<int32_t>(minimum,requested));
-    return (int)buffer_size;
-  }
-  void clear() {
-    frames_read+=queued;
-    head=queued=phase=0;
-  }
-  int enqueue(const void *data,uint32_t frames) {
-    frames=std::min(frames,available());
-    if(!frames)return 0;
-    if(!data)return null_pointer;
-    const uint8_t *bytes=(const uint8_t *)data;
-    unsigned width=sample_bytes();
-    for(uint32_t i=0; i<frames; ++i)for(int32_t c=0; c<channels; ++c) {
-        size_t index=(size_t)i*(uint32_t)channels+(uint32_t)c;
-        const uint8_t *p=bytes+index*width;
-        int32_t value=0;
-        if(format==1) {
-          int16_t sample;
-          std::memcpy(&sample,p,2);
-          value=sample;
-        }
-        else if(format==2) {
-          float sample;
-          std::memcpy(&sample,p,4);
-          value=std::isnan(sample) ? 0 : sample<=-1 ? -32768 : sample>=1 ? 32767 : std::min<int32_t>(32767,(int32_t)std::lrint(sample*32768.0f));
-        }
-        else if(format==3) {
-          value=(int32_t)((uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16);
-          if(value&0x800000)value|=(int32_t)0xff000000;
-          value>>=8;
-        }
-        else {
-          std::memcpy(&value,p,4);
-          value>>=16;
-        }
-        pcm[(((size_t)head+queued+i)%(uint32_t)capacity)*(uint32_t)channels+(uint32_t)c]=(int16_t)value;
-      }
-    queued+=frames;
-    frames_written+=frames;
-    return (int)frames;
-  }
-  unsigned mix(int32_t *output,unsigned frames,unsigned output_rate,unsigned output_channels,bool advance) {
-    if(!output_rate || !output_channels || !queued)return 0;
-    uint32_t pos=head,left=queued,remainder=phase;
-    unsigned produced=0;
-    uint64_t consumed=0;
-    uint32_t owed=std::min(left,remainder/output_rate);
-    remainder-=owed*output_rate;
-    pos=(pos+owed)%(uint32_t)capacity;
-    left-=owed;
-    consumed+=owed;
-    while(produced<frames && left) {
-      if(output)for(unsigned c=0; c<output_channels; ++c) {
-          int32_t sample=0;
-          if(output_channels==1 && channels>1) {
-            for(int32_t j=0; j<channels; ++j)sample+=pcm[(size_t)pos*(uint32_t)channels+(uint32_t)j];
-            sample/=channels;
-          }
-          else sample=pcm[(size_t)pos*(uint32_t)channels+(channels==1 ? 0 : c%(uint32_t)channels)];
-          output[(size_t)produced*output_channels+c]+=sample;
-        }
-      ++produced;
-      remainder+=(uint32_t)sample_rate;
-      uint32_t n=std::min(left,remainder/output_rate);
-      remainder-=n*output_rate;
-      pos=(pos+n)%(uint32_t)capacity;
-      left-=n;
-      consumed+=n;
-    }
-    if(advance) {
-      head=pos;
-      queued=left;
-      phase=remainder;
-      frames_read+=consumed;
-    }
-    return produced;
+  Stream(Stream &&other) noexcept : Config(other), StreamState(other) { other.pcm = nullptr; }
+  ~Stream() { luna_aaudio_release(this); }
+  int negotiate() { return luna_aaudio_negotiate(this, this); }
+  bool playing() const { return luna_aaudio_playing(this); }
+  void update_state(uint64_t now) { luna_aaudio_update_state(this, now); }
+  unsigned sample_bytes() const { return luna_aaudio_sample_bytes(this); }
+  uint32_t available() const { return luna_aaudio_available(this); }
+  void advance_callback_clock(uint64_t now) { luna_aaudio_advance_clock(this, this, now); }
+  int resize(int32_t requested) { return luna_aaudio_resize(this, this, requested); }
+  void clear() { luna_aaudio_clear(this); }
+  int enqueue(const void *data, uint32_t frames) { return luna_aaudio_enqueue(this, this, data, frames); }
+  unsigned mix(int32_t *out, unsigned frames, unsigned rate, unsigned channels, bool advance) {
+    return luna_aaudio_mix(this, this, out, frames, rate, channels, advance);
   }
 };
 }

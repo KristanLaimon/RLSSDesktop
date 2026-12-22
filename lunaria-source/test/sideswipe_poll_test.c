@@ -42,6 +42,77 @@ static void test_pipe_poll(void)
   assert(luna_fd_close(reader) == 0);
 }
 
+static void test_epoll_event_counter(void)
+{
+  int poller = luna_os_poll_create(1);
+  int counter = luna_os_event_open(0, 1);
+  assert(poller >= 0 && counter >= 0);
+  enum { ADD = 1, MOD = 3, EDGE = 0x80000000u, ONESHOT = 0x40000000u };
+  luna_os_poll_event interest = {ANDROID_IN | EDGE, UINT64_C(0xfedcba9876543210)};
+  luna_os_poll_event ready;
+  assert(luna_os_poll_ctl(poller, ADD, counter, &interest) == 0);
+  assert(luna_os_poll_wait(poller, &ready, 1, 0) == 0);
+  int duplicate = luna_fd_dup(counter, 0, 1);
+  assert(duplicate >= 0);
+  assert(luna_os_event_signal(duplicate, 1) == 0);
+  assert(luna_os_poll_wait(poller, &ready, 1, 0) == 1);
+  assert(ready.events == ANDROID_IN && ready.data == interest.data);
+  assert(luna_os_poll_wait(poller, &ready, 1, 0) == 0);
+  uint64_t value;
+  assert(luna_os_event_drain(counter, &value) == 0 && value == 1);
+  assert(luna_os_event_signal(duplicate, 2) == 0);
+  assert(luna_os_poll_wait(poller, &ready, 1, 0) == 1);
+  interest.events = ANDROID_IN | ONESHOT;
+  assert(luna_os_poll_ctl(poller, MOD, counter, &interest) == 0);
+  assert(luna_os_poll_wait(poller, &ready, 1, 0) == 1);
+  assert(luna_os_poll_wait(poller, &ready, 1, 0) == 0);
+  assert(luna_os_poll_ctl(poller, MOD, counter, &interest) == 0);
+  assert(luna_fd_close(counter) == 0);
+  assert(luna_os_poll_wait(poller, &ready, 1, 0) == 1);
+  assert(luna_fd_close(duplicate) == 0);
+  assert(luna_os_poll_wait(poller, &ready, 1, 0) == 0);
+  assert(luna_fd_close(poller) == 0);
+}
+
+static void test_epoll_socket(void)
+{
+  int pair[2];
+  assert(luna_socket_pair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+  int poller = luna_os_poll_create(1);
+  assert(poller >= 0);
+  luna_os_poll_event interest = {ANDROID_IN, 42};
+  luna_os_poll_event ready;
+  assert(luna_os_poll_ctl(poller, 1, pair[0], &interest) == 0);
+  assert(luna_os_poll_wait(poller, &ready, 1, 0) == 0);
+  assert(luna_socket_send(pair[1], "x", 1, 0) == 1);
+  assert(luna_os_poll_wait(poller, &ready, 1, 1000) == 1);
+  assert(ready.events == ANDROID_IN && ready.data == 42);
+  assert(luna_os_poll_ctl(poller, 2, pair[0], NULL) == 0);
+  assert(luna_os_poll_wait(poller, &ready, 1, 0) == 0);
+  assert(luna_fd_close(pair[0]) == 0);
+  assert(luna_fd_close(pair[1]) == 0);
+  assert(luna_fd_close(poller) == 0);
+}
+
+static void test_epoll_full_result_buffer(void)
+{
+  int poller = luna_os_poll_create(1);
+  int first = luna_os_event_open(1, 1);
+  int second = luna_os_event_open(1, 1);
+  assert(poller >= 0 && first >= 0 && second >= 0);
+  luna_os_poll_event interest = {ANDROID_IN | UINT32_C(0x80000000), 1};
+  assert(luna_os_poll_ctl(poller, 1, first, &interest) == 0);
+  interest.data = 2;
+  assert(luna_os_poll_ctl(poller, 1, second, &interest) == 0);
+  luna_os_poll_event ready;
+  assert(luna_os_poll_wait(poller, &ready, 1, 0) == 1 && ready.data == 1);
+  assert(luna_os_poll_wait(poller, &ready, 1, 0) == 1 && ready.data == 2);
+  assert(luna_os_poll_wait(poller, &ready, 1, 0) == 0);
+  assert(luna_fd_close(first) == 0);
+  assert(luna_fd_close(second) == 0);
+  assert(luna_fd_close(poller) == 0);
+}
+
 int main(void)
 {
   WSADATA winsock;
@@ -60,6 +131,9 @@ int main(void)
   assert(luna_fd_close(pair[0]) == 0);
   assert(luna_fd_close(pair[1]) == 0);
   test_pipe_poll();
+  test_epoll_event_counter();
+  test_epoll_socket();
+  test_epoll_full_result_buffer();
   assert(WSACleanup() == 0);
-  puts("Android write, read and priority events passed with Winsock loopback");
+  puts("Android poll and epoll passed for pipes, counters and Winsock loopback");
 }

@@ -25,6 +25,9 @@ try {
     $cargoArgs = @('--locked', '--release', '--manifest-path', 'lunaria-source/Cargo.toml',
                    '--target', 'x86_64-pc-windows-gnu', '--target-dir', 'lunaria-source/target')
     Invoke-RuntimeTestCommand cargo.exe (@('test', '--all-targets') + $cargoArgs)
+    Invoke-RuntimeTestCommand cargo.exe (@('build', '--lib') + $cargoArgs)
+    $rustLibrary = 'lunaria-source/target/x86_64-pc-windows-gnu/release/liblunaria.a'
+    $rustLink = @($rustLibrary, '-lkernel32', '-lntdll', '-luserenv', '-lws2_32', '-ldbghelp')
     if ($TestEpicReturn) {
         Invoke-RuntimeTestCommand cargo.exe (@('build', '--bins', '--example', 'epic_return_test') + $cargoArgs)
         Copy-Item 'lunaria-source/target/x86_64-pc-windows-gnu/release/lunaria-epic-return.exe' $output
@@ -64,12 +67,15 @@ try {
         $exe = Join-Path $output "$name.exe"
         if (Test-Path -LiteralPath "$source.cpp") {
             $testFlags = @()
+            if ($name -eq 'audio_clock') {
+                $testFlags += $rustLink
+            }
             if ($name -eq 'gamepad' -and (Test-Path -LiteralPath "$sdl/bin/SDL3.dll")) {
                 $testFlags = @('-DLUNARIA_SDL_GAMEPADS', "-I$sdl/include", "-L$sdl/lib", '-lSDL3')
             }
             Invoke-RuntimeTestCommand g++.exe ($flags + @('-std=c++20', "$source.cpp", '-o', $exe, '-lws2_32') + $testFlags)
         } else {
-            Invoke-RuntimeTestCommand gcc.exe ($flags + @("$source.c", $hostObject, '-o', $exe) + $libraries)
+            Invoke-RuntimeTestCommand gcc.exe ($flags + @("$source.c", $hostObject, '-o', $exe) + $rustLink + $libraries)
         }
         Invoke-RuntimeTestCommand $exe
     }

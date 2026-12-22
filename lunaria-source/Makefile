@@ -117,7 +117,6 @@ endif
 # Intermediate objects and scratch space live outside the source tree.
 BUILD_DIR ?= /tmp/lunaria-build
 LUNA_OS_OBJ = $(BUILD_DIR)/lunaria_os.o $(BUILD_DIR)/lunaria_file.o
-LUNA_FNM_OBJ = $(BUILD_DIR)/luna_fnmatch.o
 
 # The dynarmic sub-build's driver.  Only the macOS branch below used to set
 # this, so `make dynarmic-build` on a Linux host ran an empty command and
@@ -674,9 +673,6 @@ libdl.so: runtime/libdl.so
 libpthread.so: runtime/libpthread.so
 	ln -sfn runtime/libpthread.so $@
 
-$(BUILD_DIR)/luna_fnmatch.o: src/lib/musl/fnmatch.c src/lunaria_os.h src/luna_unicode.h | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -D_GNU_SOURCE -c $< -o $@
-
 # arm_exec.o: compiled with C++20 and dynarmic headers; linked into lunaria
 ifneq ($(strip $(ASTC_LIB)),)
 ASTC_OBJECT = $(BUILD_DIR)/luna_astc.o
@@ -696,14 +692,14 @@ RUST_LIBS = -lkernel32 -lntdll -luserenv -lws2_32 -ldbghelp
 HOST_OS_TEST_RUST = $(RUST_RUNTIME)
 else ifeq ($(LUNA_OS_NAME),Darwin)
 RUST_LIBS = -lSystem -lresolv
-# libjvm resolves Java pathname functions from the executable at load time.
-RUST_EXPORTS = -Wl,-u,_luna_java_file_normalize,-u,_luna_java_file_resolve
+# libjvm resolves these Rust functions from the executable at load time.
+RUST_EXPORTS = -Wl,-u,_luna_java_file_normalize,-u,_luna_java_file_resolve,-u,_luna_fnmatch_with_unicode,-u,_luna_uc_language_tag
 else
 ifneq (,$(filter -m32,$(CFLAGS) $(LDFLAGS)))
 RUST_TARGET ?= i686-unknown-linux-gnu
 endif
 RUST_LIBS = -ldl -lpthread -lm -lrt -lutil
-RUST_EXPORTS = -Wl,-u,luna_java_file_normalize,-u,luna_java_file_resolve
+RUST_EXPORTS = -Wl,-u,luna_java_file_normalize,-u,luna_java_file_resolve,-u,luna_fnmatch_with_unicode,-u,luna_uc_language_tag
 endif
 RUST_RUNTIME = target/$(if $(RUST_TARGET),$(RUST_TARGET)/)release/liblunaria.a
 $(RUST_RUNTIME): Cargo.toml Cargo.lock $(RUST_SOURCES)
@@ -906,7 +902,7 @@ symlink-file-test: test/symlink_file_test.c src/lunaria_file.c src/lunaria_file.
 
 $(ARM_EXEC_OBJ): src/lunaria_file.h src/lib/inc/log_assert.h src/luna_windows_socket_options.h src/luna_astc.h src/luna_astc_upload.h src/luna_rlimit.h src/luna_gamepad.h
 
-LUNARIA_OBJECTS = $(BUILD_DIR)/apk.o $(BUILD_DIR)/loader.o $(ARM_EXEC_OBJ) $(BUILD_DIR)/luna_vulkan.o $(BUILD_DIR)/luna_media_codec.o $(BUILD_DIR)/luna_qfkey.o $(BUILD_DIR)/linker64.o $(BUILD_DIR)/stb_vorbis.o $(BUILD_DIR)/luna_host.o $(LUNA_OS_OBJ) $(LUNA_FNM_OBJ)
+LUNARIA_OBJECTS = $(BUILD_DIR)/apk.o $(BUILD_DIR)/loader.o $(ARM_EXEC_OBJ) $(BUILD_DIR)/luna_vulkan.o $(BUILD_DIR)/luna_media_codec.o $(BUILD_DIR)/luna_qfkey.o $(BUILD_DIR)/linker64.o $(BUILD_DIR)/stb_vorbis.o $(BUILD_DIR)/luna_host.o $(LUNA_OS_OBJ)
 ifneq (,$(filter src/lunaria_windows.c,$(LUNA_OS_SRC)))
 WINDOWS_STUBS = ANDROID LOG OPENSLES MEDIANDK
 WINDOWS_STUB_OBJECTS = $(addprefix $(BUILD_DIR)/stub_,$(addsuffix .o,$(WINDOWS_STUBS)))
@@ -945,6 +941,7 @@ $(HOST_EXPORT): Makefile scripts/windows-exports.py $(LUNARIA_OBJECTS) $(HOST_DL
 	python3 scripts/windows-exports.py "$(HOST_NM)" "$@" $(LUNARIA_OBJECTS) $(HOST_DL_LIBS) $(HOST_JVM_LIB) $(WINDOWS_STUB_OBJECTS)
 	printf '  %s\n' luna_binary128_from_string luna_binary128_from_wstring >> "$@"
 	printf '  %s\n' luna_java_file_normalize luna_java_file_resolve >> "$@"
+	printf '  %s\n' luna_uc_language_tag >> "$@"
 	printf '  %s\n' arm_lock_acquire arm_lock_release arm_lock_held arm_lock_unlock_all \
 	    arm_lock_relock arm_lock_yield arm_lock_waiters arm_lock_held_ns arm_lock_wait_ns \
 	    arm_lock_max_wait_ns arm_lock_max_hold_ns arm_lock_tag arm_lock_tag_take_ns \
@@ -1068,11 +1065,11 @@ $(BUILD_DIR)/test_dex_reader: test/dex_reader_test.c src/dvm/dex.c src/dvm/dvm.h
 	$(CC) -std=c11 -D_GNU_SOURCE -O2 -g -Wall -Wextra -Isrc $(DVM_TEST_SAN) \
 	    test/dex_reader_test.c src/dvm/dex.c -o $@
 
-test/test_dvm: test/declared_click_tests.h test/locale_iso_tests.h test/sonic_apk_probe.h test/short_buffer_tests.h test/int_animator_tests.h test/class_initialization_tests.h test/runtime_shutdown_tests.h test/vector_fixture.h test/dvm_test.c test/dvm_host_fixture.c src/jvm/packages.c $(DVM_SRC) $(DVM_HDR) $(LUNA_OS_OBJ) $(LUNA_FNM_OBJ) $(BUILD_DIR)/luna_input.o $(BUILD_DIR)/luna_overlay.o $(BUILD_DIR)/luna_boot.o $(RUST_RUNTIME)
+test/test_dvm: test/declared_click_tests.h test/locale_iso_tests.h test/sonic_apk_probe.h test/short_buffer_tests.h test/int_animator_tests.h test/class_initialization_tests.h test/runtime_shutdown_tests.h test/vector_fixture.h test/dvm_test.c test/dvm_host_fixture.c src/jvm/packages.c $(DVM_SRC) $(DVM_HDR) $(LUNA_OS_OBJ) $(BUILD_DIR)/luna_input.o $(BUILD_DIR)/luna_overlay.o $(BUILD_DIR)/luna_boot.o $(RUST_RUNTIME)
 	$(CC) -std=c11 -g -O1 -Wall -Wextra -Wno-unused-parameter -D_GNU_SOURCE -Isrc \
 	    $(CPPFLAGS) $(HOST_TEST_RPATH) \
 	    $(DVM_TEST_SAN) \
-	    test/dvm_test.c test/dvm_host_fixture.c src/jvm/packages.c $(DVM_SRC:src/dvm/dvm_jni.c=) $(LUNA_OS_OBJ) $(LUNA_FNM_OBJ) $(BUILD_DIR)/luna_input.o $(BUILD_DIR)/luna_overlay.o $(BUILD_DIR)/luna_boot.o \
+	    test/dvm_test.c test/dvm_host_fixture.c src/jvm/packages.c $(DVM_SRC:src/dvm/dvm_jni.c=) $(LUNA_OS_OBJ) $(BUILD_DIR)/luna_input.o $(BUILD_DIR)/luna_overlay.o $(BUILD_DIR)/luna_boot.o \
 	    $(RUST_RUNTIME) $(RUST_LIBS) \
 	    -lm $(HOST_WINDOW_LIBS) $(HOST_AUDIO_LIBS) $(HOST_CRYPTO_LIBS) $(HOST_CHARSET_LIBS) $(HOST_Z_LIBS) $(HOST_SYSTEM_DL_LIBS) $(HOST_GL_LIBS) -o $@
 
@@ -2714,11 +2711,8 @@ deadline-heap-test: test/test_deadline_heap
 test/test_deadline_heap: test/deadline_heap_test.c src/lunaria_os.h
 	$(CC) -std=c11 -D_GNU_SOURCE -O2 -Wall -Wextra -Werror -Isrc $< -o $@
 
-HOST_PATTERN_TEST = $(BUILD_DIR)/test_host_pattern$(HOST_TEST_EXE_SUFFIX)
-$(HOST_PATTERN_TEST): test/host_pattern_test.c src/lunaria_os.h $(LUNA_FNM_OBJ) | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -D_GNU_SOURCE $< $(LUNA_FNM_OBJ) src/luna_unicode.c $(HOST_CHARSET_LIBS) -o $@
-host-pattern-test: $(HOST_PATTERN_TEST)
-	$(HOST_PATTERN_TEST)
+host-pattern-test:
+	MAKEFLAGS= cargo test --locked --lib $(if $(RUST_TARGET),--target $(RUST_TARGET)) luna_fnmatch
 .PHONY: host-pattern-test
 
 $(BUILD_DIR)/apk.o: src/apk.c src/luna_boot.h src/lunaria_os.h src/dvm/dvm_lib.h | $(BUILD_DIR)

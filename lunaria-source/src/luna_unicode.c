@@ -21,6 +21,50 @@
 #include "unicode/numeric_data.h"
 #include "unicode/bidi_data.h"
 #define COUNT(a) (sizeof(a)/sizeof((a)[0]))
+
+extern int luna_fnmatch_with_unicode(const char *, const char *, int,
+                                     int32_t (*fold)(int32_t), bool (*has_class)(int32_t, int));
+
+static int32_t fnmatch_fold(int32_t cp)
+{
+  int32_t upper = luna_uc_upper(cp);
+  return upper == cp ? luna_uc_lower(cp) : upper;
+}
+
+static bool fnmatch_class(int32_t cp, int category)
+{
+  enum { ALNUM, ALPHA, BLANK, CNTRL, DIGIT, GRAPH, LOWER, PRINT, PUNCT, SPACE, UPPER, XDIGIT };
+  if (cp < 0 || category < ALNUM || category > XDIGIT) return false;
+  if (cp < 0x80) {
+    if (category == BLANK) return cp == ' ' || cp == '\t';
+    static int (*const ascii[])(int) = {
+      isalnum, isalpha, NULL, iscntrl, isdigit, isgraph, islower, isprint,
+      ispunct, isspace, isupper, isxdigit,
+    };
+    return ascii[category](cp) != 0;
+  }
+  switch (category) {
+    case ALNUM: return luna_uc_property(cp, LUNA_UC_ALNUM);
+    case ALPHA: return luna_uc_property(cp, LUNA_UC_ALPHABETIC);
+    case BLANK: return luna_uc_blank(cp);
+    case CNTRL: return luna_uc_control(cp);
+    case DIGIT: return luna_uc_digit(cp);
+    case GRAPH: return luna_uc_graph(cp);
+    case LOWER: return luna_uc_property(cp, LUNA_UC_LOWERCASE);
+    case PRINT: return luna_uc_print(cp);
+    case PUNCT: return luna_uc_punct(cp);
+    case SPACE: return luna_uc_space(cp);
+    case UPPER: return luna_uc_property(cp, LUNA_UC_UPPERCASE);
+    case XDIGIT: return luna_uc_xdigit(cp);
+  }
+  return false;
+}
+
+int luna_fnmatch(const char *pattern, const char *text, int flags)
+{
+  return luna_fnmatch_with_unicode(pattern, text, flags, fnmatch_fold, fnmatch_class);
+}
+
 int luna_uc_directionality(int32_t cp)
 {
   if (cp < 0 || cp > 0x10ffff) return -1;
@@ -115,178 +159,6 @@ int32_t luna_uc_title(int32_t cp)
       return (int32_t)uc_title_cases[lo].title;
   }
   return luna_uc_upper(cp);
-}
-
-struct uc_subtag {
-  const char *text;
-  size_t size;
-  bool alpha, numeric, alnum;
-};
-
-static unsigned char tag_lower(unsigned char c)
-{
-  return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
-}
-
-static struct uc_subtag tag_scan(const char *text)
-{
-  struct uc_subtag sub = { .text = text, .alpha = true, .numeric = true, .alnum = true };
-  for (const char *p = text; *p && *p != '-'; ++p) {
-    unsigned char c = tag_lower((unsigned char)*p);
-    const bool alpha = c >= 'a' && c <= 'z';
-    const bool numeric = c >= '0' && c <= '9';
-    sub.alpha &= alpha;
-    sub.numeric &= numeric;
-    sub.alnum &= alpha || numeric;
-    ++sub.size;
-  }
-  return sub;
-}
-
-static struct uc_subtag tag_next(struct uc_subtag sub)
-{
-  const char *end = sub.text + sub.size;
-  return tag_scan(*end == '-' ? end + 1 : end);
-}
-
-static size_t tag_write(char *dest, size_t pos, struct uc_subtag sub, bool upper,
-                        bool title)
-{
-  if (pos) dest[pos++] = '-';
-  for (size_t i = 0; i < sub.size; ++i) {
-    const unsigned char c = tag_lower((unsigned char)sub.text[i]);
-    dest[pos++] = (upper || (title && i == 0)) && c >= 'a' && c <= 'z'
-                  ? (char)(c - ('a' - 'A')) : (char)c;
-  }
-  return pos;
-}
-
-static const char *const tag_keys = "0123456789abcdefghijklmnopqrstuvwxyz";
-
-char *luna_uc_language_tag(const char *tag, size_t *error)
-{
-  /* Legacy BCP 47 tags and the fallbacks Android ICU uses for the ones
-   * without a replacement. Try the longest legacy tag first. */
-  static const struct { const char *tag, *preferred; } legacy[] = {
-    {"zh-min-nan", "nan"}, {"art-lojban", "jbo"}, {"cel-gaulish", "xtg"},
-    {"en-gb-oed", "en-GB-x-oed"}, {"i-ami", "ami"}, {"i-bnn", "bnn"},
-    {"i-default", "en-x-i-default"}, {"i-enochian", "und-x-i-enochian"},
-    {"i-hak", "hak"}, {"i-klingon", "tlh"}, {"i-lux", "lb"},
-    {"i-mingo", "see-x-i-mingo"}, {"i-navajo", "nv"}, {"i-pwn", "pwn"},
-    {"i-tao", "tao"}, {"i-tay", "tay"}, {"i-tsu", "tsu"}, {"no-bok", "nb"},
-    {"no-nyn", "nn"}, {"sgn-be-fr", "sfb"}, {"sgn-be-nl", "vgt"},
-    {"sgn-ch-de", "sgg"}, {"zh-guoyu", "cmn"}, {"zh-hakka", "hak"},
-    {"zh-min", "nan-x-zh-min"}, {"zh-xiang", "hsn"},
-  };
-  *error = SIZE_MAX;
-  if (!*tag) return strdup("und");
-  const size_t len = strlen(tag);
-  if (len > SIZE_MAX - 16) return NULL;
-  char *canonical = malloc(len + 16);
-  if (!canonical) return NULL;
-  const char *input = tag;
-  char *expanded = NULL;
-  for (size_t i = 0; i < COUNT(legacy); ++i) {
-    const size_t n = strlen(legacy[i].tag);
-    if (len < n || (tag[n] && tag[n] != '-') ||
-        strncasecmp(tag, legacy[i].tag, n)) continue;
-    expanded = malloc(len + 16);
-    if (!expanded) { free(canonical); return NULL; }
-    snprintf(expanded, len + 16, "%s%s", legacy[i].preferred, tag + n);
-    input = expanded;
-    break;
-  }
-  const char *end = input + strlen(input);
-  struct uc_subtag sub = tag_scan(input);
-  struct uc_subtag extensions[36] = {{0}}, private_use = {0};
-  size_t pos = 0;
-  if (sub.alpha && sub.size >= 2 && sub.size <= 8) {
-    struct uc_subtag language = sub;
-    sub = tag_next(sub);
-    if (language.size <= 3) {
-      for (unsigned i = 0; i < 3 && sub.alpha && sub.size == 3; ++i) {
-        if (!i) language = sub;
-        sub = tag_next(sub);
-      }
-    }
-    if (language.size == 2) {
-      if (!strncasecmp(language.text, "iw", 2)) language.text = "he";
-      else if (!strncasecmp(language.text, "in", 2)) language.text = "id";
-      else if (!strncasecmp(language.text, "ji", 2)) language.text = "yi";
-    }
-    pos = tag_write(canonical, pos, language, false, false);
-    if (sub.alpha && sub.size == 4) {
-      pos = tag_write(canonical, pos, sub, false, true);
-      sub = tag_next(sub);
-    }
-    if ((sub.alpha && sub.size == 2) || (sub.numeric && sub.size == 3)) {
-      pos = tag_write(canonical, pos, sub, true, false);
-      sub = tag_next(sub);
-    }
-    const size_t variants = pos;
-    while (sub.alnum && sub.size <= 8 &&
-           (sub.size >= 5 || (sub.size == 4 && sub.text[0] >= '0' && sub.text[0] <= '9'))) {
-      bool duplicate = false;
-      for (size_t at = variants; at < pos;) {
-        size_t next = at + 1;
-        while (next < pos && canonical[next] != '-') ++next;
-        if (next - at - 1 == sub.size &&
-            !strncasecmp(canonical + at + 1, sub.text, sub.size)) {
-          duplicate = true;
-          break;
-        }
-        at = next;
-      }
-      if (!duplicate) pos = tag_write(canonical, pos, sub, false, false);
-      sub = tag_next(sub);
-    }
-    while (sub.size == 1 && sub.alnum && tag_lower((unsigned char)*sub.text) != 'x') {
-      const char *start = sub.text;
-      size_t index = (size_t)(strchr(tag_keys, tag_lower((unsigned char)*start)) - tag_keys);
-      sub = tag_next(sub);
-      if (sub.size < 2 || sub.size > 8 || !sub.alnum) {
-        sub.text = start;
-        goto invalid;
-      }
-      const char *finish;
-      do {
-        finish = sub.text + sub.size;
-        sub = tag_next(sub);
-      } while (sub.size >= 2 && sub.size <= 8 && sub.alnum);
-      if (!extensions[index].size)
-        extensions[index] = (struct uc_subtag){.text = start, .size = (size_t)(finish - start)};
-    }
-  }
-  if (sub.size == 1 && tag_lower((unsigned char)*sub.text) == 'x') {
-    const char *start = sub.text;
-    sub = tag_next(sub);
-    if (!sub.size || sub.size > 8 || !sub.alnum) {
-      sub.text = start;
-      goto invalid;
-    }
-    const char *finish;
-    do {
-      finish = sub.text + sub.size;
-      sub = tag_next(sub);
-    } while (sub.size && sub.size <= 8 && sub.alnum);
-    private_use = (struct uc_subtag){.text = start, .size = (size_t)(finish - start)};
-  }
-  if (sub.text != end || end[-1] == '-') goto invalid;
-  for (size_t i = 0; i < COUNT(extensions); ++i)
-    if (extensions[i].size) pos = tag_write(canonical, pos, extensions[i], false, false);
-  if (private_use.size) {
-    if (pos == 3 && !memcmp(canonical, "und", 3)) pos = 0;
-    pos = tag_write(canonical, pos, private_use, false, false);
-  }
-  canonical[pos] = 0;
-  free(expanded);
-  return canonical;
-
-invalid:
-  *error = expanded ? 0 : (size_t)(sub.text - input);
-  free(expanded);
-  free(canonical);
-  return NULL;
 }
 
 bool luna_uc_property(int32_t cp, int p)

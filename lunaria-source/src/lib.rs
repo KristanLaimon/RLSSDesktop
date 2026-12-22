@@ -12,6 +12,8 @@ mod host_errno;
 mod luna_aaudio;
 mod luna_epic_browser;
 pub use luna_epic_browser::valid_return;
+mod luna_fnmatch;
 mod luna_java_path;
+mod luna_language_tag;
 mod luna_rlimit;
 mod luna_window_fit;

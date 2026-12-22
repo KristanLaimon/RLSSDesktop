@@ -26,53 +26,6 @@ static char temp_root[4096];
 static long temp_owner;
 static int temp_registered;
 
-char *luna_java_file_normalize(const char *path)
-{
-  if(!path) {
-    errno=EINVAL;
-    return NULL;
-  }
-  size_t n=strlen(path),used=0;
-  char *out=malloc(n+1);
-  if(!out)return NULL;
-  for(size_t i=0; i<n; ++i)
-    if(path[i]!='/' || !used || out[used-1]!='/')out[used++]=path[i];
-  if(used>1 && out[used-1]=='/')--used;
-  out[used]=0;
-  return out;
-}
-
-char *luna_java_file_resolve(const char *parent,const char *child)
-{
-  if(!child) {
-    errno=EINVAL;
-    return NULL;
-  }
-  if(!parent)return luna_java_file_normalize(child);
-  char *p=luna_java_file_normalize(*parent ? parent : "/");
-  char *c=luna_java_file_normalize(child);
-  if(!p || !c) {
-    free(p);
-    free(c);
-    return NULL;
-  }
-  size_t pn=strlen(p),cn=strlen(c);
-  if(pn>SIZE_MAX-cn-2) {
-    free(p);
-    free(c);
-    errno=ENOMEM;
-    return NULL;
-  }
-  char *out=malloc(pn+cn+2);
-  if(out) {
-    const char *tail=c[0]=='/' ? c+1 : c;
-    snprintf(out,pn+cn+2,"%s%s%s",p,*tail && p[pn-1]!='/' ? "/" : "",tail);
-  }
-  free(p);
-  free(c);
-  return out;
-}
-
 /* Never follow a link out of our private namespace. Only this process's
  * mkdtemp directory is visited, never a glob of other Lunaria executions. */
 static void temp_remove(const char *path)

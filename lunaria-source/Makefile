@@ -696,11 +696,14 @@ RUST_LIBS = -lkernel32 -lntdll -luserenv -lws2_32 -ldbghelp
 HOST_OS_TEST_RUST = $(RUST_RUNTIME)
 else ifeq ($(LUNA_OS_NAME),Darwin)
 RUST_LIBS = -lSystem -lresolv
+# libjvm resolves Java pathname functions from the executable at load time.
+RUST_EXPORTS = -Wl,-u,_luna_java_file_normalize,-u,_luna_java_file_resolve
 else
 ifneq (,$(filter -m32,$(CFLAGS) $(LDFLAGS)))
 RUST_TARGET ?= i686-unknown-linux-gnu
 endif
 RUST_LIBS = -ldl -lpthread -lm -lrt -lutil
+RUST_EXPORTS = -Wl,-u,luna_java_file_normalize,-u,luna_java_file_resolve
 endif
 RUST_RUNTIME = target/$(if $(RUST_TARGET),$(RUST_TARGET)/)release/liblunaria.a
 $(RUST_RUNTIME): Cargo.toml Cargo.lock $(RUST_SOURCES)
@@ -747,13 +750,6 @@ opensles-queue-test: lunaria test/libslqueuetest.so
 $(BUILD_DIR)/linker64.o: | $(BUILD_DIR)
 $(BUILD_DIR)/linker64.o: src/linker64.c src/linker64.h
 	$(CC) -std=c11 $(OPTFLAGS) -fPIC $(CPPFLAGS) -D_GNU_SOURCE -c src/linker64.c -o $@
-
-# arm.o: code common to the ARM32 and ARM64 execution paths, C11.  Currently
-# the ARM execution lock; anything else neither path owns alone belongs here
-# rather than in a file of its own.
-$(BUILD_DIR)/arm.o: | $(BUILD_DIR)
-$(BUILD_DIR)/arm.o: src/arm.c src/arm.h src/lunaria_os.h
-	$(CC) $(CFLAGS) $(CPPFLAGS) -D_GNU_SOURCE -c src/arm.c -o $@
 
 # Standalone C11 check of the table read by concurrent JIT translators.
 .PHONY: guest-rx-test
@@ -910,7 +906,7 @@ symlink-file-test: test/symlink_file_test.c src/lunaria_file.c src/lunaria_file.
 
 $(ARM_EXEC_OBJ): src/lunaria_file.h src/lib/inc/log_assert.h src/luna_windows_socket_options.h src/luna_astc.h src/luna_astc_upload.h src/luna_rlimit.h src/luna_gamepad.h
 
-LUNARIA_OBJECTS = $(BUILD_DIR)/apk.o $(BUILD_DIR)/loader.o $(ARM_EXEC_OBJ) $(BUILD_DIR)/luna_vulkan.o $(BUILD_DIR)/luna_media_codec.o $(BUILD_DIR)/luna_qfkey.o $(BUILD_DIR)/linker64.o $(BUILD_DIR)/arm.o $(BUILD_DIR)/stb_vorbis.o $(BUILD_DIR)/luna_host.o $(LUNA_OS_OBJ) $(LUNA_FNM_OBJ)
+LUNARIA_OBJECTS = $(BUILD_DIR)/apk.o $(BUILD_DIR)/loader.o $(ARM_EXEC_OBJ) $(BUILD_DIR)/luna_vulkan.o $(BUILD_DIR)/luna_media_codec.o $(BUILD_DIR)/luna_qfkey.o $(BUILD_DIR)/linker64.o $(BUILD_DIR)/stb_vorbis.o $(BUILD_DIR)/luna_host.o $(LUNA_OS_OBJ) $(LUNA_FNM_OBJ)
 ifneq (,$(filter src/lunaria_windows.c,$(LUNA_OS_SRC)))
 WINDOWS_STUBS = ANDROID LOG OPENSLES MEDIANDK
 WINDOWS_STUB_OBJECTS = $(addprefix $(BUILD_DIR)/stub_,$(addsuffix .o,$(WINDOWS_STUBS)))
@@ -948,6 +944,11 @@ HOST_JVM_LIB = $(WINDOWS_JVM_OBJS) $(WINDOWS_JVM_UI)
 $(HOST_EXPORT): Makefile scripts/windows-exports.py $(LUNARIA_OBJECTS) $(HOST_DL_LIBS) $(HOST_JVM_LIB) $(WINDOWS_STUB_OBJECTS)
 	python3 scripts/windows-exports.py "$(HOST_NM)" "$@" $(LUNARIA_OBJECTS) $(HOST_DL_LIBS) $(HOST_JVM_LIB) $(WINDOWS_STUB_OBJECTS)
 	printf '  %s\n' luna_binary128_from_string luna_binary128_from_wstring >> "$@"
+	printf '  %s\n' luna_java_file_normalize luna_java_file_resolve >> "$@"
+	printf '  %s\n' arm_lock_acquire arm_lock_release arm_lock_held arm_lock_unlock_all \
+	    arm_lock_relock arm_lock_yield arm_lock_waiters arm_lock_held_ns arm_lock_wait_ns \
+	    arm_lock_max_wait_ns arm_lock_max_hold_ns arm_lock_tag arm_lock_tag_take_ns \
+	    arm_parallel_engines arm_set_parallel_engines guest_stack_build >> "$@"
 $(LUNARIA_BIN): $(HOST_EXPORT) $(HOST_DL_LIBS) $(HOST_JVM_LIB) $(WINDOWS_STUB_OBJECTS)
 endif
 
@@ -959,7 +960,7 @@ $(LUNARIA_BIN): $(LUNARIA_OBJECTS) $(RUST_RUNTIME) $(ASTC_OBJECT) $(ASTC_LIB) $(
 	    $(DYNARMIC_LIBS) $(ASTC_OBJECT) $(ASTC_LIB) \
 	    $(WINDOWS_STUB_OBJECTS) \
 	    $(HOST_DL_LIBS) -lpthread $(HOST_JVM_LIB) \
-	    $(RUST_RUNTIME) $(RUST_LIBS) \
+	    $(RUST_EXPORTS) $(RUST_RUNTIME) $(RUST_LIBS) \
 	    $(HOST_WINDOW_LIBS) $(HOST_GL_LIBS) $(HOST_Z_LIBS) $(HOST_CRYPTO_LIBS) $(HOST_CHARSET_LIBS) \
 	    $(HOST_AUDIO_LIBS) $(HOST_NATIVE_LIBS) -o $@
 
@@ -1067,11 +1068,12 @@ $(BUILD_DIR)/test_dex_reader: test/dex_reader_test.c src/dvm/dex.c src/dvm/dvm.h
 	$(CC) -std=c11 -D_GNU_SOURCE -O2 -g -Wall -Wextra -Isrc $(DVM_TEST_SAN) \
 	    test/dex_reader_test.c src/dvm/dex.c -o $@
 
-test/test_dvm: test/declared_click_tests.h test/locale_iso_tests.h test/sonic_apk_probe.h test/short_buffer_tests.h test/int_animator_tests.h test/class_initialization_tests.h test/runtime_shutdown_tests.h test/vector_fixture.h test/dvm_test.c test/dvm_host_fixture.c src/jvm/packages.c $(DVM_SRC) $(DVM_HDR) $(LUNA_OS_OBJ) $(LUNA_FNM_OBJ) $(BUILD_DIR)/luna_input.o $(BUILD_DIR)/luna_overlay.o $(BUILD_DIR)/luna_boot.o
+test/test_dvm: test/declared_click_tests.h test/locale_iso_tests.h test/sonic_apk_probe.h test/short_buffer_tests.h test/int_animator_tests.h test/class_initialization_tests.h test/runtime_shutdown_tests.h test/vector_fixture.h test/dvm_test.c test/dvm_host_fixture.c src/jvm/packages.c $(DVM_SRC) $(DVM_HDR) $(LUNA_OS_OBJ) $(LUNA_FNM_OBJ) $(BUILD_DIR)/luna_input.o $(BUILD_DIR)/luna_overlay.o $(BUILD_DIR)/luna_boot.o $(RUST_RUNTIME)
 	$(CC) -std=c11 -g -O1 -Wall -Wextra -Wno-unused-parameter -D_GNU_SOURCE -Isrc \
 	    $(CPPFLAGS) $(HOST_TEST_RPATH) \
 	    $(DVM_TEST_SAN) \
 	    test/dvm_test.c test/dvm_host_fixture.c src/jvm/packages.c $(DVM_SRC:src/dvm/dvm_jni.c=) $(LUNA_OS_OBJ) $(LUNA_FNM_OBJ) $(BUILD_DIR)/luna_input.o $(BUILD_DIR)/luna_overlay.o $(BUILD_DIR)/luna_boot.o \
+	    $(RUST_RUNTIME) $(RUST_LIBS) \
 	    -lm $(HOST_WINDOW_LIBS) $(HOST_AUDIO_LIBS) $(HOST_CRYPTO_LIBS) $(HOST_CHARSET_LIBS) $(HOST_Z_LIBS) $(HOST_SYSTEM_DL_LIBS) $(HOST_GL_LIBS) -o $@
 
 .PHONY: runtime-shutdown-test
@@ -2592,9 +2594,10 @@ session-test: lunaria test/libsession64.so test/libsession32.so
 	    ./lunaria $$so > "$$log" 2>&1 || rc=$$?; test $$rc -le 1; \
 	    grep 'RESULT PASS' "$$log"; ! grep 'FAIL:' "$$log"; done
 .PHONY: session-test
-test/test_motion_event: test/motion_event_test.c test/dvm_host_fixture.c runtime/libjvm.so $(LUNA_OS_OBJ)
+test/test_motion_event: test/motion_event_test.c test/dvm_host_fixture.c runtime/libjvm.so $(LUNA_OS_OBJ) $(RUST_RUNTIME)
 	$(CC) -std=c11 -g -O1 -D_GNU_SOURCE $(CPPFLAGS) -Isrc $(HOST_EXPORT) \
 	    test/motion_event_test.c test/dvm_host_fixture.c runtime/libjvm.so $(LUNA_OS_OBJ) \
+	    $(RUST_EXPORTS) $(RUST_RUNTIME) $(RUST_LIBS) \
 	    -Wl,-rpath,'$$ORIGIN/../runtime' $(HOST_WINDOW_LIBS) $(HOST_AUDIO_LIBS) $(HOST_SYSTEM_DL_LIBS) -o $@
 test/abi_pkg/classes2.dex: test/dvm_test.dex
 	@mkdir -p test/abi_pkg
@@ -2628,10 +2631,10 @@ HOST_MEMORY_TEST = $(BUILD_DIR)/test_host_memory$(HOST_TEST_EXE_SUFFIX)
 ifneq (,$(filter src/lunaria_windows.c,$(LUNA_OS_SRC)))
 HOST_OS_TEST_LIBS = $(HOST_OS_TEST_RUST) $(RUST_LIBS) $(HOST_NATIVE_LIBS)
 endif
-$(HOST_MEMORY_TEST): test/host_memory_test.c src/lunaria_os.h src/arm.h $(LUNA_OS_OBJ) $(BUILD_DIR)/arm.o
-	$(CC) $(CFLAGS) $(CPPFLAGS) -D_GNU_SOURCE test/host_memory_test.c $(LUNA_OS_OBJ) $(BUILD_DIR)/arm.o \
+$(HOST_MEMORY_TEST): test/host_memory_test.c src/lunaria_os.h src/arm.h $(LUNA_OS_OBJ) $(RUST_RUNTIME)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -D_GNU_SOURCE test/host_memory_test.c $(LUNA_OS_OBJ) \
 	    $(HOST_WINDOW_LIBS) $(HOST_AUDIO_LIBS) $(HOST_SYSTEM_DL_LIBS) \
-	    $(HOST_CHARSET_LIBS) $(HOST_OS_TEST_LIBS) -lpthread -o $@
+	    $(HOST_CHARSET_LIBS) $(RUST_RUNTIME) $(RUST_LIBS) $(HOST_NATIVE_LIBS) -lpthread -o $@
 host-memory-test: $(HOST_MEMORY_TEST)
 	$(HOST_MEMORY_TEST)
 .PHONY: host-memory-test

@@ -45,6 +45,8 @@ The local portable payload supplied the baseline executable and the runtime file
 
 The baseline executable had SHA-256 `AA6444B80562F20379F6E7C97A6C35BDD4146F081CEFA70DDCDADD6CCC2F6140`. Each row is a single startup sample. The first swaps contained clears and zero draws. Time to menu and gameplay performance remain unmeasured.
 
+The next Windows x64 build (Lunaria `1a0e365`) reached its first swap in 34.475 s cold and 32.011 s cached with the same APK, runtime files, 1024 × 576 output and ANGLE D3D11 renderer. The cached run logged a package cache hit. CPU time five seconds after first swap was 37.75 s cold and 36.28 s cached. Peak working set was 1,510,354,944 and 1,398,362,112 bytes respectively. These are single startup samples from a later session.
+
 ## Lunaria runtime
 
 Paths in this section are relative to [lunaria-source/src](lunaria-source/src). Some modules share `arm_exec.cpp`; track those by behavior so each can be verified independently.
@@ -53,8 +55,9 @@ Paths in this section are relative to [lunaria-source/src](lunaria-source/src). 
 
 - [x] [Guest resource limit defaults](lunaria-source/src/luna_rlimit.rs) in `b49ce93` / `0dddba9`. The C++ ABI test passed for stack, file descriptors, address space on A32/A64 and the fallback limit.
 - [x] [AArch64 binary128 string conversion](lunaria-source/src/binary128.rs) in Lunaria `ea5ebae`. The Windows C ABI comparison matched the previous parser's bits and end offsets for 50,000 narrow and 1,000 wide inputs. Rust tests cover ties-to-even, subnormals, overflow, and special values.
+- [x] [ARM execution lock](lunaria-source/src/arm_lock.rs) and [ARM32/ARM64 initial stack](lunaria-source/src/guest_stack.rs) in Lunaria `1a0e365`. The port removes `arm.c`. Rust tests cover FIFO handoff, recursive unlock and relock, both stack widths, and failure atomicity. The Windows C ABI fixtures passed 120,000 recursive acquisitions on eight host threads with statistics enabled and matched the previous stack builder in 51,846 cases.
 
-- [ ] **CPU execution and JIT integration** — `arm_exec.cpp`, `arm.c`, `arm.h`, `binary128.h`. Port CPU state and callbacks, memory mapping and fastmem, translated-code caching, floating-point and atomic behavior, and existing A32/A64 execution paths. Track the Dynarmic replacement separately below.
+- [ ] **CPU execution and JIT integration** — `arm_exec.cpp`, `arm.h`, `binary128.h`. Port CPU state and callbacks, memory mapping and fastmem, translated-code caching, floating-point and atomic behavior, and existing A32/A64 execution paths. Track the Dynarmic replacement separately below.
 - [ ] **Guest kernel services and scheduling** — `arm_exec.cpp`, `svc_ids.h`, `luna_host.c`, `luna_rlimit.h`. Port syscall dispatch, thread/futex scheduling, timing and wakeups, process and signal semantics, file descriptors, polling, resource limits, entropy, and socket behavior. Compare guest ABI tests and frame pacing.
 - [ ] **APK and native loader** — `apk.c`, `loader.c`, `linker64.*`, `linker/`, `jvm/packages.c`. Preserve package cache reuse, ELF32/ELF64 loading, relocations, symbol lookup, and the native library search order.
 - [ ] **Guest ABI libraries and shims** — `lib/guest.c`, `lib/libc*`, `lib/pthread.c`, `lib/stub.c`, `lib/inc/`. Preserve Android/NDK calling conventions, exported symbols, data layouts, varargs, and guest-visible behavior for libc, threading, logging, Android, graphics, math, compression, and media. Include rebuilding the project's ARM64 `liblunaria_guest.so` from Rust and testing it with the bundled platform libraries.
@@ -67,6 +70,7 @@ Paths in this section are relative to [lunaria-source/src](lunaria-source/src). 
 - [ ] **Java and Android framework services** — the remaining `dvm/` modules and implementation headers. Cover app lifecycle and UI, account and package APIs, Parcel, collections, streams and NIO, text and XML, SQLite, and HTTP/networking. Preserve package verification, TLS/certificate handling, and cryptographic behavior through established libraries.
 - [ ] **Localization and file matching** — `luna_unicode.*`, `unicode/`, `dvm/calendar.c`, `dvm/charset.c`, `dvm/regex.c`, `lib/musl/fnmatch.c`, and the locale/calendar tables in `dvm/`. Preserve generated data, locale/time zone behavior, charset streaming, and matching semantics.
 - [x] [Windows epoll watch list and readiness](lunaria-source/src/lunaria_windows_poll.rs) in Lunaria `ea5ebae`. The host fixture covers edge triggering, one-shot rearming, duplicated descriptions, bounded result buffers, and Winsock loopback. The C descriptor table still handles descriptor lookup, waits, and wakeups.
+- [x] [Windows socket-option translation](lunaria-source/src/luna_windows_socket_options.rs) and [Android Java pathname handling](lunaria-source/src/luna_java_path.rs) in Lunaria `1a0e365`. The Windows fixture passed UDP reuse and multicast checks against Winsock through the Rust mapping. Java path normalization and resolution matched the previous C routines in 40,000 comparisons, including raw pathname bytes.
 - [ ] **Host system and files** — `lunaria_os.h`, `lunaria_file.*`, `lunaria_windows.c`, `lunaria_linux.c`, `lunaria_mac.c`, and Windows poll/socket headers. Start with Windows and track Linux/macOS parity. Cover file identity, long paths, rename retries, mapping, sockets, timing, and host event handling.
 - [ ] **Browser, IPC, and platform integrations** — migrate the Android browser caller, remaining `luna_epic_browser.h` declarations, `luna_process_ipc*`, `webview_cdp*`, `luna_google.h`, `lunaria_vpn*`, `dvm/dvm_vpn_windows.h`, and `luna_certs.c`. Verify browser sign-in and return, the WebView and IPC paths, certificate loading, and platform service behavior.
 
@@ -90,6 +94,8 @@ Paths in this section are relative to [lunaria-source/src](lunaria-source/src). 
 The subsequent Rust static library in `56c29e5` / `574352a` adds Windows synchronization, bcryptprimitives and userenv imports. The portable runtime still uses the native libraries below.
 
 The Windows x64 UCRT64 build with Lunaria `ea5ebae` retained both binary128 exports. Compared with the previously packaged runtime used in the startup smoke test, its only new direct DLL imports were the Windows system libraries `api-ms-win-core-synch-l1-2-0.dll`, `bcryptprimitives.dll`, and `userenv.dll`. The full Windows runtime suite passed, including temporary Epic protocol registration, delivery, cleanup and acknowledgement timeout. Linux and macOS builds remain to be verified.
+
+Lunaria `1a0e365` retained the ARM lock, initial stack and Java pathname exports on Windows x64. Its direct DLL import set matched the preceding Rust build. The Windows runtime suite and Clippy passed.
 
 The original and mixed runtimes have the same direct DLL names according to UCRT64 `objdump -p`. Both import SDL3, GLFW, EGL, GLESv2, DXGI, OpenSSL 4 (SSL and crypto), libz-1, libsystre, libstdc++, libgcc and libwinpthread in addition to Windows system APIs. The packaged GLESv2 also imports zlib1. The regex dependency chain runs from libsystre through libtre and libintl to libiconv. OpenH264 and the SSE4.1 ASTC DLL are loaded dynamically by [media](lunaria-source/src/dvm/dvm_media.c) and [ASTC](lunaria-source/src/luna_astc.cpp). Keep these in the payload during migration.
 

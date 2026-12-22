@@ -224,8 +224,7 @@ inline std::atomic<const char *> g_env_val[LUNARIA_ENV_CACHE_SLOTS];
 /* Set once per slot: 0 = not read yet, 1 = value stored. The environment does
  * not change after startup, so a slot is never refilled. */
 inline std::atomic<unsigned char> g_env_filled[LUNARIA_ENV_CACHE_SLOTS];
-/* Scope guard for the ARM execution lock (src/arm.c).  The lock itself is
- * common C; this is only the C++ convenience for holding it across a block. */
+/* Scope guard for the ARM execution lock in arm_lock.rs. */
 namespace {
 struct ArmLockGuard {
   ArmLockGuard()  {

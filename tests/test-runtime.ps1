@@ -67,7 +67,7 @@ try {
         $exe = Join-Path $output "$name.exe"
         if (Test-Path -LiteralPath "$source.cpp") {
             $testFlags = @()
-            if ($name -eq 'audio_clock') {
+            if ($name -in @('audio_clock', 'socket_options')) {
                 $testFlags += $rustLink
             }
             if ($name -eq 'gamepad' -and (Test-Path -LiteralPath "$sdl/bin/SDL3.dll")) {

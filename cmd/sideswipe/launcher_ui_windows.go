@@ -18,7 +18,7 @@ import (
 )
 
 // Increment the minor version for each program improvement.
-const launcherVersion = "v0.12.0-beta"
+const launcherVersion = "v0.14.0-beta"
 
 var (
 	menuBlue   = color.NRGBA{R: 42, G: 53, B: 88, A: 255}

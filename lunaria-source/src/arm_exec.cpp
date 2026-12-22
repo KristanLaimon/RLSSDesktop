@@ -18511,11 +18511,24 @@ static void view_size_load(int &w, int &h) {
   h = (int)(uint32_t)size;
 }
 
+static luna_window_aspect host_window_aspect() {
+  static const auto aspect = luna_parse_window_aspect(LUNARIA_ENV("LUNARIA_WINDOW_ASPECT_RATIO"));
+  return aspect;
+}
+
+static luna_window_fit fit_host_window(int width, int height) {
+  const auto aspect = host_window_aspect();
+  auto fit = luna_fit_window(width, height, aspect.width, aspect.height);
+  fit.width = std::max(1, fit.width);
+  fit.height = std::max(1, fit.height);
+  return fit;
+}
+
 extern "C" int arm_exec_take_view_resize(int *w, int *h) {
   if (!g_view_size_dirty.exchange(false, std::memory_order_acq_rel)) return 0;
   int desired_w, desired_h;
   view_size_load(desired_w, desired_h);
-  if (g_fixed_render_size) {
+  if (g_fixed_render_size || host_window_aspect().width) {
     if (w) *w = g_fb_w;
     if (h) *h = g_fb_h;
     return 1;
@@ -19424,9 +19437,13 @@ static bool native_window_resolution() {
 static bool g_native_window_size_dirty;
 static void notify_native_window_resized();
 
-static bool sideswipe_native_resolution() {
+static bool sideswipe_package() {
   const char *package = LUNARIA_ENV("ANDROID_PACKAGE_NAME");
-  return native_window_resolution() && package && luna_streq(package, "com.Psyonix.RL2D");
+  return package && luna_streq(package, "com.Psyonix.RL2D");
+}
+
+static bool sideswipe_native_resolution() {
+  return native_window_resolution() && sideswipe_package();
 }
 
 static void native_window_gl_extent(GLint x, GLint y, GLsizei &width, GLsizei &height) {
@@ -19896,8 +19913,11 @@ static void keymap_wheel_release_after(int code, int ms) {
   g_wheel_release_code = code;
   g_wheel_release_at = touch_now_ms() + ms;
 }
+static LunaKeyboardGamepad keyboard_gamepad;
+
 static void glfw_focus_cb(GLFWwindow *, int focused) {
   if (focused) return;
+  keyboard_gamepad.clear();
   pinch_finish();
   keymap_release();
   if (g_touch_state.count) touch_contact(0, 3, 0, 0);
@@ -19932,10 +19952,12 @@ static void glfw_key_cb(GLFWwindow *, int key, int scancode, int action, int mod
     return;
   }
   if (luna_overlay_host_key(key, action, mods)) {
+    keyboard_gamepad.clear();
     keymap_release();
     return;
   }
   if (luna_overlay_web_key(key, action, mods)) {
+    keyboard_gamepad.clear();
     keymap_release();
     return;
   }
@@ -19956,6 +19978,7 @@ static void glfw_key_cb(GLFWwindow *, int key, int scancode, int action, int mod
     keymap_release();
     return;
   }
+  if (sideswipe_package() && keyboard_gamepad.key(key, action)) return;
   if (action != GLFW_PRESS && action != GLFW_RELEASE) return;
   if (action == GLFW_PRESS && key == GLFW_KEY_F9) {
     luna_input_record_toggle();
@@ -20125,17 +20148,19 @@ static void poll_gamepad() {
   }();
   static int active = -1;
   static uint64_t next_poll;
+  static uint64_t next_device_scan;
   static LunaPadState previous;
   static std::array<int64_t, LunaPadState::right_trigger + 1> pressed{};
+  const bool keyboard_enabled = sideswipe_package();
   const uint64_t now = host_mono_ns();
   if (now < next_poll) return;
-#ifdef LUNARIA_SDL_GAMEPADS
-  if (active < 0) sdl_gamepads.refresh();
-  else sdl_gamepads.update();
-#endif
   GLFWgamepadstate raw{};
   const int before = active;
-  if (active < 0) {
+  if (active < 0 && now >= next_device_scan) {
+    next_device_scan = now + 500000000ull;
+#ifdef LUNARIA_SDL_GAMEPADS
+    sdl_gamepads.refresh();
+#endif
     // GLFW assigns its slots independently in the launcher scan and game processes.
     active = luna_find_gamepad(preferred, preferred < 0 || !preferred_guid.empty(), [&](int id) {
       if (!preferred_guid.empty()) {
@@ -20144,12 +20169,15 @@ static void poll_gamepad() {
       }
       return read_gamepad(id, raw);
     });
-  } else if (!read_gamepad(active, raw)) {
-    active = -1;
+  } else if (active >= 0) {
+#ifdef LUNARIA_SDL_GAMEPADS
+    sdl_gamepads.update();
+#endif
+    if (!read_gamepad(active, raw)) active = -1;
   }
-  next_poll = now + (active < 0 ? 500000000ull : 4000000ull);
+  next_poll = now + (keyboard_enabled || active >= 0 ? 4000000ull : 500000000ull);
+  dvm_set_gamepad(keyboard_enabled || active >= 0);
   if (active != before) {
-    dvm_set_gamepad(active >= 0);
     if (active >= 0) {
       const std::string name = gamepad_name(active);
       const std::string guid = gamepad_guid(active);
@@ -20173,11 +20201,16 @@ static void poll_gamepad() {
     selection_logged = true;
   }
   // Losing focus or unplugging releases held buttons and recenters sticks.
-  const LunaPadState pad = active >= 0 && glfwGetWindowAttrib(g_glfw, GLFW_FOCUSED) &&
-                           !luna_overlay_menu_showing()
+  const bool gameplay_focused = glfwGetWindowAttrib(g_glfw, GLFW_FOCUSED) && !luna_overlay_menu_showing();
+  auto pad = active >= 0 && gameplay_focused
       ? LunaPadState::read(mapping.apply(raw), previous.buttons[LunaPadState::left_trigger],
                          previous.buttons[LunaPadState::right_trigger])
       : LunaPadState{};
+  if (keyboard_enabled) {
+    if (!gameplay_focused || luna_ime_active() || luna_overlay_guest_keys_captured())
+      keyboard_gamepad.clear();
+    keyboard_gamepad.merge(pad);
+  }
   if (pad.buttons == previous.buttons && pad.axes == previous.axes) return;
   ArmLockGuard guard;
   if (g_ndk_input_pipe[0] < 0) return;
@@ -20190,7 +20223,7 @@ static void poll_gamepad() {
     return;
   }
   static bool input_logged;
-  if (!input_logged && active >= 0) {
+  if (!input_logged) {
     fprintf(stderr, "[gamepad] first input queued for Android\n");
     input_logged = true;
   }
@@ -20310,6 +20343,12 @@ static bool ensure_glfw_window() {
       window_h = (int)height;
     }
   }
+  const auto aspect = host_window_aspect();
+  if (aspect.width) {
+    const auto fit = fit_host_window(window_w, window_h);
+    window_w = fit.width;
+    window_h = fit.height;
+  }
   fprintf(stderr, "[arm_exec] creating GLFW window (%dx%d)...\n", window_w, window_h);
   if (!glfwInit()) {
     fprintf(stderr, "[arm_exec] glfwInit failed\n");
@@ -20322,13 +20361,17 @@ static bool ensure_glfw_window() {
   g_glfw = (GLFWwindow *)luna_launcher_take_window();
   if (g_glfw) {
     fprintf(stderr, "[arm_exec] reusing APK progress window\n");
-    if (fixed) glfwSetWindowSize(g_glfw, window_w, window_h);
+    if (fixed || aspect.width) glfwSetWindowSize(g_glfw, window_w, window_h);
   } else g_glfw = glfwCreateWindow(window_w, window_h, "Lunaria", nullptr, nullptr);
   /* Whoever created the window owns GLFW's event queue, and therefore the
    * clipboard selection round-trip (see arm_exec_clipboard_get). */
   g_glfw_thread = std::this_thread::get_id();
   if (!g_glfw) fprintf(stderr, "[arm_exec] glfwCreateWindow failed\n");
   else {
+    if (native_window_resolution() || aspect.width)
+      glfwSetWindowAttrib(g_glfw, GLFW_RESIZABLE, GLFW_TRUE);
+    if (aspect.width)
+      glfwSetWindowAspectRatio(g_glfw, aspect.width, aspect.height);
     int fbw = 0, fbh = 0;
     glfwGetFramebufferSize(g_glfw, &fbw, &fbh);
     if (!fixed && fbw > 0 && fbh > 0 && (fbw != g_fb_w || fbh != g_fb_h)) {
@@ -20346,7 +20389,6 @@ static bool ensure_glfw_window() {
         arm_exec_toggle_fullscreen();
     }
     window_take_app_identity(g_glfw);
-    if (native_window_resolution()) glfwSetWindowAttrib(g_glfw, GLFW_RESIZABLE, GLFW_TRUE);
     glfwSetFramebufferSizeCallback(g_glfw, glfw_fb_size_cb);
     glfwSetMouseButtonCallback(g_glfw, glfw_mouse_button_cb);
     glfwSetCursorPosCallback(g_glfw, glfw_cursor_pos_cb);
@@ -21183,7 +21225,8 @@ static EGLSurface create_host_window_surface(EGLConfig config, const std::vector
     }
     g_fixed_render_size = false;
     fprintf(stderr, "[egl] fixed rendering unavailable; matching the window to the render size\n");
-    glfwSetWindowSize(g_glfw, g_fb_w, g_fb_h);
+    const auto fit = fit_host_window(g_fb_w, g_fb_h);
+    glfwSetWindowSize(g_glfw, fit.width, fit.height);
   }
 #endif
   return eglCreateWindowSurface(g_egl_dpy, config, window, attrs.empty() ? nullptr : attrs.data());
@@ -41304,8 +41347,9 @@ __attribute__((noinline)) static void dispatch_svc_general(ArmExecCtx &ctx, uint
        * are inside the va_list x3 points at, not in x3/x4.  Read them
        * the way the JNI marshaller does rather than guessing a slot. */
       const int jni_variant = (int)svc_no - 61; /* 0 Method, 1 MethodV */
-      const int dw = g_fixed_render_size ? g_fb_w : (int)jni_arg_word(ctx, regs, jni_variant, 0);
-      const int dh = g_fixed_render_size ? g_fb_h : (int)jni_arg_word(ctx, regs, jni_variant, 1);
+      const bool use_host_size = g_fixed_render_size || host_window_aspect().width;
+      const int dw = use_host_size ? g_fb_w : (int)jni_arg_word(ctx, regs, jni_variant, 0);
+      const int dh = use_host_size ? g_fb_h : (int)jni_arg_word(ctx, regs, jni_variant, 1);
       const uint64_t requested = view_size_pack(dw, dh);
       if (dw > 0 && dh > 0 && dw <= 4096 && dh <= 4096 &&
           requested != g_desired_view_size.load(std::memory_order_acquire)) {
@@ -72873,7 +72917,8 @@ extern "C" void arm_exec_glfw_poll(void) {
       }
     } else if (g_glfw) {
       if (host_window_scales()) apply_display_size(w, h);
-      glfwSetWindowSize(g_glfw, w, h);
+      const auto fit = fit_host_window(w, h);
+      glfwSetWindowSize(g_glfw, fit.width, fit.height);
       int fw = 0, fh = 0;
       glfwGetFramebufferSize(g_glfw, &fw, &fh);
       glfw_fb_size_cb(g_glfw, fw, fh);

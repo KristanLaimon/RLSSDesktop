@@ -73,6 +73,31 @@ int main()
   assert(mapping.configure(""));
   assert(LunaPadState::read(mapping.apply(state)).buttons == LunaPadState::read(state).buttons);
 
+  LunaKeyboardGamepad keyboard;
+  assert(!keyboard.key(GLFW_KEY_F9, GLFW_PRESS));
+  assert(keyboard.key(GLFW_KEY_K, GLFW_PRESS));
+  assert(keyboard.key(GLFW_KEY_UP, GLFW_PRESS));
+  auto hybrid = LunaPadState::read(state);
+  keyboard.merge(hybrid);
+  assert(hybrid.buttons[GLFW_GAMEPAD_BUTTON_A] && hybrid.buttons[GLFW_GAMEPAD_BUTTON_B]);
+  assert(hybrid.axes[0] == -.5f && hybrid.axes[1] == -1.f);
+  assert(keyboard.key(GLFW_KEY_K, GLFW_RELEASE));
+  assert(keyboard.key(GLFW_KEY_J, GLFW_PRESS));
+  assert(keyboard.key(GLFW_KEY_SPACE, GLFW_PRESS));
+  auto keyboard_only = LunaPadState{};
+  keyboard.merge(keyboard_only);
+  assert(keyboard_only.buttons[GLFW_GAMEPAD_BUTTON_A] && keyboard_only.buttons[GLFW_GAMEPAD_BUTTON_B]);
+  assert(keyboard.key(GLFW_KEY_J, GLFW_RELEASE));
+  auto physical_boost = LunaPadState::read(state);
+  physical_boost.buttons[GLFW_GAMEPAD_BUTTON_B] = true;
+  hybrid = physical_boost;
+  keyboard.merge(hybrid);
+  assert(hybrid.buttons[GLFW_GAMEPAD_BUTTON_A] && hybrid.buttons[GLFW_GAMEPAD_BUTTON_B]);
+  keyboard.clear();
+  hybrid = physical_boost;
+  keyboard.merge(hybrid);
+  assert(hybrid.buttons == physical_boost.buttons && hybrid.axes == physical_boost.axes);
+
   const float raw_axes[] = {-.5f, .75f, .5f, -.75f, -1.f, .5f};
   unsigned char raw_buttons[12]{};
   const unsigned char raw_hats[] = {GLFW_HAT_LEFT_UP};

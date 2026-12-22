@@ -14,6 +14,7 @@ extern "C" void dvm_set_gamepad(bool connected);
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <string_view>
 
 template<typename Read>
@@ -54,6 +55,36 @@ struct LunaPadState {
     pad.buttons[right_trigger] = pad.axes[18] >= (right_held ? .20f : .30f);
     return pad;
   }
+};
+
+class LunaKeyboardGamepad {
+ public:
+  bool key(int key, int action) {
+    if (std::find(std::begin(keys), std::end(keys), key) == std::end(keys)) return false;
+    if (action == GLFW_PRESS || action == GLFW_RELEASE)
+      held_[key] = action == GLFW_PRESS;
+    return true;
+  }
+
+  void clear() { held_.fill(false); }
+
+  void merge(LunaPadState& pad) const {
+    const bool combo = held_[GLFW_KEY_K];
+    pad.buttons[GLFW_GAMEPAD_BUTTON_A] |= held_[GLFW_KEY_SPACE] || combo;
+    pad.buttons[GLFW_GAMEPAD_BUTTON_B] |= held_[GLFW_KEY_J] || combo;
+    const int x = (held_[GLFW_KEY_D] || held_[GLFW_KEY_RIGHT]) -
+                  (held_[GLFW_KEY_A] || held_[GLFW_KEY_LEFT]);
+    const int y = (held_[GLFW_KEY_S] || held_[GLFW_KEY_DOWN]) -
+                  (held_[GLFW_KEY_W] || held_[GLFW_KEY_UP]);
+    if (x) pad.axes[0] = x;
+    if (y) pad.axes[1] = y;
+  }
+
+ private:
+  static constexpr int keys[] = {GLFW_KEY_SPACE, GLFW_KEY_J, GLFW_KEY_K,
+    GLFW_KEY_W, GLFW_KEY_A, GLFW_KEY_S, GLFW_KEY_D,
+    GLFW_KEY_UP, GLFW_KEY_LEFT, GLFW_KEY_DOWN, GLFW_KEY_RIGHT};
+  std::array<bool, GLFW_KEY_LAST + 1> held_{};
 };
 
 class LunaPadMapping {

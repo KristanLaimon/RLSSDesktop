@@ -18,7 +18,7 @@ func TestLauncherKeepsRenderAndWindowSizesIndependent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "preferences.json")
 	prefs := launcherPreferences{
 		Language: english, FPS: 30, WelcomeAcknowledged: true,
-		Quality: renderSizes[1].label, WindowSize: renderSizes[4].label,
+		Quality: renderSizes[1].label, WindowSize: renderSizes[4].label, WindowAspectRatio: "5:4",
 	}
 	if err := prefs.save(path); err != nil {
 		t.Fatal(err)
@@ -34,11 +34,18 @@ func TestLauncherKeepsRenderAndWindowSizesIndependent(t *testing.T) {
 	}
 	selected := make(map[string]int)
 	for _, item := range form.Items {
+		if item.Text == "Aspect ratio" {
+			aspect := item.Widget.(*widget.Select)
+			if aspect.Selected != "5:4" || !slices.Equal(aspect.Options[:3], []string{"Resizable (Any aspect ratio)", "5:4", "4:3"}) {
+				t.Fatalf("aspect ratio selection %q, options %v", aspect.Selected, aspect.Options)
+			}
+			selected[item.Text] = aspect.SelectedIndex()
+		}
 		if item.Text == "Render size" || item.Text == "Window size" {
 			selected[item.Text] = item.Widget.(*widget.Select).SelectedIndex()
 		}
 	}
-	if selected["Render size"] != 1 || selected["Window size"] != 4 {
+	if selected["Render size"] != 1 || selected["Window size"] != 4 || selected["Aspect ratio"] != 1 {
 		t.Fatalf("expected 640x360 render and 1920x1080 window, got %v", selected)
 	}
 	want := []string{"LUNARIA_RESIZE_MODE=fixed", "LUNARIA_WINDOW_WIDTH=1920", "LUNARIA_WINDOW_HEIGHT=1080"}

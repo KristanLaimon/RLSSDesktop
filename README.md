@@ -61,6 +61,11 @@ saves one mapping and applies it to the selected or automatically detected
 controller the next time you click **Play**. Lunaria remaps the input
 internally, so ViGEmBus is unnecessary.
 
+Use **WASD** or the **arrow keys** to move, **Space** to jump, **J** to boost,
+and **K** to boost and jump together. Keyboard controls and the controller
+share the game's native controller input. You can steer with the controller's
+stick while using the keyboard for boost and jump.
+
 ## Lua mods
 
 RLSSDesk loads `.lua` files from `mods/` beside `RLSSDesk.exe` when you click
@@ -88,6 +93,11 @@ ANGLE's fixed-size window surface support. **Match render size** keeps the
 original resize behavior. A new game profile uses the game's own defaults until it
 creates its graphics preferences. The launcher applies the selected target to
 those preferences the next time you open the game.
+
+**Aspect ratio** controls the game window when you drag its edges. **Resizable
+(Any aspect ratio)** lets width and height change freely. Choose **5:4**,
+**4:3**, **3:2**, **16:10**, **16:9**, or **21:9** to keep that proportion
+while resizing. The launcher saves your selection when you click **Play**.
 
 ## Graphics
 

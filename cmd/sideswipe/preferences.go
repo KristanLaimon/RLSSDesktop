@@ -15,6 +15,7 @@ type launcherPreferences struct {
 	FPS                 int              `json:"fps"`
 	Quality             string           `json:"quality"`
 	WindowSize          string           `json:"window-size,omitempty"`
+	WindowAspectRatio   string           `json:"window-aspect-ratio,omitempty"`
 	Graphics            string           `json:"graphics,omitempty"`
 	Performance         string           `json:"performance"`
 	ShowFPS             bool             `json:"show-fps"`

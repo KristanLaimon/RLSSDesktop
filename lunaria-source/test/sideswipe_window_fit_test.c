@@ -4,6 +4,17 @@
 
 int main(void)
 {
+  struct luna_window_aspect aspect = luna_parse_window_aspect("5:4");
+  assert(aspect.width == 5 && aspect.height == 4);
+  struct luna_window_fit locked = luna_fit_window(1280, 720, aspect.width, aspect.height);
+  assert(locked.width == 900 && locked.height == 720);
+  aspect = luna_parse_window_aspect("4:3");
+  locked = luna_fit_window(1280, 720, aspect.width, aspect.height);
+  assert(locked.width == 960 && locked.height == 720);
+  assert(!luna_parse_window_aspect(NULL).width);
+  assert(!luna_parse_window_aspect("").width);
+  assert(!luna_parse_window_aspect("16:0").width);
+  assert(!luna_parse_window_aspect("16:9junk").width);
   struct luna_window_fit fit = luna_fit_window(1024, 576, 16, 9);
   assert(fit.x == 0 && fit.y == 0 && fit.width == 1024 && fit.height == 576);
   fit = luna_fit_window(1920, 1000, 16, 9);

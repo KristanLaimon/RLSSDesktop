@@ -37,6 +37,8 @@ var renderSizes = []resolution{
 	{"1920 × 1080 · Full HD", 1920, 1080},
 }
 
+var windowAspectRatios = []string{"", "5:4", "4:3", "3:2", "16:10", "16:9", "21:9"}
+
 func windowSizeEnvironment(size resolution) []string {
 	if size.width == 0 {
 		return nil
@@ -220,6 +222,10 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	}
 	windowSize := widget.NewSelect(windowLabels, nil)
 	windowSize.SetSelectedIndex(max(0, slices.Index(labels, prefs.WindowSize)))
+	aspectLabels := append([]string(nil), windowAspectRatios...)
+	aspectLabels[0] = text("Resizable (Any aspect ratio)", "Redimensionable (cualquier proporción)")
+	windowAspect := widget.NewSelect(aspectLabels, nil)
+	windowAspect.SetSelectedIndex(max(0, slices.Index(windowAspectRatios, prefs.WindowAspectRatio)))
 	graphics := widget.NewSelect(nil, nil)
 	graphicsIDs := []string{graphicsAutomatic, graphicsCPU}
 	for _, adapter := range adapters {
@@ -373,6 +379,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		appliedPerformance := performanceKeys[performance.SelectedIndex()]
 		size := renderSizes[quality.SelectedIndex()]
 		windowTarget := renderSizes[windowSize.SelectedIndex()]
+		aspectRatio := windowAspectRatios[windowAspect.SelectedIndex()]
 		pad := selections[pads.Selected]
 		mapping := prefs.GamepadMapping
 		go func() {
@@ -426,6 +433,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				cmd := l.command(context.Background(), "--profile", "default", appliedPath)
 				cmd.Env = append(cmd.Env, graphicsEnvironment(appliedGraphics)...)
 				cmd.Env = append(cmd.Env, windowSizeEnvironment(windowTarget)...)
+				cmd.Env = append(cmd.Env, "LUNARIA_WINDOW_ASPECT_RATIO="+aspectRatio)
 				engines := "2"
 				if appliedPerformance == "Paralelo" {
 					engines = "3"
@@ -489,6 +497,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				}
 				prefs.Quality = size.label
 				prefs.WindowSize = windowTarget.label
+				prefs.WindowAspectRatio = aspectRatio
 				prefs.Performance = appliedPerformance
 				prefs.ShowFPS = appliedOverlay
 				prefs.FPS = requestedFPS
@@ -547,6 +556,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	}{
 		{"Render size", "Resolución", quality},
 		{"Window size", "Ventana", windowSize},
+		{"Aspect ratio", "Proporción", windowAspect},
 		{"Graphics", "Gráficos", graphics},
 		{"Max FPS", "FPS máx.", fps},
 		{"Language", "Idioma", languageSelect},
@@ -573,6 +583,10 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		windowLabels[0] = text("Match render size", "Igual a resolución")
 		windowSize.SetOptions(windowLabels)
 		windowSize.SetSelectedIndex(windowIndex)
+		aspectIndex := windowAspect.SelectedIndex()
+		aspectLabels[0] = text("Resizable (Any aspect ratio)", "Redimensionable (cualquier proporción)")
+		windowAspect.SetOptions(aspectLabels)
+		windowAspect.SetSelectedIndex(aspectIndex)
 		graphics.SetOptions(graphicsLabels(prefs.Language, adapters))
 		graphics.SetSelectedIndex(slices.Index(graphicsIDs, graphicsSelection))
 		performance.SetOptions([]string{text("Balanced", "Equilibrado"), text("Parallel", "Paralelo")})

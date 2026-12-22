@@ -75,6 +75,12 @@ int main()
 
   LunaKeyboardGamepad keyboard;
   assert(!keyboard.key(GLFW_KEY_F9, GLFW_PRESS));
+  assert(keyboard.key(GLFW_KEY_L, GLFW_PRESS));
+  auto keyboard_trigger = LunaPadState{};
+  keyboard.merge(keyboard_trigger);
+  assert(keyboard_trigger.buttons[LunaPadState::left_trigger]);
+  assert(keyboard_trigger.axes[17] == 1.f && keyboard_trigger.axes[23] == 1.f);
+  assert(keyboard.key(GLFW_KEY_L, GLFW_RELEASE));
   assert(keyboard.key(GLFW_KEY_K, GLFW_PRESS));
   assert(keyboard.key(GLFW_KEY_UP, GLFW_PRESS));
   auto hybrid = LunaPadState::read(state);
@@ -119,6 +125,31 @@ int main()
   remapped_keyboard = {};
   keyboard.merge(remapped_keyboard);
   assert(remapped_keyboard.buttons[GLFW_GAMEPAD_BUTTON_A] && !remapped_keyboard.buttons[GLFW_GAMEPAD_BUTTON_B]);
+
+  assert(keyboard.configure("74;32;75;87;83;65;68;72"));
+  assert(!keyboard.key(GLFW_KEY_L, GLFW_PRESS));
+  assert(mapping.configure("A=X;B=X;LT=RT;Y=LT"));
+  GLFWgamepadstate physical{};
+  physical.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] = -1.f;
+  physical.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] = -.5f;
+  const auto mapped_physical = LunaPadState::read(mapping.apply(physical));
+  assert(keyboard.key(GLFW_KEY_H, GLFW_PRESS));
+  assert(keyboard.key(GLFW_KEY_K, GLFW_PRESS));
+  hybrid = mapped_physical;
+  keyboard.merge(hybrid);
+  assert(hybrid.buttons[GLFW_GAMEPAD_BUTTON_A] && hybrid.buttons[GLFW_GAMEPAD_BUTTON_B]);
+  assert(hybrid.buttons[LunaPadState::left_trigger] && !hybrid.buttons[GLFW_GAMEPAD_BUTTON_Y]);
+  assert(hybrid.axes[17] == 1.f && hybrid.axes[23] == 1.f && hybrid.axes[18] == .25f);
+  assert(keyboard.key(GLFW_KEY_H, GLFW_RELEASE));
+  assert(keyboard.key(GLFW_KEY_K, GLFW_RELEASE));
+  hybrid = mapped_physical;
+  keyboard.merge(hybrid);
+  assert(!hybrid.buttons[LunaPadState::left_trigger]);
+  assert(hybrid.axes[17] == .25f && hybrid.axes[23] == .25f);
+  physical.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] = .5f;
+  hybrid = LunaPadState::read(mapping.apply(physical));
+  keyboard.merge(hybrid);
+  assert(hybrid.buttons[LunaPadState::left_trigger] && hybrid.axes[17] == .75f);
 
   const float raw_axes[] = {-.5f, .75f, .5f, -.75f, -1.f, .5f};
   unsigned char raw_buttons[12]{};

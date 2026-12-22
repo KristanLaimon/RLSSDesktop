@@ -20150,6 +20150,7 @@ static void poll_gamepad() {
   static uint64_t next_poll;
   static uint64_t next_device_scan;
   static LunaPadState previous;
+  static bool physical_left_trigger_held;
   static std::array<int64_t, LunaPadState::right_trigger + 1> pressed{};
   const bool keyboard_enabled = sideswipe_package();
   const uint64_t now = host_mono_ns();
@@ -20203,9 +20204,10 @@ static void poll_gamepad() {
   // Losing focus or unplugging releases held buttons and recenters sticks.
   const bool gameplay_focused = glfwGetWindowAttrib(g_glfw, GLFW_FOCUSED) && !luna_overlay_menu_showing();
   auto pad = active >= 0 && gameplay_focused
-      ? LunaPadState::read(mapping.apply(raw), previous.buttons[LunaPadState::left_trigger],
+      ? LunaPadState::read(mapping.apply(raw), physical_left_trigger_held,
                          previous.buttons[LunaPadState::right_trigger])
       : LunaPadState{};
+  physical_left_trigger_held = pad.buttons[LunaPadState::left_trigger];
   if (keyboard_enabled) {
     if (!gameplay_focused || luna_ime_active() || luna_overlay_guest_keys_captured())
       keyboard_gamepad.clear();

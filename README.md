@@ -66,11 +66,11 @@ controller the next time you click **Play**. Lunaria remaps the input
 internally, so ViGEmBus is unnecessary.
 
 Use **WASD** or the **arrow keys** to move, **Space** to jump, **J** to boost,
-and **K** to boost and jump together. Keyboard controls and the controller
-share the game's native controller input. You can steer with the controller's
-stick while using the keyboard for boost and jump.
+**K** to boost and jump together, and **L** for the half turn (**LT**).
+Keyboard controls send the game's original controller inputs. Controller
+remapping applies only to the physical controller.
 
-Open **Configure keyboard…** to change any of the seven keyboard actions.
+Open **Configure keyboard…** to change any of the eight keyboard actions.
 Enter names such as `Space`, `LeftShift`, or `Up`. Separate alternative keys
 with commas. Empty fields use any default keys still available. Assigning a
 key to a new action removes it from its default action. If you explicitly

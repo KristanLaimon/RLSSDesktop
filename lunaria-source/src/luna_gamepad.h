@@ -34,6 +34,8 @@ struct LunaPadState {
   static constexpr int keys[] = {96,97,99,100,102,103,109,108,110,106,107,19,22,20,21,104,105};
   static constexpr size_t left_trigger = GLFW_GAMEPAD_BUTTON_LAST + 1;
   static constexpr size_t right_trigger = left_trigger + 1;
+  static constexpr size_t axis_left_trigger = 17;
+  static constexpr size_t axis_brake = 23;
   std::array<bool, right_trigger + 1> buttons{};
   std::array<float, 24> axes{};
 
@@ -51,9 +53,10 @@ struct LunaPadState {
     pad.axes[14] = stick(input.axes[GLFW_GAMEPAD_AXIS_RIGHT_Y]);
     pad.axes[15] = pad.buttons[12] - pad.buttons[14];
     pad.axes[16] = pad.buttons[13] - pad.buttons[11];
-    pad.axes[17] = pad.axes[23] = (input.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] + 1.f) * .5f;
+    pad.axes[axis_left_trigger] = pad.axes[axis_brake] =
+        (input.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] + 1.f) * .5f;
     pad.axes[18] = pad.axes[22] = (input.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] + 1.f) * .5f;
-    pad.buttons[left_trigger] = pad.axes[17] >= (left_held ? .20f : .30f);
+    pad.buttons[left_trigger] = pad.axes[axis_left_trigger] >= (left_held ? .20f : .30f);
     pad.buttons[right_trigger] = pad.axes[18] >= (right_held ? .20f : .30f);
     return pad;
   }
@@ -82,6 +85,7 @@ class LunaKeyboardGamepad {
       if (action + 1 == bindings.size()) {
         if (separator != std::string_view::npos) return false;
       } else if (separator == std::string_view::npos) {
+        if (action == right) break; // Older launchers sent no trigger binding.
         return false;
       }
       if (separator != std::string_view::npos) value.remove_prefix(separator + 1);
@@ -107,6 +111,10 @@ class LunaKeyboardGamepad {
     const bool combo = held(boost_jump);
     pad.buttons[GLFW_GAMEPAD_BUTTON_A] |= held(jump) || combo;
     pad.buttons[GLFW_GAMEPAD_BUTTON_B] |= held(boost) || combo;
+    if (held(half_turn)) {
+      pad.buttons[LunaPadState::left_trigger] = true;
+      pad.axes[LunaPadState::axis_left_trigger] = pad.axes[LunaPadState::axis_brake] = 1.f;
+    }
     const int x = held(right) - held(left);
     const int y = held(down) - held(up);
     if (x) pad.axes[0] = x;
@@ -115,10 +123,11 @@ class LunaKeyboardGamepad {
 
  private:
   // The launcher sends the GLFW key codes in this action order.
-  enum Action { boost, jump, boost_jump, up, down, left, right, action_count };
+  enum Action { boost, jump, boost_jump, up, down, left, right, half_turn, action_count };
   std::array<std::vector<int>, action_count> bindings_{{
     {GLFW_KEY_J}, {GLFW_KEY_SPACE}, {GLFW_KEY_K}, {GLFW_KEY_W, GLFW_KEY_UP},
-    {GLFW_KEY_S, GLFW_KEY_DOWN}, {GLFW_KEY_A, GLFW_KEY_LEFT}, {GLFW_KEY_D, GLFW_KEY_RIGHT}
+    {GLFW_KEY_S, GLFW_KEY_DOWN}, {GLFW_KEY_A, GLFW_KEY_LEFT}, {GLFW_KEY_D, GLFW_KEY_RIGHT},
+    {GLFW_KEY_L}
   }};
   std::array<bool, GLFW_KEY_LAST + 1> held_{};
 

@@ -24,13 +24,14 @@ var keyboardActions = [...]struct {
 	{"Down", "Abajo", "S, Down"},
 	{"Left", "Izquierda", "A, Left"},
 	{"Right", "Derecha", "D, Right"},
+	{"Half turn (LT)", "Media vuelta (LT)", "L"},
 }
 
 func showKeyboardMapping(window fyne.Window, language launcherLanguage, saved string, saveMapping func(string) error) {
 	text := language.text
 	fields := make([]*widget.FormItem, len(keyboardActions))
 	entries := make([]*widget.Entry, len(keyboardActions))
-	bindings := strings.Split(saved, ";")
+	bindings := splitKeyboardMapping(saved)
 	for i, action := range keyboardActions {
 		entry := widget.NewEntry()
 		entry.AlwaysShowValidationError = true
@@ -124,7 +125,7 @@ func keyboardMappingCodes(mapping string, language launcherLanguage) (string, er
 	if mapping == "" {
 		return "", nil
 	}
-	bindings := strings.Split(mapping, ";")
+	bindings := splitKeyboardMapping(mapping)
 	if len(bindings) != len(keyboardActions) {
 		return "", fmt.Errorf("%s", language.text("Invalid keyboard configuration. Open Configure keyboard to reset it.",
 			"Configuración de teclado inválida. Abre Configurar teclado para restablecerla."))
@@ -136,6 +137,15 @@ func keyboardMappingCodes(mapping string, language launcherLanguage) (string, er
 		bindings[i] = strings.Join(binding.codes, ",")
 	}
 	return strings.Join(bindings, ";"), nil
+}
+
+func splitKeyboardMapping(mapping string) []string {
+	bindings := strings.Split(mapping, ";")
+	// Older preferences have no field for the left trigger.
+	if len(bindings) == len(keyboardActions)-1 {
+		bindings = append(bindings, "")
+	}
+	return bindings
 }
 
 type keyboardBinding struct {

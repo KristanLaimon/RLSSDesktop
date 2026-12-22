@@ -109,11 +109,6 @@ LUNA_OS_SRC = src/lunaria_windows.c
 else
 LUNA_OS_SRC = src/lunaria_linux.c
 endif
-ifneq (,$(filter src/lunaria_windows.c,$(LUNA_OS_SRC)))
-WEBVIEW_CDP_HOST_SRC = src/webview_cdp_host_windows.c
-else
-WEBVIEW_CDP_HOST_SRC = src/webview_cdp_host_posix.c
-endif
 # Intermediate objects and scratch space live outside the source tree.
 BUILD_DIR ?= /tmp/lunaria-build
 LUNA_OS_OBJ = $(BUILD_DIR)/lunaria_os.o $(BUILD_DIR)/lunaria_file.o
@@ -627,8 +622,7 @@ runtime/libOpenSLES.so: src/trace.h
 PATH_GEOMETRY_SRC = src/dvm/dvm_path.c
 PATH_GEOMETRY_HDR = src/luna_poly_ops.h
 DVM_SRC = src/dvm/calendar.c $(PATH_GEOMETRY_SRC) src/luna_unicode.c src/dvm/dex.c src/dvm/dvm.c src/dvm/dvm_runtime.c src/dvm/dvm_jni.c \
-          src/dvm/dvm_net.c src/dvm/dvm_media.c src/dvm/regex.c src/dvm/charset.c src/dvm/apk_signers.c src/dvm/dvm_sqlite.c \
-          src/webview_cdp.c $(WEBVIEW_CDP_HOST_SRC)
+          src/dvm/dvm_net.c src/dvm/dvm_media.c src/dvm/regex.c src/dvm/charset.c src/dvm/apk_signers.c src/dvm/dvm_sqlite.c
 DVM_SRC += src/luna_process_ipc.c
 # Every header under src/ is an input of the emulator: dvm_runtime.c is a unity
 # build that #includes the dvm_*.h family, so a hand-kept list silently misses new
@@ -683,6 +677,18 @@ SDL_GAMEPAD_CPPFLAGS = -DLUNARIA_SDL_GAMEPADS -I$(SDL_GAMEPAD_ROOT)/include
 $(ARM_EXEC_OBJ): src/luna_sdl_gamepad.h $(SDL_GAMEPAD_ROOT)/include/SDL3/SDL_gamepad.h
 endif
 RUST_SOURCES = $(wildcard src/*.rs)
+RUST_CDP_EXPORTS = lunaria_cdp_close lunaria_cdp_host_close lunaria_cdp_host_open \
+    lunaria_cdp_host_set_nonblocking lunaria_cdp_json_image lunaria_cdp_json_integer \
+    lunaria_cdp_json_quote lunaria_cdp_json_raw lunaria_cdp_json_string \
+    lunaria_cdp_json_string_at lunaria_cdp_json_string_dup lunaria_cdp_page_begin \
+    lunaria_cdp_page_capture lunaria_cdp_page_command lunaria_cdp_page_enable_fetch \
+    lunaria_cdp_page_eval lunaria_cdp_page_fetch_continue lunaria_cdp_page_fetch_fail \
+    lunaria_cdp_page_fetch_fulfill lunaria_cdp_page_fetch_response lunaria_cdp_page_insert_text \
+    lunaria_cdp_page_key lunaria_cdp_page_mouse lunaria_cdp_page_navigate \
+    lunaria_cdp_page_open lunaria_cdp_page_poll lunaria_cdp_page_receive \
+    lunaria_cdp_page_touch lunaria_cdp_page_viewport lunaria_cdp_page_viewport_scaled \
+    lunaria_cdp_receive lunaria_cdp_screencast_page_scale lunaria_cdp_send \
+    lunaria_cdp_try_receive
 ifeq ($(LUNARIA_BIN),lunaria.exe)
 RUST_TARGET ?= x86_64-pc-windows-gnu
 RUST_LIBS = -lkernel32 -lntdll -luserenv -lws2_32 -ldbghelp
@@ -691,14 +697,16 @@ else ifeq ($(LUNA_OS_NAME),Darwin)
 RUST_LIBS = -lSystem -lresolv
 # libjvm resolves these Rust functions from the executable at load time.
 RUST_EXPORTS = -Wl,-u,_luna_java_file_normalize,-u,_luna_java_file_resolve,-u,_luna_fnmatch_with_unicode,-u,_luna_uc_language_tag,-u,_luna_display_refresh_hz \
-              -Wl,-u,_luna_certs_open_bundle_with,-u,_luna_certs_make_cache_with
+              -Wl,-u,_luna_certs_open_bundle_with,-u,_luna_certs_make_cache_with \
+              $(foreach symbol,$(RUST_CDP_EXPORTS),-Wl,-u,_$(symbol))
 else
 ifneq (,$(filter -m32,$(CFLAGS) $(LDFLAGS)))
 RUST_TARGET ?= i686-unknown-linux-gnu
 endif
 RUST_LIBS = -ldl -lpthread -lm -lrt -lutil
 RUST_EXPORTS = -Wl,-u,luna_java_file_normalize,-u,luna_java_file_resolve,-u,luna_fnmatch_with_unicode,-u,luna_uc_language_tag,-u,luna_display_refresh_hz \
-              -Wl,-u,luna_certs_open_bundle_with,-u,luna_certs_make_cache_with
+              -Wl,-u,luna_certs_open_bundle_with,-u,luna_certs_make_cache_with \
+              $(foreach symbol,$(RUST_CDP_EXPORTS),-Wl,-u,$(symbol))
 endif
 RUST_RUNTIME = target/$(if $(RUST_TARGET),$(RUST_TARGET)/)release/liblunaria.a
 $(RUST_RUNTIME): Cargo.toml Cargo.lock $(RUST_SOURCES)
@@ -942,6 +950,7 @@ $(HOST_EXPORT): Makefile scripts/windows-exports.py $(LUNARIA_OBJECTS) $(HOST_DL
 	printf '  %s\n' luna_java_file_normalize luna_java_file_resolve >> "$@"
 	printf '  %s\n' luna_uc_language_tag >> "$@"
 	printf '  %s\n' luna_display_refresh_hz >> "$@"
+	printf '  %s\n' $(RUST_CDP_EXPORTS) >> "$@"
 	printf '  %s\n' arm_lock_acquire arm_lock_release arm_lock_held arm_lock_unlock_all \
 	    arm_lock_relock arm_lock_yield arm_lock_waiters arm_lock_held_ns arm_lock_wait_ns \
 	    arm_lock_max_wait_ns arm_lock_max_hold_ns arm_lock_tag arm_lock_tag_take_ns \
@@ -2446,21 +2455,13 @@ $(BUILD_DIR)/media_format_test: test/media_format_test.c src/luna_media_codec.h 
 	$(CC) -std=c11 -D_GNU_SOURCE -g -O1 -Wall -Wextra -Werror -Wpedantic $(DVM_TEST_SAN) -Isrc \
 	    test/media_format_test.c -ldl -lpthread -lm -o $@
 
-test/test_webview_cdp: test/test_webview_cdp.c src/webview_cdp.c src/webview_cdp.h
-	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -Isrc \
-	    test/test_webview_cdp.c src/webview_cdp.c -o $@
-
-webview-cdp-test: test/test_webview_cdp
-	./test/test_webview_cdp
+.PHONY: webview-cdp-test test/test_webview_cdp test/test_webview_cdp_host
+webview-cdp-test test/test_webview_cdp test/test_webview_cdp_host:
+	MAKEFLAGS= cargo test --locked --lib $(if $(RUST_TARGET),--target $(RUST_TARGET)) webview_cdp
 
 .PHONY: webview-navigation-test
 webview-navigation-test: lunaria
 	python3 test/webview_navigation_test.py $(BUILD_DIR)
-
-test/test_webview_cdp_host: test/test_webview_cdp_host.c $(WEBVIEW_CDP_HOST_SRC) src/webview_cdp.c src/webview_cdp.h
-	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -Isrc \
-	    test/test_webview_cdp_host.c $(WEBVIEW_CDP_HOST_SRC) \
-	    src/webview_cdp.c -o $@
 
 binary128-test:
 	MAKEFLAGS= cargo test --locked --lib $(if $(RUST_TARGET),--target $(RUST_TARGET)) binary128

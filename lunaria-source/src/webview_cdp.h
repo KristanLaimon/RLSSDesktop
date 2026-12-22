@@ -6,8 +6,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
-/* Chrome DevTools Protocol pipe framing.  C11, with no browser or OS headers.
- * The platform launcher supplies byte-stream read/write callbacks. */
+/* Chrome DevTools Protocol pipe framing. The platform launcher supplies
+ * byte-stream read/write callbacks. Zero-initialize before use. */
 #ifndef LUNARIA_WEBVIEW_CDP_H
 #define LUNARIA_WEBVIEW_CDP_H
 
@@ -20,8 +20,7 @@ struct lunaria_cdp {
   void *context;
   lunaria_cdp_read_fn read;
   lunaria_cdp_write_fn write;
-  unsigned char *buffer;
-  size_t used, capacity;
+  void *pending;
 };
 
 /* The caller owns the returned NUL-terminated JSON message and frees it. */
@@ -34,8 +33,6 @@ int lunaria_cdp_send(struct lunaria_cdp *cdp, const char *json);
 void lunaria_cdp_close(struct lunaria_cdp *cdp);
 
 /* ---- one page over the pipe ------------------------------------------ */
-#include <stddef.h>
-
 struct lunaria_cdp_page {
   struct lunaria_cdp *transport;
   char session_id[128];
@@ -118,7 +115,7 @@ char *lunaria_cdp_json_quote(const char *value);
 /* Decodes the unescaped base64 "data" field of Page.captureScreenshot. */
 unsigned char *lunaria_cdp_json_image(const char *json, size_t *length);
 
-/* ---- the browser process (webview_cdp_host_<os>.c) --------------------- */
+/* ---- the browser process (webview_cdp_host.rs) ------------------------ */
 /* An installed Chromium-family browser, connected over its private CDP pipe.
  * Browser discovery belongs to the caller; the host never uses a personal
  * browser profile.  webview_cdp.h contains the platform-independent protocol.
@@ -127,13 +124,7 @@ unsigned char *lunaria_cdp_json_image(const char *json, size_t *length);
 
 struct lunaria_cdp_host {
   struct lunaria_cdp cdp;
-#ifdef _WIN32
-  void *input_handle, *output_handle, *process_handle;
-#else
-  int input_fd, output_fd;
-  long process_id;
-#endif
-  int nonblocking;
+  void *browser;
 };
 
 /* browser_binary must name the browser executable, not a shell wrapper which

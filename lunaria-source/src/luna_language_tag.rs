@@ -2,7 +2,7 @@
 // Copyright © 2026 Yuichiro Nakada / Project Lunaria
 
 use core::{
-    ffi::{CStr, c_char, c_void},
+    ffi::{CStr, c_char},
     ptr,
 };
 
@@ -62,17 +62,7 @@ unsafe extern "C" fn luna_uc_language_tag(tag: *const c_char, error: *mut usize)
     unsafe { error.write(usize::MAX) };
     let bytes = unsafe { CStr::from_ptr(tag) }.to_bytes();
     match canonicalize(bytes) {
-        Ok(value) => {
-            // The JNI caller owns the result and releases it with free().
-            let out = unsafe { malloc(value.len() + 1).cast::<u8>() };
-            if !out.is_null() {
-                unsafe {
-                    ptr::copy_nonoverlapping(value.as_ptr(), out, value.len());
-                    out.add(value.len()).write(0);
-                }
-            }
-            out.cast()
-        }
+        Ok(value) => crate::c_string::owned(&value),
         Err(TagError::Invalid(offset)) => {
             unsafe { error.write(offset) };
             ptr::null_mut()
@@ -248,10 +238,6 @@ impl<'a> Subtags<'a> {
         }
         (end != start).then_some(&self.input[start..end])
     }
-}
-
-unsafe extern "C" {
-    fn malloc(size: usize) -> *mut c_void;
 }
 
 #[cfg(test)]

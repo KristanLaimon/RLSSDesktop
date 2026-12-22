@@ -15,6 +15,10 @@ int main(void)
   assert(!luna_parse_window_aspect("").width);
   assert(!luna_parse_window_aspect("16:0").width);
   assert(!luna_parse_window_aspect("16:9junk").width);
+  assert(!luna_parse_window_aspect("100:9").width);
+  assert(!luna_parse_window_aspect("16:9:1").width);
+  assert(luna_parse_window_aspect(" 16: +9").height == 9);
+  assert(luna_fit_window(2000000000, 1000000000, 16, 9).width == 1777777777);
   struct luna_window_fit fit = luna_fit_window(1024, 576, 16, 9);
   assert(fit.x == 0 && fit.y == 0 && fit.width == 1024 && fit.height == 576);
   fit = luna_fit_window(1920, 1000, 16, 9);

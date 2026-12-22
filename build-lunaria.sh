@@ -8,8 +8,7 @@ cmake -S astc-encoder -B astc-encoder/build-runtime -G Ninja \
   -DASTCENC_SHAREDLIB=ON -DASTCENC_CLI=OFF -DASTCENC_UNITTEST=OFF -DASTCENC_WERROR=OFF
 cmake --build astc-encoder/build-runtime --parallel 3 --target astcdec-none-static astcdec-sse4.1-shared
 cd lunaria-source
-gcc -O2 -Wall -Wextra -Werror -D_WIN32_WINNT=0x0A00 -municode -mwindows \
-  src/luna_epic_return.c -lshell32 -o lunaria-epic-return.exe
+make lunaria-epic-return.exe
 sdl_root=../.deps/SDL3-3.4.22/x86_64-w64-mingw32
 make -j3 lunaria.exe CC=gcc CXX=g++ DYNARMIC_JOBS=3 \
   SDL_GAMEPAD_ROOT="$sdl_root" HOST_WINDOW_LIBS="-lglfw3 -L$sdl_root/lib -lSDL3" \

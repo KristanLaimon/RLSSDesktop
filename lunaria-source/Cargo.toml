@@ -1,0 +1,13 @@
+[package]
+name = "lunaria"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "lunaria-epic-return"
+path = "src/luna_epic_return.rs"
+
+[profile.release]
+strip = true
+panic = "abort"

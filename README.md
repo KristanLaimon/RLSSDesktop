@@ -7,11 +7,19 @@ The `lunaria-source` directory contains Lunaria based on commit `44d9a86`, inclu
 ## Portable Windows build
 
 Run `./Build-Portable.ps1` from PowerShell. It uses Go with CGO, the workspace's
-MSYS2 UCRT64 build tools, the ASTC static library, and the Windows Lunaria
+MSYS2 UCRT64 build tools, Rust 1.85+ with Cargo and the
+`x86_64-pc-windows-gnu` target, the ASTC static library, and the Windows Lunaria
 redistributable files under `lunaria/`. The output is
 `dist/RLSSDesk.exe` for Windows x64. The build packages an explicit list of
 runtime files, excluding the game's APK and local game data. The first build
 downloads and verifies the pinned SDL3 release if it is absent from `.deps/`.
+
+Run `./tests/test-launcher.ps1` and `./tests/test-runtime.ps1` from PowerShell.
+Add `-TestEpicReturn` to the runtime test to register a temporary, randomly
+named Windows URL scheme and test delivery, cleanup and acknowledgement timeout.
+The test uses a synthetic URL and requires no Epic account. On Windows,
+`LUNARIA_TEST_GLES=1 ./test-astc.sh` also runs the Rust indexed blending
+and texture buffer probes against the EGL and GLES DLLs on PATH.
 
 Set the base version in `METADATA.json`. The build reads the current Git branch
 and short commit ID and stamps `{version}-{branchName}-{commitId}` into the

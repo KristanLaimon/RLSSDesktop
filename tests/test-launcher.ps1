@@ -5,7 +5,7 @@ $runtime = Join-Path $fixture 'lunaria/lunaria-2026-12-12-windows-x86_64'
 $toolchain = Join-Path $fixture 'msys64/ucrt64/bin'
 $ssl = Join-Path $fixture 'msys64/ucrt64/etc/ssl'
 $probe = Join-Path $runtime 'lunaria-sideswipe.exe'
-$gcc = Join-Path $workspace 'msys64/ucrt64/bin/gcc.exe'
+$toolchainBin = Join-Path $workspace 'msys64/ucrt64/bin'
 $previousPath = $env:PATH
 $previousGLBatch = $env:LUNARIA_GL_BATCH
 
@@ -15,9 +15,9 @@ try {
     New-Item -ItemType File -Path (Join-Path $fixture 'RL_Sideswipe.apk'), (Join-Path $ssl 'cert.pem') | Out-Null
     $returnHandler = Join-Path $runtime 'lunaria-epic-return.exe'
     New-Item -ItemType File -Path $returnHandler | Out-Null
-    $env:PATH = "$(Split-Path $gcc);$env:PATH"
+    $env:PATH = "$toolchainBin;$env:PATH"
     $env:LUNARIA_GL_BATCH = $null
-    & $gcc (Join-Path $PSScriptRoot 'launcher_probe.c') -o $probe
+    & rustc --edition 2024 --target x86_64-pc-windows-gnu (Join-Path $PSScriptRoot 'launcher_probe.rs') -o $probe
     if ($LASTEXITCODE -ne 0) { throw 'No se pudo compilar la prueba del lanzador.' }
 
     $output = & powershell.exe -NoProfile -File (Join-Path $fixture 'Run-Sideswipe.ps1')

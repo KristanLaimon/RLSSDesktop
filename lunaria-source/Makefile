@@ -689,7 +689,14 @@ ifneq ($(strip $(SDL_GAMEPAD_ROOT)),)
 SDL_GAMEPAD_CPPFLAGS = -DLUNARIA_SDL_GAMEPADS -I$(SDL_GAMEPAD_ROOT)/include
 $(ARM_EXEC_OBJ): src/luna_sdl_gamepad.h $(SDL_GAMEPAD_ROOT)/include/SDL3/SDL_gamepad.h
 endif
-$(ARM_EXEC_OBJ): | $(BUILD_DIR)
+RUSTC ?= rustc
+ifeq ($(LUNARIA_BIN),lunaria.exe)
+RUST_TARGET ?= x86_64-pc-windows-gnu
+endif
+$(BUILD_DIR)/lunaria_rust.o: src/lib.rs src/luna_window_fit.rs src/luna_rlimit.rs | $(BUILD_DIR)
+	$(RUSTC) --edition 2024 --crate-type lib --emit=obj -C panic=abort -O $(if $(RUST_TARGET),--target $(RUST_TARGET)) $< -o $@
+
+$(ARM_EXEC_OBJ): src/luna_window_fit.h | $(BUILD_DIR)
 $(ARM_EXEC_OBJ): src/arm_exec.cpp src/arm_exec.h src/luna_media_codec.h src/lunaria_os.h src/luna_boot.h src/arm.h src/svc_ids.h src/lib/guest.c src/jvm/jvm.h src/binary128.h src/linker64.h src/trace.h $(DYNARMIC_LIB)
 	$(CXX) -std=c++20 $(OPTFLAGS) -fPIC \
 	    $(SANITIZE) \
@@ -900,7 +907,7 @@ symlink-file-test: test/symlink_file_test.c src/lunaria_file.c src/lunaria_file.
 
 $(ARM_EXEC_OBJ): src/lunaria_file.h src/lib/inc/log_assert.h src/luna_windows_socket_options.h src/luna_astc.h src/luna_astc_upload.h src/luna_rlimit.h src/luna_gamepad.h
 
-LUNARIA_OBJECTS = $(BUILD_DIR)/apk.o $(BUILD_DIR)/loader.o $(ARM_EXEC_OBJ) $(BUILD_DIR)/luna_vulkan.o $(BUILD_DIR)/luna_media_codec.o $(BUILD_DIR)/luna_qfkey.o $(BUILD_DIR)/binary128.o $(BUILD_DIR)/linker64.o $(BUILD_DIR)/arm.o $(BUILD_DIR)/stb_vorbis.o $(BUILD_DIR)/luna_host.o $(LUNA_OS_OBJ) $(LUNA_FNM_OBJ)
+LUNARIA_OBJECTS = $(BUILD_DIR)/apk.o $(BUILD_DIR)/loader.o $(ARM_EXEC_OBJ) $(BUILD_DIR)/lunaria_rust.o $(BUILD_DIR)/luna_vulkan.o $(BUILD_DIR)/luna_media_codec.o $(BUILD_DIR)/luna_qfkey.o $(BUILD_DIR)/binary128.o $(BUILD_DIR)/linker64.o $(BUILD_DIR)/arm.o $(BUILD_DIR)/stb_vorbis.o $(BUILD_DIR)/luna_host.o $(LUNA_OS_OBJ) $(LUNA_FNM_OBJ)
 ifneq (,$(filter src/lunaria_windows.c,$(LUNA_OS_SRC)))
 WINDOWS_STUBS = ANDROID LOG OPENSLES MEDIANDK
 WINDOWS_STUB_OBJECTS = $(addprefix $(BUILD_DIR)/stub_,$(addsuffix .o,$(WINDOWS_STUBS)))
@@ -944,12 +951,16 @@ $(LUNARIA_BIN): $(LUNARIA_OBJECTS) $(ASTC_OBJECT) $(ASTC_LIB) $(HOST_LINK_ALIASE
 	$(CXX) -std=c++20 $(WINDOWS_CRT_FLAGS) $(WINDOWS_ENTRY_FLAGS) $(OPTFLAGS) $(HOST_EXPORT) \
 	    $(SANITIZE) \
 	    $(LUNARIA_LIBDIRS) $(HOST_RPATH) $(LDFLAGS) \
-	    $(BUILD_DIR)/apk.o $(BUILD_DIR)/loader.o $(ARM_EXEC_OBJ) $(BUILD_DIR)/luna_vulkan.o $(BUILD_DIR)/luna_media_codec.o $(BUILD_DIR)/luna_qfkey.o $(BUILD_DIR)/binary128.o $(BUILD_DIR)/linker64.o $(BUILD_DIR)/arm.o $(BUILD_DIR)/stb_vorbis.o $(BUILD_DIR)/luna_host.o $(LUNA_OS_OBJ) $(LUNA_FNM_OBJ) \
+	    $(LUNARIA_OBJECTS) \
 	    $(DYNARMIC_LIBS) $(ASTC_OBJECT) $(ASTC_LIB) \
 	    $(WINDOWS_STUB_OBJECTS) \
 	    $(HOST_DL_LIBS) -lpthread $(HOST_JVM_LIB) \
 	    $(HOST_WINDOW_LIBS) $(HOST_GL_LIBS) $(HOST_Z_LIBS) $(HOST_CRYPTO_LIBS) $(HOST_CHARSET_LIBS) \
 	    $(HOST_AUDIO_LIBS) $(HOST_NATIVE_LIBS) -o $@
+
+lunaria-epic-return.exe: Cargo.toml Cargo.lock src/luna_epic_return.rs
+	cargo build --locked --release --target x86_64-pc-windows-gnu --target-dir target --bin lunaria-epic-return
+	cp target/x86_64-pc-windows-gnu/release/$@ $@
 
 install-bin: $(bins)
 	install -Dm755 $(bins) -t "$(DESTDIR)$(PREFIX)$(BINDIR)"

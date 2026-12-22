@@ -24,4 +24,9 @@ if [ "${LUNARIA_TEST_GLES:-0}" = 1 ]; then
     lunaria-source/src/luna_astc.cpp lunaria-source/test/sideswipe_astc_gl_test.cpp \
     "$astc_lib" -lEGL -lGLESv2 -o astc-gl-test
   ./astc-gl-test
+  if [ "${OS:-}" = Windows_NT ]; then
+    rustc --edition 2024 --target x86_64-pc-windows-gnu tests/gles_probe.rs -o gles-probe.exe
+    ./gles-probe.exe blend
+    ./gles-probe.exe tbo
+  fi
 fi

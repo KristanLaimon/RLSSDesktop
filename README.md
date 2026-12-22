@@ -13,6 +13,10 @@ redistributable files under `lunaria/`. The output is
 runtime files, excluding the game's APK and local game data. The first build
 downloads and verifies the pinned SDL3 release if it is absent from `.deps/`.
 
+Set the base version in `METADATA.json`. The build reads the current Git branch
+and short commit ID and stamps `{version}-{branchName}-{commitId}` into the
+launcher. A detached HEAD uses `detached` in place of the branch name.
+
 Open `RLSSDesk.exe` and select your Rocket League Sideswipe ARM64 APK. Set the
 FPS, resolution, performance profile and controller in the Fyne window, then
 click **Play**. English is the default. Choose **English** or **Español** under

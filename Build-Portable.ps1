@@ -6,6 +6,17 @@ param(
 $ErrorActionPreference = 'Stop'
 Push-Location -LiteralPath $PSScriptRoot
 try {
+    $metadata = Get-Content -LiteralPath 'METADATA.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($metadata.version -isnot [string] -or $metadata.version -notmatch '\A[A-Za-z0-9][A-Za-z0-9.+-]*\z') {
+        throw 'METADATA.json debe contener una version valida.'
+    }
+    $branchName = & git branch --show-current
+    if ($LASTEXITCODE -ne 0) { throw 'No se pudo obtener la rama de Git.' }
+    if (-not $branchName) { $branchName = 'detached' }
+    $commitID = & git rev-parse --short HEAD
+    if ($LASTEXITCODE -ne 0 -or -not $commitID) { throw 'No se pudo obtener el commit de Git.' }
+    $launcherVersion = "$($metadata.version)-$branchName-$commitID"
+
     $runtimeRoot = (Resolve-Path -LiteralPath $Runtime).Path
     $toolchain = Join-Path $PSScriptRoot 'msys64/ucrt64'
     $toolchainBin = Join-Path $toolchain 'bin'
@@ -123,7 +134,8 @@ try {
         Set-Content -LiteralPath $iconScript -Value '1 ICON "assets/app-icon.ico"' -Encoding Ascii
         & (Join-Path $toolchainBin 'windres.exe') --input-format=rc --output-format=coff --input $iconScript --output $iconObject
         if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar el icono de RLSSDesk ($LASTEXITCODE)." }
-        & go build -trimpath -ldflags '-H=windowsgui' -o dist/RLSSDesk.exe ./cmd/sideswipe
+        Write-Host "Building RLSSDesk $launcherVersion"
+        & go build -trimpath -ldflags "-H=windowsgui -X=main.launcherVersion=$launcherVersion" -o dist/RLSSDesk.exe ./cmd/sideswipe
         if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar RLSSDesk ($LASTEXITCODE)." }
     } finally {
         Remove-Item -LiteralPath $iconScript

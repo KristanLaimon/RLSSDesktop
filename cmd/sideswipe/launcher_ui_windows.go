@@ -17,8 +17,8 @@ import (
 	"rlsideswipe/assets"
 )
 
-// Increment the minor version for each program improvement.
-const launcherVersion = "v0.14.0-beta"
+// Build-Portable.ps1 sets the launcher version at link time.
+var launcherVersion = "dev"
 
 var (
 	menuBlue   = color.NRGBA{R: 42, G: 53, B: 88, A: 255}
@@ -143,6 +143,8 @@ func loadingScreen() (*fyne.Container, *fyne.Animation) {
 func mainMenu(setup, options, play, about, credits fyne.CanvasObject) fyne.CanvasObject {
 	background := launcherImage("arena.png")
 	background.FillMode = canvas.ImageFillStretch
+	version := launcherParagraph(launcherVersion)
+	version.Wrapping = fyne.TextWrapBreak
 	return launcherScreen(fyne.NewSize(860, 520),
 		launcherPlacement{background, 0, 0, 1, 1},
 		launcherPlacement{launcherImage("desktop-logo.png"), .023, .075, .382, .326},
@@ -150,7 +152,7 @@ func mainMenu(setup, options, play, about, credits fyne.CanvasObject) fyne.Canva
 		launcherPlacement{container.NewVScroll(options), .45, .19, .53, .61},
 		launcherPlacement{launcherTextSize(play, 23), .438, .814, .137, .072},
 		launcherPlacement{about, .882, .83, .098, .064},
-		launcherPlacement{launcherHeading(launcherVersion, 16), .023, .938, .20, .05},
+		launcherPlacement{version, .018, .91, .40, .085},
 		launcherPlacement{credits, .43, .895, .562, .096},
 	)
 }

@@ -36024,6 +36024,90 @@ static unsigned jni_method_argument(uint32_t svc)
   return 0;
 }
 
+// Queued state calls use only integer arguments and never write a result.
+static bool dispatch_gl_state(uint32_t svc_no, const uint64_t *args) {
+  const GuestVA r0 = args[0], r1 = args[1], r2 = args[2], r3 = args[3];
+  switch (svc_no) {
+  case SVC_GL_BindBuffer:
+    if (r0 == 0x8892u) {
+      g_gl_bound_array_buf = r1;
+      g_gl_buffer_bindings_by_ctx[g_egl_bound_handle].array = r1;
+    } else if (r0 == 0x8893u) {
+      g_gl_bound_elem_buf = r1;
+      GlBufferBindings &eb = g_gl_buffer_bindings_by_ctx[g_egl_bound_handle];
+      eb.element = r1;
+      eb.vao_element[g_gl_bound_vao] = r1;
+    }
+    g_gl_bound_bufs[r0] = r1;   /* all targets, for MapBufferRange keys */
+    if (pfn_glBindBuffer) pfn_glBindBuffer((GLenum)r0,(GLuint)r1);
+    break;
+  case SVC_GL_ActiveTexture:
+    g_gl_active_texture = (GLenum)r0;
+    g_gl_texture_bindings_by_ctx[g_egl_bound_handle].active = g_gl_active_texture;
+    if (pfn_glActiveTexture) pfn_glActiveTexture((GLenum)r0);
+    break;
+  case SVC_GL_DepthFunc:
+    if (pfn_glDepthFunc) pfn_glDepthFunc((GLenum)r0);
+    break;
+  case SVC_GL_DepthMask:
+    g_gl_depth_mask_by_ctx[g_egl_bound_handle] = (GLboolean)(r0 != 0);
+    if (pfn_glDepthMask) pfn_glDepthMask((GLboolean)r0);
+    break;
+  case SVC_GL_ColorMask:
+    if (pfn_glColorMask) pfn_glColorMask((GLboolean)r0,(GLboolean)r1,(GLboolean)r2,(GLboolean)r3);
+    break;
+  case SVC_GL_Scissor:
+    if (pfn_glScissor) {
+      GLsizei width = (GLsizei)r2, height = (GLsizei)r3;
+      native_window_gl_extent((GLint)r0, (GLint)r1, width, height);
+      pfn_glScissor((GLint)r0, (GLint)r1, width, height);
+    }
+    break;
+  case SVC_GL_FrontFace:
+    if (pfn_glFrontFace) pfn_glFrontFace((GLenum)r0);
+    break;
+  case SVC_GL_CullFace:
+    if (pfn_glCullFace) pfn_glCullFace((GLenum)r0);
+    break;
+  case SVC_GL_BlendFuncSeparate:
+    if (pfn_glBlendFuncSeparate) pfn_glBlendFuncSeparate((GLenum)r0,(GLenum)r1,(GLenum)r2,(GLenum)r3);
+    break;
+  case SVC_GL_Uniform1i:
+    if (pfn_glUniform1i) pfn_glUniform1i((GLint)r0,(GLint)r1);
+    break;
+  case SVC_GL_EnableVertexAttribArray:
+    if (pfn_glEnableVertexAttribArray) pfn_glEnableVertexAttribArray((GLuint)r0);
+    break;
+  case SVC_GL_DisableVertexAttribArray:
+    if (pfn_glDisableVertexAttribArray) pfn_glDisableVertexAttribArray((GLuint)r0);
+    break;
+  case SVC_GL_StencilFunc:
+    if (pfn_glStencilFunc) pfn_glStencilFunc((GLenum)r0,(GLint)r1,(GLuint)r2);
+    break;
+  case SVC_GL_StencilMask:
+    if (pfn_glStencilMask) pfn_glStencilMask((GLuint)r0);
+    break;
+  case SVC_GL_StencilOp:
+    if (pfn_glStencilOp) pfn_glStencilOp((GLenum)r0,(GLenum)r1,(GLenum)r2);
+    break;
+  case SVC_GL_BlendFunc:
+    if (pfn_glBlendFunc) pfn_glBlendFunc((GLenum)r0,(GLenum)r1);
+    break;
+  case SVC_GL_BlendEquation:
+    if (pfn_glBlendEquation) pfn_glBlendEquation((GLenum)r0);
+    break;
+  case SVC_GL3_BindSampler:
+    if (pfn_glBindSampler) pfn_glBindSampler((GLuint)r0,(GLuint)r1);
+    break;
+  case SVC_GL3_VertexAttribDivisor:
+    if (pfn_glVertexAttribDivisor) pfn_glVertexAttribDivisor((GLuint)r0,(GLuint)r1);
+    break;
+  default:
+    return false;
+  }
+  return true;
+}
+
 /* The whole switch.  Its frame is about 77 KiB, so the calls that need none of it
  * go through dispatch_svc() below and only the rest pays for it. */
 __attribute__((noinline)) static void dispatch_svc_general(ArmExecCtx &ctx, uint32_t svc_no,
@@ -46066,6 +46150,27 @@ aaudio_write_retry:
 #define ARM_CPTR(va) ((va) ? (const void*)ctx.mem.ptr(va) : nullptr)
 #define ARM_STR_GL(va) ((va) ? ctx.mem.cstr(va) : nullptr)
 
+  case SVC_GL_BindBuffer:
+  case SVC_GL_ActiveTexture:
+  case SVC_GL_DepthFunc:
+  case SVC_GL_DepthMask:
+  case SVC_GL_ColorMask:
+  case SVC_GL_Scissor:
+  case SVC_GL_FrontFace:
+  case SVC_GL_CullFace:
+  case SVC_GL_BlendFuncSeparate:
+  case SVC_GL_Uniform1i:
+  case SVC_GL_EnableVertexAttribArray:
+  case SVC_GL_DisableVertexAttribArray:
+  case SVC_GL_StencilFunc:
+  case SVC_GL_StencilMask:
+  case SVC_GL_StencilOp:
+  case SVC_GL_BlendFunc:
+  case SVC_GL_BlendEquation:
+  case SVC_GL3_BindSampler:
+  case SVC_GL3_VertexAttribDivisor:
+    dispatch_gl_state(svc_no, regs.data());
+    break;
   case SVC_GL_Viewport:
   {
     static int n=0;
@@ -46222,32 +46327,6 @@ aaudio_write_retry:
     }
     if (pfn_glDisable) pfn_glDisable((GLenum)r0);
     break;
-  case SVC_GL_DepthFunc:
-    if (pfn_glDepthFunc) pfn_glDepthFunc((GLenum)r0);
-    break;
-  case SVC_GL_DepthMask:
-    g_gl_depth_mask_by_ctx[g_egl_bound_handle] = (GLboolean)(r0 != 0);
-    if (pfn_glDepthMask) pfn_glDepthMask((GLboolean)r0);
-    break;
-  case SVC_GL_ColorMask:
-    if (pfn_glColorMask) pfn_glColorMask((GLboolean)r0,(GLboolean)r1,(GLboolean)r2,(GLboolean)r3);
-    break;
-  case SVC_GL_Scissor:
-    if (pfn_glScissor) {
-      GLsizei width = (GLsizei)r2, height = (GLsizei)r3;
-      native_window_gl_extent((GLint)r0, (GLint)r1, width, height);
-      pfn_glScissor((GLint)r0, (GLint)r1, width, height);
-    }
-    break;
-  case SVC_GL_FrontFace:
-    if (pfn_glFrontFace) pfn_glFrontFace((GLenum)r0);
-    break;
-  case SVC_GL_CullFace:
-    if (pfn_glCullFace) pfn_glCullFace((GLenum)r0);
-    break;
-  case SVC_GL_BlendFuncSeparate:
-    if (pfn_glBlendFuncSeparate) pfn_glBlendFuncSeparate((GLenum)r0,(GLenum)r1,(GLenum)r2,(GLenum)r3);
-    break;
   case SVC_GL_BlendEquationSeparate:
     if (pfn_glBlendEquationSeparate) pfn_glBlendEquationSeparate((GLenum)r0,(GLenum)r1);
     break;
@@ -46377,19 +46456,6 @@ aaudio_write_retry:
   case SVC_GL_GenBuffers:
     if (pfn_glGenBuffers && r1) pfn_glGenBuffers((GLsizei)r0,(GLuint*)ctx.mem.ptr(r1));
     break;
-  case SVC_GL_BindBuffer:
-    if (r0 == 0x8892u) {
-      g_gl_bound_array_buf = r1;
-      g_gl_buffer_bindings_by_ctx[g_egl_bound_handle].array = r1;
-    } else if (r0 == 0x8893u) {
-      g_gl_bound_elem_buf = r1;
-      GlBufferBindings &eb = g_gl_buffer_bindings_by_ctx[g_egl_bound_handle];
-      eb.element = r1;
-      eb.vao_element[g_gl_bound_vao] = r1;
-    }
-    g_gl_bound_bufs[r0] = r1;   /* all targets, for MapBufferRange keys */
-    if (pfn_glBindBuffer) pfn_glBindBuffer((GLenum)r0,(GLuint)r1);
-    break;
   case SVC_GL_BufferData:
     if (pfn_glBufferData) {
       const void *data = ARM_CPTR(r2);
@@ -46497,11 +46563,6 @@ aaudio_write_retry:
     }
     break;
   }
-  case SVC_GL_ActiveTexture:
-    g_gl_active_texture = (GLenum)r0;
-    g_gl_texture_bindings_by_ctx[g_egl_bound_handle].active = g_gl_active_texture;
-    if (pfn_glActiveTexture) pfn_glActiveTexture((GLenum)r0);
-    break;
   case SVC_GL_DeleteTextures:
     if (pfn_glDeleteTextures && r1) {
       for (uint32_t i = 0; i < r0; ++i) {
@@ -47088,30 +47149,31 @@ aaudio_write_retry:
       GLsizei cnt = (GLsizei)r1;
       if (cnt < 0) cnt = 0;
       if (cnt > 4096) cnt = 4096;
-      std::vector<const char*> strs((size_t)cnt);
-      std::vector<GLint> lens((size_t)cnt, -1);
       const uint32_t pstride = ctx.is_arm64 ? 8u : 4u;
-      // The strings array itself may be a 64-bit pointer.
-      GuestVA strs_va = ctx.is_arm64 ? g_svc_args64[2] : (GuestVA)r2;
-      GuestVA lens_va = ctx.is_arm64 ? g_svc_args64[3] : (GuestVA)r3;
-      for (GLsizei i = 0; i < cnt; ++i) {
-        // A64 string pointers are full 64-bit VAs — keep them that way.
-        GuestVA sva = ctx.is_arm64
-                      ? ctx.mem.read64(strs_va + (GuestVA)i * pstride)
-                      : (GuestVA)ctx.mem.read32(r2 + (uint32_t)i * pstride);
-        strs[(size_t)i] = sva ? ctx.mem.cstr(sva) : nullptr;
-        if (lens_va)
-          lens[(size_t)i] = (GLint)ctx.mem.read32(lens_va + (GuestVA)i * 4u);
-      }
-
+      const GuestVA strs_va = ctx.is_arm64 ? g_svc_args64[2] : r2;
+      const GuestVA lens_va = ctx.is_arm64 ? g_svc_args64[3] : r3;
+      static constexpr char kExternal[] = "samplerExternalOES";
       std::string src;
+      bool submitted = false;
       for (GLsizei i = 0; i < cnt; ++i) {
-        if (!strs[(size_t)i]) continue;
-        if (lens_va && lens[(size_t)i] >= 0)
-          src.append(strs[(size_t)i], (size_t)lens[(size_t)i]);
-        else
-          src.append(strs[(size_t)i]);
+        const GuestVA slot = strs_va + (GuestVA)i * pstride;
+        const GuestVA sva = ctx.is_arm64 ? ctx.mem.read64(slot) : ctx.mem.read32(slot);
+        if (!sva) continue;
+        const char *part = ctx.mem.cstr(sva);
+        if (!part) continue;
+        const GLint length = lens_va ? (GLint)ctx.mem.read32(lens_va + (GuestVA)i * 4u) : -1;
+        const std::string_view text(part, length < 0 ? strlen(part) : (size_t)length);
+        // UE usually submits one string. GL copies it before returning.
+        if (cnt == 1 && !LUNARIA_ENV("LUNARIA_TRACE_GLSHADER") &&
+            !LUNARIA_ENV("LUNARIA_DBG_VID") && text.find(kExternal) == std::string_view::npos) {
+          const GLint size = (GLint)text.size();
+          pfn_glShaderSource((GLuint)r0, 1, &part, &size);
+          submitted = true;
+          break;
+        }
+        src.append(text);
       }
+      if (submitted) break;
       if (LUNARIA_ENV("LUNARIA_TRACE_GLSHADER")) {
         static int n = 0;
         if (n++ < 8)
@@ -47142,7 +47204,6 @@ aaudio_write_retry:
        * the frame is not in). Point the sampler at the target the texture is
        * actually on. */
       {
-        static const char *kExternal = "samplerExternalOES";
         bool rewrote = false;
         if (LUNARIA_ENV("LUNARIA_DBG_VID") && src.find("textureCoord")!=std::string::npos) fprintf(stderr,"[viddbg] SHADER>>>\n%s\n<<<\n",src.c_str());
         for (size_t at = src.find(kExternal); at != std::string::npos;
@@ -47385,9 +47446,6 @@ aaudio_write_retry:
     break;
 
 
-  case SVC_GL_Uniform1i:
-    if (pfn_glUniform1i) pfn_glUniform1i((GLint)r0,(GLint)r1);
-    break;
   case SVC_GL_Uniform2i: {
     const GLint values[2] = { (GLint)r1, (GLint)r2 };
     if (pfn_glUniform2iv) pfn_glUniform2iv((GLint)r0, 1, values);
@@ -47514,12 +47572,6 @@ aaudio_write_retry:
   }
 
 
-  case SVC_GL_EnableVertexAttribArray:
-    if (pfn_glEnableVertexAttribArray) pfn_glEnableVertexAttribArray((GLuint)r0);
-    break;
-  case SVC_GL_DisableVertexAttribArray:
-    if (pfn_glDisableVertexAttribArray) pfn_glDisableVertexAttribArray((GLuint)r0);
-    break;
   case SVC_GL_VertexAttribPointer:
     // (idx,size,type,norm, stride,ptr) — A64: x4/x5; A32: [sp]
     if (pfn_glVertexAttribPointer) {
@@ -47862,26 +47914,14 @@ aaudio_write_retry:
     break;
 
 
-  case SVC_GL_StencilFunc:
-    if (pfn_glStencilFunc) pfn_glStencilFunc((GLenum)r0,(GLint)r1,(GLuint)r2);
-    break;
   case SVC_GL_StencilFuncSeparate:
     if (pfn_glStencilFuncSeparate) pfn_glStencilFuncSeparate((GLenum)r0,(GLenum)r1,(GLint)r2,(GLuint)r3);
-    break;
-  case SVC_GL_StencilMask:
-    if (pfn_glStencilMask) pfn_glStencilMask((GLuint)r0);
-    break;
-  case SVC_GL_StencilOp:
-    if (pfn_glStencilOp) pfn_glStencilOp((GLenum)r0,(GLenum)r1,(GLenum)r2);
     break;
   case SVC_GL_StencilOpSeparate:
     if (pfn_glStencilOpSeparate) pfn_glStencilOpSeparate((GLenum)r0,(GLenum)r1,(GLenum)r2,(GLenum)r3);
     break;
 
 
-  case SVC_GL_BlendFunc:
-    if (pfn_glBlendFunc) pfn_glBlendFunc((GLenum)r0,(GLenum)r1);
-    break;
   case SVC_GL_TexParameterf:
     if (pfn_glTexParameterf) pfn_glTexParameterf((GLenum)r0,(GLenum)r1,rf(r2));
     break;
@@ -48003,9 +48043,6 @@ aaudio_write_retry:
     ret32(pfn_glIsRenderbuffer ? (uint32_t)pfn_glIsRenderbuffer((GLuint)r0) : 0u);
     break;
 
-  case SVC_GL_BlendEquation:
-    if (pfn_glBlendEquation) pfn_glBlendEquation((GLenum)r0);
-    break;
   case SVC_GL_BlendColor:
     if (pfn_glBlendColor) pfn_glBlendColor(rf(r0),rf(r1),rf(r2),rf(r3));
     break;
@@ -55555,9 +55592,6 @@ fputws_done:
   case SVC_GL3_IsVertexArray:
     ret32(pfn_glIsVertexArray ? (uint32_t)pfn_glIsVertexArray((GLuint)r0) : 0u);
     break;
-  case SVC_GL3_BindSampler:
-    if (pfn_glBindSampler) pfn_glBindSampler((GLuint)r0,(GLuint)r1);
-    break;
   case SVC_GL3_BindBufferBase:
     if (pfn_glBindBufferBase)
       pfn_glBindBufferBase((GLenum)r0,(GLuint)r1,(GLuint)r2);
@@ -55876,9 +55910,6 @@ fputws_done:
     ret32(gl_sync_lookup(r0) ? 1u : 0u);
     break;
   }
-  case SVC_GL3_VertexAttribDivisor:
-    if (pfn_glVertexAttribDivisor) pfn_glVertexAttribDivisor((GLuint)r0,(GLuint)r1);
-    break;
   case SVC_GL3_IsQuery:
     ret32(pfn_glIsQuery ? (uint32_t)pfn_glIsQuery((GLuint)r0) : 0u);
     break;
@@ -75497,12 +75528,22 @@ static void a64_gl_replay(ArmExecCtx &ctx, bool lock_held)
    * entries are not ours to replay yet, and ours stay queued behind them. */
   if (__atomic_exchange_n(&q[1], 1u, __ATOMIC_ACQUIRE)) return;
   ArmLockGuardIf lock(!lock_held);
-  const uint64_t used = q[0] < LUN_GLQ_RING_BYTES / 8u - 2u ? q[0] : 0;
+  const uint64_t used = q[0] <= LUN_GLQ_RING_BYTES / 8u - 2u ? q[0] : 0;
+  static const bool trace_calls = LUNARIA_ENV("LUNARIA_SVC_TIME") ||
+      LUNARIA_ENV("LUNARIA_TRACE_SLOW_SVC") || LUNARIA_ENV("LUNARIA_SVC_HISTO") ||
+      LUNARIA_ENV("LUNARIA_WATCH64") || LUNARIA_ENV("LUNARIA_WATCH64_STR");
+  const bool direct = !trace_calls && !g_gl_debug_registered.load(std::memory_order_acquire);
   const auto saved_args = g_svc_args64;
-  for (uint64_t pos = 0; pos < used;) {
+  for (uint64_t pos = 0; pos + 7u <= used;) {
     const uint64_t *e = q + 2u + pos;
     const uint32_t id = (uint32_t)e[0];
     const uint64_t dbytes = e[0] >> 32;
+    pos += 7u + ((dbytes + 7u) >> 3);
+    if (pos > used) break;
+    if (direct && dispatch_gl_state(id, e + 1)) {
+      ++g_a64_slice_svcs;
+      continue;
+    }
     std::array<uint64_t, 16> regs = {};
     for (unsigned i = 0; i < 6; ++i) {
       regs[i] = e[1 + i];
@@ -75510,7 +75551,6 @@ static void a64_gl_replay(ArmExecCtx &ctx, bool lock_held)
     }
     g_svc_args64[6] = g_svc_args64[7] = 0;
     dispatch_svc(ctx, id, regs);
-    pos += 7u + ((dbytes + 7u) >> 3);
   }
   g_svc_args64 = saved_args;
   q[0] = 0;

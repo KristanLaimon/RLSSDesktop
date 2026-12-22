@@ -26,11 +26,10 @@ try {
                    '--target', 'x86_64-pc-windows-gnu', '--target-dir', 'lunaria-source/target')
     Invoke-RuntimeTestCommand cargo.exe (@('test', '--all-targets') + $cargoArgs)
     if ($TestEpicReturn) {
-        Invoke-RuntimeTestCommand cargo.exe (@('build') + $cargoArgs)
+        Invoke-RuntimeTestCommand cargo.exe (@('build', '--bins', '--example', 'epic_return_test') + $cargoArgs)
         Copy-Item 'lunaria-source/target/x86_64-pc-windows-gnu/release/lunaria-epic-return.exe' $output
         $receiver = Join-Path $output 'return.exe'
-        Invoke-RuntimeTestCommand gcc.exe ($flags + @('lunaria-source/test/sideswipe_return_test.c',
-            'lunaria-source/src/luna_epic_windows.c', '-o', $receiver, '-lshell32', '-ladvapi32'))
+        Copy-Item 'lunaria-source/target/x86_64-pc-windows-gnu/release/examples/epic_return_test.exe' $receiver
         # Use a disposable scheme so the test never activates an installed game's association.
         ('eos.' + [Guid]::NewGuid().ToString('N')) | & $receiver
         if ($LASTEXITCODE -ne 0) { throw "Epic return test failed ($LASTEXITCODE)" }
@@ -58,13 +57,9 @@ try {
         }
     }
     $hostObject = Join-Path $output 'lunaria_windows.o'
-    $rustObject = Join-Path $output 'lunaria_rust.o'
-    Invoke-RuntimeTestCommand rustc.exe @('--edition', '2024', '--crate-type', 'lib', '--emit=obj',
-        '-C', 'panic=abort', '-O', '--target', 'x86_64-pc-windows-gnu',
-        'lunaria-source/src/lib.rs', '-o', $rustObject)
     Invoke-RuntimeTestCommand gcc.exe ($flags + @('-c', 'lunaria-source/src/lunaria_windows.c', '-o', $hostObject))
     foreach ($name in @('file_identity', 'random_fd', 'socket_options', 'poll', 'timezone',
-                         'rlimit', 'audio_clock', 'browser', 'resident', 'gamepad', 'window_fit')) {
+                         'audio_clock', 'resident', 'gamepad')) {
         $source = "lunaria-source/test/sideswipe_${name}_test"
         $exe = Join-Path $output "$name.exe"
         if (Test-Path -LiteralPath "$source.cpp") {
@@ -72,9 +67,7 @@ try {
             if ($name -eq 'gamepad' -and (Test-Path -LiteralPath "$sdl/bin/SDL3.dll")) {
                 $testFlags = @('-DLUNARIA_SDL_GAMEPADS', "-I$sdl/include", "-L$sdl/lib", '-lSDL3')
             }
-            Invoke-RuntimeTestCommand g++.exe ($flags + @('-std=c++20', "$source.cpp", $rustObject, '-o', $exe, '-lws2_32') + $testFlags)
-        } elseif ($name -eq 'window_fit') {
-            Invoke-RuntimeTestCommand gcc.exe ($flags + @("$source.c", $rustObject, '-o', $exe))
+            Invoke-RuntimeTestCommand g++.exe ($flags + @('-std=c++20', "$source.cpp", '-o', $exe, '-lws2_32') + $testFlags)
         } else {
             Invoke-RuntimeTestCommand gcc.exe ($flags + @("$source.c", $hostObject, '-o', $exe) + $libraries)
         }

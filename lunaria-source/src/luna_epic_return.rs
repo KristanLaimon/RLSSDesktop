@@ -1,30 +1,20 @@
 #![windows_subsystem = "windows"]
 
+use lunaria::valid_return;
 use std::{
     env,
     fs::OpenOptions,
     io::Write,
-    os::windows::{
-        fs::OpenOptionsExt,
-        io::{AsRawHandle, RawHandle},
-    },
+    os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
     process::ExitCode,
     ptr, thread,
     time::{Duration, Instant},
 };
 
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn GetNamedPipeServerProcessId(pipe: RawHandle, pid: *mut u32) -> i32;
-    fn PeekNamedPipe(
-        pipe: RawHandle,
-        buffer: *mut u8,
-        size: u32,
-        read: *mut u32,
-        available: *mut u32,
-        remaining: *mut u32,
-    ) -> i32;
-}
+use windows_sys::Win32::{
+    Storage::FileSystem::SECURITY_IDENTIFICATION,
+    System::Pipes::{GetNamedPipeServerProcessId, PeekNamedPipe},
+};
 
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
@@ -54,20 +44,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn valid_return(uri: &[u8]) -> bool {
-    (38..8192).contains(&uri.len())
-        && uri.starts_with(b"eos.")
-        && uri[4..36]
-            .iter()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && uri[36] == b':'
-        && !uri[37..]
-            .iter()
-            .any(|c| matches!(*c, 0..=0x20 | 0x7f | b'"' | b'\\'))
-}
-
 fn forward(pid: u32, uri: &[u8]) -> bool {
-    const SECURITY_IDENTIFICATION: u32 = 0x10000;
     let Ok(mut pipe) = OpenOptions::new()
         .read(true)
         .write(true)

@@ -56,6 +56,7 @@ try {
         'lunaria-epic-return.exe' = 'lunaria-source/lunaria-epic-return.exe'
         'cert.pem' = (Join-Path $toolchain 'etc/ssl/cert.pem')
         'licenses/Lunaria.txt' = 'lunaria-source/LICENSE'
+        'licenses/windows-rs.txt' = 'lunaria-source/LICENSE.windows-rs'
         'licenses/ASTC.txt' = 'astc-encoder/LICENSE.txt'
         'libastcdec-sse4.1-shared.dll' = 'astc-encoder/build-runtime/Source/libastcdec-sse4.1-shared.dll'
         'licenses/simplewebp.txt' = 'lunaria-source/LICENSE.simplewebp'

@@ -78,3 +78,41 @@ fn dimension(bytes: &[u8]) -> Option<i32> {
     }
     (value > 0).then_some(value)
 }
+
+#[test]
+fn parse_and_center() {
+    for (ratio, width, height, fitted) in [
+        (c"5:4", 5, 4, 900),
+        (c"4:3", 4, 3, 960),
+        (c" 16: +9", 16, 9, 1280),
+    ] {
+        let aspect = unsafe { luna_parse_window_aspect(ratio.as_ptr()) };
+        assert_eq!((aspect.width, aspect.height), (width, height));
+        let fit = luna_fit_window(1280, 720, aspect.width, aspect.height);
+        assert_eq!((fit.width, fit.height), (fitted, 720));
+    }
+    assert_eq!(
+        unsafe { luna_parse_window_aspect(core::ptr::null()) }.width,
+        0
+    );
+    for invalid in [c"", c"16:0", c"16:9junk", c"100:9", c"16:9:1"] {
+        assert_eq!(
+            unsafe { luna_parse_window_aspect(invalid.as_ptr()) }.width,
+            0
+        );
+    }
+    for (width, height, expected) in [
+        (1024, 576, (0, 0, 1024, 576)),
+        (1920, 1000, (71, 0, 1777, 1000)),
+        (1280, 900, (0, 90, 1280, 720)),
+        (0, 0, (0, 0, 0, 0)),
+        (
+            2_000_000_000,
+            1_000_000_000,
+            (111_111_111, 0, 1_777_777_777, 1_000_000_000),
+        ),
+    ] {
+        let fit = luna_fit_window(width, height, 16, 9);
+        assert_eq!((fit.x, fit.y, fit.width, fit.height), expected);
+    }
+}

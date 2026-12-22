@@ -11,3 +11,14 @@ pub extern "C" fn luna_default_guest_rlimit(resource: u32, arm64: bool, stack_si
         _ => 0x4000_0000,
     }
 }
+
+#[test]
+fn android_resource_limits() {
+    for arm64 in [false, true] {
+        assert_eq!(luna_default_guest_rlimit(7, arm64, 8192), 1024);
+        assert_eq!(luna_default_guest_rlimit(3, arm64, 8192), 8192);
+        assert_eq!(luna_default_guest_rlimit(0, arm64, 8192), 0x4000_0000);
+    }
+    assert_eq!(luna_default_guest_rlimit(9, true, 8192), u64::MAX);
+    assert_eq!(luna_default_guest_rlimit(9, false, 8192), 0xc000_0000);
+}

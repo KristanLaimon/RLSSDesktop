@@ -44358,19 +44358,22 @@ __attribute__((noinline)) static void dispatch_svc_general(ArmExecCtx &ctx, uint
      * `looper == 0` is a wildcard for callers that do not pass one: any thread. */
     const uint32_t my_looper = ARM_ALOOPER_BASE + g_current_tid;
     auto try_fds = [&]() -> bool {
-      /* Iterate over a copy: a callback is guest code and may add or
-       * remove registrations while it runs. */
-      const std::vector<ALooperFd> snapshot = g_alooper_fds;
-      for (const auto &e : snapshot) {
+      for (const auto &e : g_alooper_fds) {
         if (e.fd < 0) continue;
         if (e.looper && e.looper != my_looper) continue;
+        /* The private input pipe is signaled on the transition from empty
+         * to nonempty. Avoid polling the host pipe on every idle input pass. */
+        if (e.fd == g_ndk_input_pipe[0] && g_ndk_input_q.empty()) continue;
         struct pollfd pfd = luna_pollfd_make(e.fd, e.poll_events);
         if (luna_socket_poll(&pfd, 1, 0) <= 0) continue;
         const uint32_t revents = alooper_guest_events(pfd.revents);
         if (!revents) continue;
         if (e.callback) {
-          run_callback(e, revents);
-          if (r1) ctx.mem.write32(r1, (uint32_t)e.fd);
+          /* Guest callbacks can mutate the registrations. Copy the entry
+           * being dispatched and return before touching the iterator again. */
+          const ALooperFd ready = e;
+          run_callback(ready, revents);
+          if (r1) ctx.mem.write32(r1, (uint32_t)ready.fd);
           if (r2) ctx.mem.write32(r2, revents);
           ret32((uint32_t)-2 /* ALOOPER_POLL_CALLBACK */);
           return true;

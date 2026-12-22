@@ -222,22 +222,24 @@ static int zip_index(struct zip *z, const char *path)
   z->entries = calloc((size_t)count, sizeof(*z->entries));
   if (!z->entries)
     goto fail;
+  if (count && zip_seek(z, cd))
+    goto fail;
   uint64_t pos = cd;
   for (uint64_t i = 0; i < count; i++) {
     unsigned char h[46];
-    if (pos > cd + cd_size || cd + cd_size - pos < 46 || zip_seek(z, pos) || fread(h, 1, 46, z->f) != 46 || le32(h) != 0x02014b50)
+    if (cd + cd_size - pos < sizeof h || fread(h, 1, sizeof h, z->f) != sizeof h || le32(h) != 0x02014b50)
       goto fail;
     size_t nl = le16(h + 28), xl = le16(h + 30), cl = le16(h + 32);
     if (!nl || nl >= APK_PATH || 46 + nl + xl + cl > cd + cd_size - pos)
       goto fail;
     struct zip_entry *e = z->entries + z->count++;
     e->name = malloc(nl + 1);
-    unsigned char *extra = malloc(xl ? xl : 1);
-    if (!e->name || !extra) {
+    unsigned char *extra = xl ? malloc(xl) : NULL;
+    if (!e->name || (xl && !extra)) {
       free(extra);
       goto fail;
     }
-    if (fread(e->name, 1, nl, z->f) != nl || fread(extra, 1, xl, z->f) != xl) {
+    if (fread(e->name, 1, nl, z->f) != nl || (xl && fread(extra, 1, xl, z->f) != xl)) {
       free(extra);
       goto fail;
     }
@@ -279,6 +281,8 @@ static int zip_index(struct zip *z, const char *path)
     if (e->offset > z->size || e->compressed > z->size - e->offset)
       goto fail;
     pos += 46 + nl + xl + cl;
+    if (cl && i + 1 < count && zip_seek(z, pos))
+      goto fail;
   }
   return 0;
 fail:

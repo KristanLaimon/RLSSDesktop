@@ -1,153 +1,182 @@
 #!/usr/bin/env python3
-"""Generate committed C data from Unicode 15.0 UCD.zip and Python's RFC3454 tables.
-Usage: python3 scripts/generate-unicode-tables.py /path/to/UCD.zip
-No Unicode library is required when building or running Lunaria.
+"""Generate Rust tables from Unicode 15.0, Unicode 16 block names and Python's RFC 3454 data.
+
+Usage: python3 scripts/generate-unicode-tables.py UCD.zip Blocks.txt
 """
-import sys, zipfile, stringprep
+import stringprep
+import sys
+import zipfile
 from fractions import Fraction
 from pathlib import Path
-z=zipfile.ZipFile(sys.argv[1])
-N=0x110000
-cats=('Cn','Lu','Ll','Lt','Lm','Lo','Mn','Me','Mc','Nd','Nl','No','Zs','Zl','Zp','Cc','Cf','Co','Cs','Pd','Ps','Pe','Pc','Po','Sm','Sc','Sk','So','Pi','Pf')
-category=bytearray(N); flags=bytearray(N); combining=bytearray(N)
-cases={}; title_cases={}; decomps={}
-def lines(name):
- for l in z.read(name).decode().splitlines():
-  l=l.split('#')[0].strip()
-  if l: yield [s.strip() for s in l.split(';')]
-def points(s):
- r=s.split('..'); return range(int(r[0],16),int(r[-1],16)+1)
-first=None
-for row in lines('UnicodeData.txt'):
- cp=int(row[0],16); cat=cats.index(row[2]); ccc=int(row[3])
- if row[1].endswith(', First>'): first=cp; continue
- if row[1].endswith(', Last>'):
-  for c in range(first,cp+1): category[c]=cat; combining[c]=ccc
-  first=None; continue
- category[cp]=cat; combining[cp]=ccc
- upper=int(row[12],16) if row[12] else cp
- lower=int(row[13],16) if row[13] else cp
- title=int(row[14],16) if row[14] else cp
- if (upper,lower)!=(cp,cp): cases[cp]=(upper,lower)
- if title!=upper: title_cases[cp]=title
- if row[5]:
-  seq=row[5].split(); compat=seq[0].startswith('<')
-  if compat: seq=seq[1:]
-  decomps[cp]=(compat,[int(s,16) for s in seq])
-for name in ('DerivedCoreProperties.txt','PropList.txt'):
- for row in lines(name):
-  if row[1] in ('Alphabetic','Ideographic','Lowercase','Uppercase'):
-   bit=('Alphabetic','Ideographic','Lowercase','Uppercase').index(row[1])
-   for cp in points(row[0]): flags[cp]|=1<<bit
-exclude=set()
-for row in lines('DerivedNormalizationProps.txt'):
- if row[1]=='Full_Composition_Exclusion': exclude.update(points(row[0]))
-compose=sorted((seq[0],seq[1],cp) for cp,(compat,seq) in decomps.items() if not compat and len(seq)==2 and cp not in exclude)
-def ranges(values):
- result=[]; start=0; last=values(0)
- for cp in range(1,N):
-  value=values(cp)
-  if value!=last:
-   if any(last):result.append((start,cp-1,*last))
-   start=cp;last=value
- if any(last):result.append((start,N-1,*last))
- return result
-out=['/* Generated from Unicode 15.0.0 UCD. License: LICENSE.unicode. */',
- 'static const struct uc_range { uint32_t first,last; uint8_t category,flags,ccc; } uc_ranges[]={']
-out+=['{%#x,%#x,%d,%d,%d},'%r for r in ranges(lambda cp:(category[cp],flags[cp],combining[cp]))];out+=['};','static const struct uc_range uc_ascii[128]={']
-out+=['{%#x,%#x,%d,%d,%d},'%(cp,cp,category[cp],flags[cp],combining[cp]) for cp in range(128)];out+=['};']
-out+=['static const struct uc_case { uint32_t cp,upper,lower; } uc_cases[]={']
-out+=['{%#x,%#x,%#x},'%(cp,*v) for cp,v in sorted(cases.items())];out+=['};']
-out+=['static const struct uc_title_case { uint32_t cp,title; } uc_title_cases[]={']
-out+=['{%#x,%#x},'%(cp,v) for cp,v in sorted(title_cases.items())];out+=['};']
-pool=[];rows=[]
-for cp,(compat,seq) in sorted(decomps.items()):
- rows.append((cp,len(pool),len(seq),int(compat)));pool+=seq
-out+=['static const uint32_t uc_decomp_data[]={'+','.join(hex(c) for c in pool)+'};',
- 'static const struct uc_decomp { uint32_t cp,offset; uint8_t length,compat; } uc_decomps[]={']
-out+=['{%#x,%d,%d,%d},'%r for r in rows];out+=['};',
- 'static const struct uc_pair { uint32_t first,second,composed; } uc_pairs[]={']
-out+=['{%#x,%#x,%#x},'%r for r in compose];out+=['};']
-# RFC 3491 uses the Unicode 3.2 tables in Python's standard library.
-prep=bytearray(N);mapping={}
-for cp in range(N):
- c=chr(cp)
- prep[cp]=(int(stringprep.in_table_a1(c)) | (int(any(f(c) for f in (
-  stringprep.in_table_c12,stringprep.in_table_c22,stringprep.in_table_c3,
-  stringprep.in_table_c4,stringprep.in_table_c5,stringprep.in_table_c6,
-  stringprep.in_table_c7,stringprep.in_table_c8,stringprep.in_table_c9)))<<1)
-  | (int(stringprep.in_table_d1(c))<<2) | (int(stringprep.in_table_d2(c))<<3))
- if stringprep.in_table_b1(c): mapping[cp]=[]
- elif not prep[cp]&1:
-  m=stringprep.map_table_b2(c)
-  if m!=c:mapping[cp]=[ord(x) for x in m]
-out+=['static const struct prep_range { uint32_t first,last; uint8_t flags; } prep_ranges[]={']
-out+=['{%#x,%#x,%d},'%r for r in ranges(lambda cp:(prep[cp],))];out+=['};']
-pool=[];rows=[]
-for cp,seq in sorted(mapping.items()):rows.append((cp,len(pool),len(seq)));pool+=seq
-out+=['static const uint32_t prep_data[]={'+','.join(hex(c) for c in pool)+'};',
- 'static const struct prep_map { uint32_t cp,offset; uint8_t length; } prep_maps[]={']
-out+=['{%#x,%d,%d},'%r for r in rows];out+=['};']
-Path(__file__).resolve().parents[1].joinpath('src/unicode/character_data.h').write_text('\n'.join(out)+'\n')
 
-# Java numeric values include Unihan-derived values as well as UnicodeData.
-numeric={}
-for row in lines('extracted/DerivedNumericValues.txt'):
- value=Fraction(row[3])
- result=int(value) if value.denominator==1 and 0<=value<=0x7fffffff else -2
- for cp in points(row[0]): numeric[cp]=result
-out=['/* Generated from Unicode 15.0.0 UCD. License: LICENSE.unicode. */',
- 'static const struct uc_numeric { uint32_t cp; int32_t value; } uc_numeric_values[]={']
-out+=['{%#x,%d},'%(cp,value) for cp,value in sorted(numeric.items())]
-out+=['};']
-Path(__file__).resolve().parents[1].joinpath('src/unicode/numeric_data.h').write_text('\n'.join(out)+'\n')
+ROOT = Path(__file__).resolve().parents[1]
+OUTPUT = ROOT / "src" / "unicode" / "tables.rs"
+COUNT = 0x110000
+CATEGORIES = "Cn Lu Ll Lt Lm Lo Mn Me Mc Nd Nl No Zs Zl Zp Cc Cf Co Cs Pd Ps Pe Pc Po Sm Sc Sk So Pi Pf".split()
+BIDI = "L R AL EN ES ET AN CS NSM BN B S WS ON LRE LRO RLE RLO PDF LRI RLI FSI PDI".split()
+FLAGS = ("Alphabetic", "Ideographic", "Lowercase", "Uppercase")
+PROHIBITED = (
+    stringprep.in_table_c12, stringprep.in_table_c22, stringprep.in_table_c3,
+    stringprep.in_table_c4, stringprep.in_table_c5, stringprep.in_table_c6,
+    stringprep.in_table_c7, stringprep.in_table_c8, stringprep.in_table_c9,
+)
+archive = zipfile.ZipFile(sys.argv[1])
+if "15.0.0" not in archive.read("ReadMe.txt").decode():
+    sys.exit("Expected Unicode 15.0.0 UCD.zip")
+blocks = Path(sys.argv[2]).read_text(encoding="utf-8")
+if "Blocks-16.0.0.txt" not in blocks:
+    sys.exit("Expected Unicode 16.0.0 Blocks.txt")
 
-# UAX #14/#29 boundary properties and official conformance fixtures.
-root = Path(__file__).resolve().parents[1]
-archive = z
-count = 0x110000
-lb_names = 'XX AI AL B2 BA BB BK CB CJ CL CM CP CR EB EM EX GL H2 H3 HL HY ID IN IS JL JT JV LF NL NS NU OP PO PR QU RI SA SG SP SY WJ ZW ZWJ'.split()
-gb_names = 'Other CR LF Control Extend ZWJ Regional_Indicator Prepend SpacingMark L V T LV LVT'.split()
-lb = bytearray(count)
-gb = bytearray(count)
-flags = bytearray(count)
 
 def rows(name):
-    for line in archive.read(name).decode().splitlines():
-        line = line.split('#')[0].strip()
+    source = blocks if name == "Blocks.txt" else archive.read(name).decode()
+    for line in source.splitlines():
+        line = line.partition("#")[0].strip()
         if line:
-            code, value = map(str.strip, line.split(';')[:2])
-            ends = code.split('..')
-            yield int(ends[0], 16), int(ends[-1], 16), value
+            yield [part.strip() for part in line.split(";")]
 
-for first, last, value in rows('LineBreak.txt'):
-    lb[first:last + 1] = bytes([lb_names.index(value)]) * (last + 1 - first)
-for first, last, value in rows('auxiliary/GraphemeBreakProperty.txt'):
-    gb[first:last + 1] = bytes([gb_names.index(value)]) * (last + 1 - first)
-for name, accepted, bit in [('emoji/emoji-data.txt', ['Extended_Pictographic'], 1),
-                            ('EastAsianWidth.txt', ['F', 'W', 'H'], 2)]:
-    for first, last, value in rows(name):
+
+def points(value):
+    ends = value.split("..")
+    return range(int(ends[0], 16), int(ends[-1], 16) + 1)
+
+
+def table(name, rust_type, values, width=1):
+    output.append(f"pub(super) static {name}: &[{rust_type}] = &[")
+    values = list(values)
+    for index in range(0, len(values), width):
+        output.append("    " + ", ".join(values[index:index + width]) + ",")
+    output.append("];\n")
+
+
+def index_unique(values):
+    unique = {}
+    indices = [unique.setdefault(value, len(unique)) for value in values]
+    return list(unique), indices
+
+
+def emit_mapping(name, mapping):
+    pool = []
+    entries = []
+    for cp, (compatibility, sequence) in sorted(mapping.items()):
+        entries.append(f"({cp:#x}, {len(pool)}, {len(sequence)}, {str(compatibility).lower()})")
+        pool.extend(sequence)
+    assert len(pool) < 65536
+    table(name, "(u32, u16, u8, bool)", entries)
+    table(name + "_DATA", "u32", map(hex, pool), 10)
+
+
+output = [
+    "// Generated by scripts/generate-unicode-tables.py from Unicode 15.0.0 and Blocks 16.0.0.",
+    "// Data license: LICENSE.unicode.",
+    "use super::{Properties, Line, Grapheme};\n",
+]
+category = bytearray(COUNT)
+flags = bytearray(COUNT)
+combining = bytearray(COUNT)
+direction = [-1] * COUNT
+cases = []
+decompositions = {}
+for row in rows("UnicodeData.txt"):
+    cp = int(row[0], 16)
+    if row[1].endswith(", First>"):
+        first = cp
+        continue
+    start = first if row[1].endswith(", Last>") else cp
+    for point in range(start, cp + 1):
+        category[point] = CATEGORIES.index(row[2])
+        combining[point] = int(row[3])
+        direction[point] = BIDI.index(row[4])
+    upper, lower, title = (int(value, 16) if value else cp for value in row[12:15])
+    if (upper, lower, title) != (cp, cp, cp):
+        cases.append((cp, upper, lower, title))
+    if row[5]:
+        seq = row[5].split()
+        compat = seq[0].startswith("<")
+        decompositions[cp] = (compat, [int(c, 16) for c in seq[int(compat):]])
+
+for name in ("DerivedCoreProperties.txt", "PropList.txt"):
+    for code, prop, *_ in rows(name):
+        if prop in FLAGS:
+            for cp in points(code):
+                flags[cp] |= 1 << FLAGS.index(prop)
+
+line = ["XX"] * COUNT
+grapheme = ["Other"] * COUNT
+break_flags = bytearray(COUNT)
+for source, destination in [
+    ("LineBreak.txt", line),
+    ("auxiliary/GraphemeBreakProperty.txt", grapheme),
+]:
+    for code, value, *_ in rows(source):
+        for cp in points(code):
+            destination[cp] = value
+for source, accepted, flag in [
+    ("emoji/emoji-data.txt", {"Extended_Pictographic"}, 1),
+    ("EastAsianWidth.txt", {"F", "W", "H"}, 2),
+]:
+    for code, value, *_ in rows(source):
         if value in accepted:
-            for cp in range(first, last + 1):
-                flags[cp] |= bit
-out = ['/* Generated from Unicode 15.0.0 UCD. License: LICENSE.unicode. */',
-       'enum uc_lb { ' + ', '.join('LB_' + x for x in lb_names) + ' };',
-       'enum uc_gb { ' + ', '.join('GB_' + x for x in gb_names) + ' };',
-       'static const struct uc_break_range { uint32_t first, last; uint8_t lb, gb, flags; } uc_break_ranges[] = {']
-start = 0
-previous = (lb[0], gb[0], flags[0])
-for cp in range(1, count + 1):
-    current = (lb[cp], gb[cp], flags[cp]) if cp < count else None
-    if current != previous:
-        out.append('{0x%x,0x%x,%d,%d,%d},' % (start, cp - 1, *previous))
-        start, previous = cp, current
-out.append('};')
-out.append('static const struct uc_break_range uc_break_ascii[] = {')
-for cp in range(128):
-    out.append('{0x%x,0x%x,%d,%d,%d},' % (cp, cp, lb[cp], gb[cp], flags[cp]))
-out.append('};')
-(root / 'src/unicode/break_data.h').write_text('\n'.join(out) + '\n')
-fixtures = root / 'test/unicode-breaks'
-fixtures.mkdir(exist_ok=True)
-for name in ['GraphemeBreakTest.txt', 'LineBreakTest.txt']:
-    (fixtures / name).write_bytes(archive.read('auxiliary/' + name))
+            for cp in points(code):
+                break_flags[cp] |= flag
+
+# Share equal pages across planes. Lookup uses two indices, including for
+# unassigned code points with non-default line or pictographic properties.
+properties, indices = index_unique(zip(category, flags, combining, direction, line, grapheme, break_flags))
+pages, page_indices = index_unique(tuple(indices[i:i + 256]) for i in range(0, COUNT, 256))
+table("PROPERTIES", "Properties", (
+    f"Properties {{ category: {cat}, flags: {prop}, combining: {ccc}, direction: {bidi}, "
+    f"line: Line::{lb.title()}, grapheme: Grapheme::{gb.title() if gb.isupper() else gb.replace('_', '')}, break_flags: {bf} }}"
+    for cat, prop, ccc, bidi, lb, gb, bf in properties
+))
+table("PAGE", "u8" if len(pages) <= 256 else "u16", map(str, page_indices), 20)
+table("INDEX", "u8" if len(properties) <= 256 else "u16", (str(i) for page in pages for i in page), 20)
+
+table("CASES", "(u32, u32, u32, u32)", ("(%#x, %#x, %#x, %#x)" % row for row in cases))
+excluded = set()
+for code, prop, *_ in rows("DerivedNormalizationProps.txt"):
+    if prop == "Full_Composition_Exclusion":
+        excluded.update(points(code))
+compositions = sorted(
+    (sequence[0], sequence[1], cp) for cp, (compat, sequence) in decompositions.items()
+    if not compat and len(sequence) == 2 and cp not in excluded
+)
+table("PAIRS", "(u32, u32, u32)", ("(%#x, %#x, %#x)" % row for row in compositions))
+emit_mapping("DECOMPOSITIONS", decompositions)
+
+numeric = {}
+for code, _, _, value, *_ in rows("extracted/DerivedNumericValues.txt"):
+    number = Fraction(value)
+    result = int(number) if number.denominator == 1 and 0 <= number <= 0x7fffffff else -2
+    for cp in points(code):
+        numeric[cp] = result
+table("NUMERIC", "(u32, i32)", ("(%#x, %d)" % item for item in sorted(numeric.items())))
+table("BLOCKS", "(&str, u32, u32)", (
+    f'("{name.lower().replace(" ", "").replace("_", "").replace("-", "")}", {span.start:#x}, {span.stop - 1:#x})'
+    for code, name in rows("Blocks.txt") for span in [points(code)]
+))
+
+# RFC 3491 Nameprep uses Unicode 3.2 independent of the Java Character version.
+mapping = {}
+ranges = []
+previous = start = 0
+for cp in range(COUNT):
+    char = chr(cp)
+    unassigned = stringprep.in_table_a1(char)
+    value = (int(unassigned) | (int(any(check(char) for check in PROHIBITED)) << 1)
+             | (int(stringprep.in_table_d1(char)) << 2) | (int(stringprep.in_table_d2(char)) << 3))
+    if value != previous:
+        if previous:
+            ranges.append((start, cp - 1, previous))
+        previous, start = value, cp
+    if stringprep.in_table_b1(char):
+        mapping[cp] = (False, [])
+    elif not unassigned:
+        mapped = stringprep.map_table_b2(char)
+        if mapped != char:
+            mapping[cp] = (False, list(map(ord, mapped)))
+if previous:
+    ranges.append((start, COUNT - 1, previous))
+table("PREP_RANGES", "(u32, u32, u8)", ("(%#x, %#x, %d)" % r for r in ranges))
+emit_mapping("PREP", mapping)
+OUTPUT.write_text("\n".join(output).rstrip() + "\n", encoding="utf-8", newline="\n")

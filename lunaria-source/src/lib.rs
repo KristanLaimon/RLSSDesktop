@@ -23,4 +23,5 @@ mod luna_language_tag;
 mod luna_present;
 mod luna_rlimit;
 mod luna_window_fit;
+mod unicode;
 mod webview_cdp;

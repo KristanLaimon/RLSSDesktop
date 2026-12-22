@@ -2,6 +2,7 @@
 // Based on the Sea of Stars algorithm by Rich Felker (April 2012),
 // from musl 1.2.5 src/regex/fnmatch.c. See src/lib/musl/COPYRIGHT.
 
+use crate::unicode;
 use core::ffi::{CStr, c_char, c_int};
 
 const PATHNAME: c_int = 1;
@@ -12,11 +13,6 @@ const CASEFOLD: c_int = 16;
 const NO_MATCH: c_int = 1;
 const INVALID_SCALAR: i32 = -1;
 const SLASH: i32 = b'/' as i32;
-
-struct Unicode {
-    fold: extern "C" fn(i32) -> i32,
-    has_class: extern "C" fn(i32, c_int) -> bool,
-}
 
 #[derive(Clone, Copy)]
 enum Token<'a> {
@@ -29,27 +25,20 @@ enum Token<'a> {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn luna_fnmatch_with_unicode(
+unsafe extern "C" fn luna_fnmatch(
     pattern: *const c_char,
     text: *const c_char,
     flags: c_int,
-    fold: extern "C" fn(i32) -> i32,
-    has_class: extern "C" fn(i32, c_int) -> bool,
 ) -> c_int {
     if pattern.is_null() || text.is_null() {
         return NO_MATCH;
     }
     let pattern = unsafe { CStr::from_ptr(pattern) }.to_bytes();
     let text = unsafe { CStr::from_ptr(text) }.to_bytes();
-    c_int::from(!matches_pattern(
-        pattern,
-        text,
-        flags,
-        &Unicode { fold, has_class },
-    ))
+    c_int::from(!matches_pattern(pattern, text, flags))
 }
 
-fn matches_pattern(mut pattern: &[u8], mut text: &[u8], flags: c_int, unicode: &Unicode) -> bool {
+fn matches_pattern(mut pattern: &[u8], mut text: &[u8], flags: c_int) -> bool {
     if flags & PATHNAME != 0 {
         loop {
             let mut boundary = 0;
@@ -68,7 +57,7 @@ fn matches_pattern(mut pattern: &[u8], mut text: &[u8], flags: c_int, unicode: &
                 return false;
             }
             let end = slash.unwrap_or(text.len());
-            if !matches_component(&pattern[..boundary], &text[..end], flags, unicode) {
+            if !matches_component(&pattern[..boundary], &text[..end], flags) {
                 return false;
             }
             if delimiter == 0 {
@@ -80,20 +69,19 @@ fn matches_pattern(mut pattern: &[u8], mut text: &[u8], flags: c_int, unicode: &
     }
     if flags & LEADING_DIR != 0 {
         for (i, &byte) in text.iter().enumerate() {
-            if byte == b'/' && matches_component(pattern, &text[..i], flags, unicode) {
+            if byte == b'/' && matches_component(pattern, &text[..i], flags) {
                 return true;
             }
         }
     }
-    matches_component(pattern, text, flags, unicode)
+    matches_component(pattern, text, flags)
 }
 
-fn matches_component(pattern: &[u8], text: &[u8], flags: c_int, unicode: &Unicode) -> bool {
+fn matches_component(pattern: &[u8], text: &[u8], flags: c_int) -> bool {
     if flags & PERIOD != 0 && text.starts_with(b".") && !pattern.starts_with(b".") {
         return false;
     }
-    let Some((mut pattern, mut text)) = match_until_star(pattern, text, flags, unicode, false)
-    else {
+    let Some((mut pattern, mut text)) = match_until_star(pattern, text, flags, false) else {
         return false;
     };
     if pattern.is_empty() {
@@ -127,15 +115,7 @@ fn matches_component(pattern: &[u8], text: &[u8], flags: c_int, unicode: &Unicod
             tail_text -= 1;
         }
     }
-    if match_until_star(
-        &pattern[tail_pattern..],
-        &text[tail_text..],
-        flags,
-        unicode,
-        false,
-    )
-    .is_none()
-    {
+    if match_until_star(&pattern[tail_pattern..], &text[tail_text..], flags, false).is_none() {
         return false;
     }
     pattern = &pattern[..tail_pattern];
@@ -143,7 +123,7 @@ fn matches_component(pattern: &[u8], text: &[u8], flags: c_int, unicode: &Unicod
 
     while !pattern.is_empty() {
         if let Some((remaining_pattern, remaining_text)) =
-            match_until_star(pattern, text, flags, unicode, true)
+            match_until_star(pattern, text, flags, true)
         {
             pattern = remaining_pattern;
             text = remaining_text;
@@ -166,7 +146,6 @@ fn match_until_star<'a, 'b>(
     mut pattern: &'a [u8],
     mut text: &'b [u8],
     flags: c_int,
-    unicode: &Unicode,
     interior: bool,
 ) -> Option<(&'a [u8], &'b [u8])> {
     loop {
@@ -190,12 +169,12 @@ fn match_until_star<'a, 'b>(
         let folded = if flags & CASEFOLD == 0 {
             scalar
         } else {
-            (unicode.fold)(scalar)
+            unicode::fold(scalar)
         };
         let matched = match item {
             Token::Question => true,
             Token::Literal(literal) => literal == scalar || literal == folded,
-            Token::Bracket(contents) => match_bracket(contents, scalar, folded, unicode),
+            Token::Bracket(contents) => match_bracket(contents, scalar, folded),
             _ => false,
         };
         if !matched {
@@ -237,7 +216,7 @@ fn token(pattern: &[u8], flags: c_int) -> (Token<'_>, usize) {
     }
 }
 
-fn match_bracket(contents: &[u8], scalar: i32, folded: i32, unicode: &Unicode) -> bool {
+fn match_bracket(contents: &[u8], scalar: i32, folded: i32) -> bool {
     let inverted = matches!(contents.first(), Some(b'^' | b'!'));
     let mut index = usize::from(inverted);
     let mut previous = if inverted {
@@ -268,10 +247,7 @@ fn match_bracket(contents: &[u8], scalar: i32, folded: i32, unicode: &Unicode) -
             // Preserve musl's scan position at the final byte of the range endpoint.
             remaining = &remaining[width..];
         } else if let Some((kind, name, width)) = bracket_expression(remaining) {
-            if kind == b':'
-                && let Some(class) = class_id(name)
-                && ((unicode.has_class)(scalar, class) || (unicode.has_class)(folded, class))
-            {
+            if kind == b':' && (has_class(scalar, name) || has_class(folded, name)) {
                 return !inverted;
             }
             remaining = &remaining[width..];
@@ -322,23 +298,27 @@ fn decode(text: &[u8]) -> Option<(i32, usize)> {
     Some(scalar.map_or((INVALID_SCALAR, 1), |value| (value as i32, width)))
 }
 
-fn class_id(name: &[u8]) -> Option<c_int> {
-    // Keep IDs in the order used by the Unicode adapter in luna_unicode.c.
-    Some(match name {
-        b"alnum" => 0,
-        b"alpha" => 1,
-        b"blank" => 2,
-        b"cntrl" => 3,
-        b"digit" => 4,
-        b"graph" => 5,
-        b"lower" => 6,
-        b"print" => 7,
-        b"punct" => 8,
-        b"space" => 9,
-        b"upper" => 10,
-        b"xdigit" => 11,
-        _ => return None,
-    })
+fn has_class(cp: i32, class: &[u8]) -> bool {
+    if cp < 0 {
+        return false;
+    }
+    match class {
+        b"alnum" => unicode::luna_uc_property(cp, unicode::ALNUM),
+        b"alpha" => unicode::luna_uc_property(cp, unicode::ALPHABETIC),
+        b"blank" => unicode::luna_uc_blank(cp),
+        b"cntrl" => unicode::luna_uc_control(cp),
+        b"digit" => unicode::luna_uc_digit(cp),
+        b"graph" => unicode::luna_uc_graph(cp),
+        b"lower" => unicode::luna_uc_property(cp, unicode::LOWERCASE),
+        b"print" => unicode::luna_uc_print(cp),
+        // The C locale includes ASCII symbols in POSIX punctuation.
+        b"punct" if cp < 128 => (cp as u8).is_ascii_punctuation(),
+        b"punct" => unicode::luna_uc_punct(cp),
+        b"space" => unicode::luna_uc_space(cp),
+        b"upper" => unicode::luna_uc_property(cp, unicode::UPPERCASE),
+        b"xdigit" => unicode::luna_uc_xdigit(cp),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -347,16 +327,6 @@ mod tests {
 
     #[test]
     fn matches_glob_components_and_path_flags() {
-        extern "C" fn fold(codepoint: i32) -> i32 {
-            match codepoint as u32 {
-                0xe9 => 0xc9,
-                _ => codepoint,
-            }
-        }
-        extern "C" fn has_class(codepoint: i32, class: c_int) -> bool {
-            class == 4 && (i32::from(b'0')..=i32::from(b'9')).contains(&codepoint)
-        }
-        let unicode = Unicode { fold, has_class };
         for (pattern, text, flags, expected) in [
             ("a*ab*bc", "aababbc", 0, true),
             ("a*ab*bc", "aabbc/", 0, false),
@@ -372,6 +342,9 @@ mod tests {
             ("\\*", "*", NO_ESCAPE, false),
             ("[![:digit:]]", "9", 0, false),
             ("[[:digit:]]", "9", 0, true),
+            ("[[:digit:]]", "٣", 0, true),
+            ("[[:punct:]]", "$", 0, true),
+            ("[[:alpha:]]", "猫", 0, true),
             ("[a-z]", "q", 0, true),
             ("[z-a]", "a", 0, true),
             ("[[]", "[", 0, true),
@@ -380,11 +353,11 @@ mod tests {
             ("*É?", "pré猫", 0, false),
         ] {
             assert_eq!(
-                matches_pattern(pattern.as_bytes(), text.as_bytes(), flags, &unicode),
+                matches_pattern(pattern.as_bytes(), text.as_bytes(), flags),
                 expected,
                 "{pattern:?} {text:?} {flags}"
             );
         }
-        assert!(!matches_pattern(b"\xff/a", b"x/a", PATHNAME, &unicode));
+        assert!(!matches_pattern(b"\xff/a", b"x/a", PATHNAME));
     }
 }

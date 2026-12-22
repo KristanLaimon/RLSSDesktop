@@ -621,7 +621,7 @@ runtime/libOpenSLES.so: src/trace.h
 # ICU compile/link flags or an ICU package dependency to implement DVM APIs.
 PATH_GEOMETRY_SRC = src/dvm/dvm_path.c
 PATH_GEOMETRY_HDR = src/luna_poly_ops.h
-DVM_SRC = src/dvm/calendar.c $(PATH_GEOMETRY_SRC) src/luna_unicode.c src/dvm/dex.c src/dvm/dvm.c src/dvm/dvm_runtime.c src/dvm/dvm_jni.c \
+DVM_SRC = src/dvm/calendar.c $(PATH_GEOMETRY_SRC) src/dvm/dex.c src/dvm/dvm.c src/dvm/dvm_runtime.c src/dvm/dvm_jni.c \
           src/dvm/dvm_net.c src/dvm/dvm_media.c src/dvm/regex.c src/dvm/charset.c src/dvm/apk_signers.c src/dvm/dvm_sqlite.c
 DVM_SRC += src/luna_process_ipc.c
 # Every header under src/ is an input of the emulator: dvm_runtime.c is a unity
@@ -676,7 +676,15 @@ ifneq ($(strip $(SDL_GAMEPAD_ROOT)),)
 SDL_GAMEPAD_CPPFLAGS = -DLUNARIA_SDL_GAMEPADS -I$(SDL_GAMEPAD_ROOT)/include
 $(ARM_EXEC_OBJ): src/luna_sdl_gamepad.h $(SDL_GAMEPAD_ROOT)/include/SDL3/SDL_gamepad.h
 endif
-RUST_SOURCES = $(wildcard src/*.rs)
+RUST_SOURCES = $(wildcard src/*.rs src/*/*.rs)
+RUST_UNICODE_EXPORTS = luna_fnmatch luna_idn_convert luna_uc_alnum luna_uc_alpha \
+    luna_uc_blank luna_uc_block luna_uc_breaks_utf16 luna_uc_compose \
+    luna_uc_control luna_uc_defined luna_uc_digit luna_uc_directionality \
+    luna_uc_graph luna_uc_grapheme_break luna_uc_language_tag luna_uc_lower \
+    luna_uc_lowercase luna_uc_numeric_value luna_uc_print luna_uc_property \
+    luna_uc_punct luna_uc_space luna_uc_spacechar luna_uc_title \
+    luna_uc_type luna_uc_upper luna_uc_uppercase luna_uc_whitespace \
+    luna_uc_xdigit luna_unicode_normalize
 RUST_CDP_EXPORTS = lunaria_cdp_close lunaria_cdp_host_close lunaria_cdp_host_open \
     lunaria_cdp_host_set_nonblocking lunaria_cdp_json_image lunaria_cdp_json_integer \
     lunaria_cdp_json_quote lunaria_cdp_json_raw lunaria_cdp_json_string \
@@ -696,17 +704,17 @@ HOST_OS_TEST_RUST = $(RUST_RUNTIME)
 else ifeq ($(LUNA_OS_NAME),Darwin)
 RUST_LIBS = -lSystem -lresolv
 # libjvm resolves these Rust functions from the executable at load time.
-RUST_EXPORTS = -Wl,-u,_luna_java_file_normalize,-u,_luna_java_file_resolve,-u,_luna_fnmatch_with_unicode,-u,_luna_uc_language_tag,-u,_luna_display_refresh_hz \
+RUST_EXPORTS = -Wl,-u,_luna_java_file_normalize,-u,_luna_java_file_resolve,-u,_luna_display_refresh_hz \
               -Wl,-u,_luna_certs_open_bundle_with,-u,_luna_certs_make_cache_with \
-              $(foreach symbol,$(RUST_CDP_EXPORTS),-Wl,-u,_$(symbol))
+              $(foreach symbol,$(RUST_CDP_EXPORTS) $(RUST_UNICODE_EXPORTS),-Wl,-u,_$(symbol))
 else
 ifneq (,$(filter -m32,$(CFLAGS) $(LDFLAGS)))
 RUST_TARGET ?= i686-unknown-linux-gnu
 endif
 RUST_LIBS = -ldl -lpthread -lm -lrt -lutil
-RUST_EXPORTS = -Wl,-u,luna_java_file_normalize,-u,luna_java_file_resolve,-u,luna_fnmatch_with_unicode,-u,luna_uc_language_tag,-u,luna_display_refresh_hz \
+RUST_EXPORTS = -Wl,-u,luna_java_file_normalize,-u,luna_java_file_resolve,-u,luna_display_refresh_hz \
               -Wl,-u,luna_certs_open_bundle_with,-u,luna_certs_make_cache_with \
-              $(foreach symbol,$(RUST_CDP_EXPORTS),-Wl,-u,$(symbol))
+              $(foreach symbol,$(RUST_CDP_EXPORTS) $(RUST_UNICODE_EXPORTS),-Wl,-u,$(symbol))
 endif
 RUST_RUNTIME = target/$(if $(RUST_TARGET),$(RUST_TARGET)/)release/liblunaria.a
 $(RUST_RUNTIME): Cargo.toml Cargo.lock $(RUST_SOURCES)
@@ -948,7 +956,7 @@ $(HOST_EXPORT): Makefile scripts/windows-exports.py $(LUNARIA_OBJECTS) $(HOST_DL
 	python3 scripts/windows-exports.py "$(HOST_NM)" "$@" $(LUNARIA_OBJECTS) $(HOST_DL_LIBS) $(HOST_JVM_LIB) $(WINDOWS_STUB_OBJECTS)
 	printf '  %s\n' luna_binary128_from_string luna_binary128_from_wstring >> "$@"
 	printf '  %s\n' luna_java_file_normalize luna_java_file_resolve >> "$@"
-	printf '  %s\n' luna_uc_language_tag >> "$@"
+	printf '  %s\n' $(RUST_UNICODE_EXPORTS) >> "$@"
 	printf '  %s\n' luna_display_refresh_hz >> "$@"
 	printf '  %s\n' $(RUST_CDP_EXPORTS) >> "$@"
 	printf '  %s\n' arm_lock_acquire arm_lock_release arm_lock_held arm_lock_unlock_all \
@@ -1126,10 +1134,10 @@ DVM_DEX ?=
 # through a real title's boot.
 # luna_ime.o comes along because the overlay presents through it: the input
 # method is part of the surface now, not a separate layer.
-test/test_boot_card: test/boot_card_test.c src/dvm/dvm_net.c src/luna_unicode.c $(DVM_HDR) $(LUNA_OS_OBJ) $(BUILD_DIR)/luna_input.o $(BUILD_DIR)/luna_overlay.o $(BUILD_DIR)/luna_boot.o $(BUILD_DIR)/luna_ime.o $(BUILD_DIR)/luna_qfkey.o \
+test/test_boot_card: test/boot_card_test.c src/dvm/dvm_net.c $(DVM_HDR) $(LUNA_OS_OBJ) $(BUILD_DIR)/luna_input.o $(BUILD_DIR)/luna_overlay.o $(BUILD_DIR)/luna_boot.o $(BUILD_DIR)/luna_ime.o $(BUILD_DIR)/luna_qfkey.o \
                      src/luna_boot.h $(RUST_RUNTIME)
 	$(CC) -std=c11 -O2 -g $(CPPFLAGS) -D_GNU_SOURCE $(HOST_TEST_RPATH) \
-	    test/boot_card_test.c src/dvm/dvm_net.c src/luna_unicode.c $(LUNA_OS_OBJ) $(BUILD_DIR)/luna_input.o $(BUILD_DIR)/luna_overlay.o $(BUILD_DIR)/luna_boot.o $(BUILD_DIR)/luna_ime.o $(BUILD_DIR)/luna_qfkey.o \
+	    test/boot_card_test.c src/dvm/dvm_net.c $(LUNA_OS_OBJ) $(BUILD_DIR)/luna_input.o $(BUILD_DIR)/luna_overlay.o $(BUILD_DIR)/luna_boot.o $(BUILD_DIR)/luna_ime.o $(BUILD_DIR)/luna_qfkey.o \
 	    $(RUST_RUNTIME) $(RUST_LIBS) \
 	    $(HOST_GL_LIBS) $(HOST_WINDOW_LIBS) $(HOST_AUDIO_LIBS) $(HOST_CRYPTO_LIBS) $(HOST_SYSTEM_DL_LIBS) -lm -o $@
 
@@ -2720,16 +2728,9 @@ host-pattern-test:
 $(BUILD_DIR)/apk.o: src/apk.c src/luna_boot.h src/lunaria_os.h src/dvm/dvm_lib.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -D_GNU_SOURCE -c $< -o $@
 
-.PHONY: unicode-test apk-launcher-test
-$(BUILD_DIR)/test_unicode: test/unicode_test.c src/luna_unicode.c src/luna_unicode.h src/unicode/character_data.h src/unicode/bidi_data.h src/unicode/breaks.h src/unicode/break_data.h | $(BUILD_DIR)
-	$(CC) -std=c11 -D_GNU_SOURCE $(CPPFLAGS) test/unicode_test.c src/luna_unicode.c -o $@
-unicode-test: $(BUILD_DIR)/test_unicode
-	$(BUILD_DIR)/test_unicode
-$(BUILD_DIR)/test_unicode_breaks: test/unicode_break_test.c src/luna_unicode.c src/luna_unicode.h src/unicode/character_data.h src/unicode/bidi_data.h src/unicode/breaks.h src/unicode/break_data.h | $(BUILD_DIR)
-	$(CC) -std=c11 -g -O1 -Wall -Wextra -D_GNU_SOURCE $(CPPFLAGS) $(DVM_TEST_SAN) test/unicode_break_test.c src/luna_unicode.c -o $@
-unicode-break-test: $(BUILD_DIR)/test_unicode_breaks
-	$(BUILD_DIR)/test_unicode_breaks
-.PHONY: unicode-break-test
+.PHONY: unicode-test unicode-break-test apk-launcher-test
+unicode-test unicode-break-test:
+	MAKEFLAGS= cargo test --locked --lib $(if $(RUST_TARGET),--target $(RUST_TARGET)) unicode::
 $(BUILD_DIR)/test_calendar: test/calendar_test.c src/dvm/calendar.c src/dvm/dvm_lib.h | $(BUILD_DIR)
 	$(CC) -std=c11 -g -O1 -Wall -Wextra -Werror -Isrc $(DVM_TEST_SAN) test/calendar_test.c src/dvm/calendar.c -o $@
 calendar-test: $(BUILD_DIR)/test_calendar

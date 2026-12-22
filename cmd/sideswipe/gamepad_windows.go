@@ -111,18 +111,17 @@ func normalizeGamepadSources(value string, language launcherLanguage) (string, e
 	}
 	sources := strings.Split(value, ",")
 	for i, source := range sources {
-		name := strings.ToUpper(strings.TrimSpace(source))
-		found := false
-		for _, control := range gamepadControls {
-			if name == control.name {
-				found = true
+		name := strings.TrimSpace(source)
+		sources[i] = ""
+		for index, control := range gamepadControls {
+			if strings.EqualFold(name, control.name) || strings.EqualFold(name, gamepadControlLabel(index, language)) {
+				sources[i] = control.name
 				break
 			}
 		}
-		if !found {
+		if sources[i] == "" {
 			return "", fmt.Errorf(language.text("invalid physical button %q", "botón físico inválido %q"), source)
 		}
-		sources[i] = name
 	}
 	return strings.Join(sources, ","), nil
 }

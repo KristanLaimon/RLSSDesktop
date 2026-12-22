@@ -9,6 +9,9 @@ func TestNormalizeGamepadSources(t *testing.T) {
 	}{
 		{input: "  "},
 		{input: "y, rt ", want: "Y,RT"},
+		{input: " rb ", want: "RIGHT_SHOULDER"},
+		{input: "LB", want: "LEFT_SHOULDER"},
+		{input: "L3, View, D-pad up", want: "LEFT_THUMB,BACK,DPAD_UP"},
 		{input: " DPAD_UP , left_thumb ", want: "DPAD_UP,LEFT_THUMB"},
 		{input: "X,", invalid: true},
 		{input: "X;A=B", invalid: true},

@@ -68,9 +68,11 @@ stick while using the keyboard for boost and jump.
 
 Open **Configure keyboard…** to change any of the seven keyboard actions.
 Enter names such as `Space`, `LeftShift`, or `Up`. Separate alternative keys
-with commas, and leave a field blank to use its default. **Save** applies the
-bindings the next time you start the game. **Reset** restores the defaults
-when you save.
+with commas. Empty fields use any default keys still available. Assigning a
+key to a new action removes it from its default action. If you explicitly
+assign a key to two actions, the menu marks the conflict in red. **Save**
+applies the bindings the next time you start the game. **Reset** restores the
+defaults when you save.
 
 ## Lua mods
 

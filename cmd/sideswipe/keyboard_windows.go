@@ -8,6 +8,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/go-gl/glfw/v3.3/glfw"
 )
@@ -32,7 +33,7 @@ func showKeyboardMapping(window fyne.Window, language launcherLanguage, saved st
 	bindings := strings.Split(saved, ";")
 	for i, action := range keyboardActions {
 		entry := widget.NewEntry()
-		entry.SetPlaceHolder(action.defaults)
+		entry.AlwaysShowValidationError = true
 		if len(bindings) == len(keyboardActions) {
 			entry.SetText(bindings[i])
 		}
@@ -40,22 +41,36 @@ func showKeyboardMapping(window fyne.Window, language launcherLanguage, saved st
 		fields[i] = widget.NewFormItem(text(action.en, action.es), entry)
 	}
 	instructions := widget.NewLabel(text(
-		"Enter key names such as Space, LeftShift, or Up. Separate alternatives with commas. Leave a field empty to use its default. Changes apply the next time you start the game.",
-		"Escribe nombres de teclas como Space, LeftShift o Up. Separa las alternativas con comas. Deja un campo vacío para usar su valor predeterminado. Los cambios se aplican al iniciar el juego.",
+		"Separate alternative keys with commas. Empty fields use any default keys still available. Changes apply the next time you start the game.",
+		"Separa las teclas alternativas con comas. Los campos vacíos usan las teclas predeterminadas que sigan disponibles. Los cambios se aplican al iniciar el juego.",
 	))
 	instructions.Wrapping = fyne.TextWrapWord
-	feedback := widget.NewLabel("")
+	message := &widget.TextSegment{Style: widget.RichTextStyle{ColorName: theme.ColorNameError}}
+	feedback := widget.NewRichText(message)
 	feedback.Wrapping = fyne.TextWrapWord
 	feedback.Hide()
 	form := widget.NewForm(fields...)
 	content := container.NewBorder(instructions, feedback, nil, nil, container.NewVScroll(form))
+	showError := func(err error) {
+		if err == nil {
+			feedback.Hide()
+		} else {
+			message.Text = err.Error()
+			feedback.Show()
+			feedback.Refresh()
+		}
+		content.Refresh()
+	}
 	editor := dialog.NewCustomWithoutButtons(text("Configure keyboard", "Configurar teclado"), content, window)
-	save := widget.NewButton(text("Save", "Guardar"), func() {
+	entryBindings := func() []string {
 		bindings := make([]string, len(entries))
 		for i, entry := range entries {
 			bindings[i] = strings.TrimSpace(entry.Text)
 		}
-		mapping := strings.Join(bindings, ";")
+		return bindings
+	}
+	save := widget.NewButton(text("Save", "Guardar"), func() {
+		mapping := strings.Join(entryBindings(), ";")
 		if strings.Trim(mapping, ";") == "" {
 			mapping = ""
 		}
@@ -64,19 +79,38 @@ func showKeyboardMapping(window fyne.Window, language launcherLanguage, saved st
 			err = saveMapping(mapping)
 		}
 		if err != nil {
-			feedback.SetText(err.Error())
-			feedback.Show()
+			showError(err)
 			return
 		}
 		editor.Hide()
 	})
 	save.Importance = widget.HighImportance
+	update := func() {
+		var firstError error
+		for i, binding := range resolveKeyboardBindings(entryBindings(), language) {
+			entries[i].SetPlaceHolder(binding.placeholder)
+			entries[i].SetValidationError(binding.err)
+			if firstError == nil {
+				firstError = binding.err
+			}
+		}
+		showError(firstError)
+		if firstError != nil {
+			save.Disable()
+		} else {
+			save.Enable()
+		}
+	}
+	for _, entry := range entries {
+		entry.OnChanged = func(string) { update() }
+	}
+	update()
 	editor.SetButtons([]fyne.CanvasObject{
 		widget.NewButton(text("Reset", "Restablecer"), func() {
 			for _, entry := range entries {
 				entry.SetText("")
 			}
-			feedback.Hide()
+			update()
 		}),
 		widget.NewButton(text("Cancel", "Cancelar"), editor.Hide),
 		save,
@@ -95,21 +129,68 @@ func keyboardMappingCodes(mapping string, language launcherLanguage) (string, er
 		return "", fmt.Errorf("%s", language.text("Invalid keyboard configuration. Open Configure keyboard to reset it.",
 			"Configuración de teclado inválida. Abre Configurar teclado para restablecerla."))
 	}
-	for i, action := range keyboardActions {
-		if strings.TrimSpace(bindings[i]) == "" {
-			bindings[i] = action.defaults
+	for i, binding := range resolveKeyboardBindings(bindings, language) {
+		if binding.err != nil {
+			return "", binding.err
 		}
-		keys := strings.Split(bindings[i], ",")
-		for j, source := range keys {
-			key := keyboardGLFWKey(source)
-			if key == glfw.KeyUnknown {
-				return "", fmt.Errorf(language.text("%s: invalid key %q", "%s: tecla inválida %q"), language.text(action.en, action.es), source)
-			}
-			keys[j] = strconv.Itoa(int(key))
-		}
-		bindings[i] = strings.Join(keys, ",")
+		bindings[i] = strings.Join(binding.codes, ",")
 	}
 	return strings.Join(bindings, ";"), nil
+}
+
+type keyboardBinding struct {
+	codes       []string
+	placeholder string
+	err         error
+}
+
+func resolveKeyboardBindings(bindings []string, language launcherLanguage) [len(keyboardActions)]keyboardBinding {
+	text := language.text
+	var resolved [len(keyboardActions)]keyboardBinding
+	claimed := make(map[glfw.Key]int)
+	for i, binding := range bindings {
+		if strings.TrimSpace(binding) == "" {
+			continue
+		}
+		for _, source := range strings.Split(binding, ",") {
+			key := keyboardGLFWKey(source)
+			if key == glfw.KeyUnknown {
+				action := keyboardActions[i]
+				resolved[i].err = fmt.Errorf(text("%s: invalid key %q", "%s: tecla inválida %q"), text(action.en, action.es), source)
+				continue
+			}
+			if previous, exists := claimed[key]; exists {
+				if previous != i {
+					first, second := keyboardActions[previous], keyboardActions[i]
+					err := fmt.Errorf(text("%s is assigned to both %s and %s.", "%s está asignada a %s y %s."),
+						strings.TrimSpace(source), text(first.en, first.es), text(second.en, second.es))
+					resolved[previous].err = err
+					resolved[i].err = err
+				}
+				continue
+			}
+			claimed[key] = i
+			resolved[i].codes = append(resolved[i].codes, strconv.Itoa(int(key)))
+		}
+	}
+	for i, action := range keyboardActions {
+		var defaults []string
+		for _, source := range strings.Split(action.defaults, ", ") {
+			key := keyboardGLFWKey(source)
+			if _, taken := claimed[key]; taken {
+				continue
+			}
+			defaults = append(defaults, source)
+			if strings.TrimSpace(bindings[i]) == "" {
+				resolved[i].codes = append(resolved[i].codes, strconv.Itoa(int(key)))
+			}
+		}
+		resolved[i].placeholder = strings.Join(defaults, ", ")
+		if resolved[i].placeholder == "" {
+			resolved[i].placeholder = text("Unassigned", "Sin asignar")
+		}
+	}
+	return resolved
 }
 
 var keyboardNamedKeys = map[string]glfw.Key{

@@ -99,7 +99,7 @@ int main()
   assert(hybrid.buttons == physical_boost.buttons && hybrid.axes == physical_boost.axes);
 
   assert(keyboard.configure("340;90;67;265;264;263;262,68"));
-  assert(!keyboard.configure("74;32;75;87;83;65;"));
+  assert(!keyboard.configure("74;32;75;87;83;65;68,"));
   assert(!keyboard.key(GLFW_KEY_J, GLFW_PRESS));
   assert(keyboard.key(GLFW_KEY_LEFT_SHIFT, GLFW_PRESS));
   assert(keyboard.key(GLFW_KEY_Z, GLFW_PRESS));
@@ -108,6 +108,17 @@ int main()
   keyboard.merge(hybrid);
   assert(hybrid.buttons[GLFW_GAMEPAD_BUTTON_A] && hybrid.buttons[GLFW_GAMEPAD_BUTTON_B]);
   assert(hybrid.axes[0] == 1.f && hybrid.axes[1] == .75f);
+
+  assert(keyboard.configure("75;74;;87,265;83,264;65,263;68,262"));
+  assert(keyboard.key(GLFW_KEY_K, GLFW_PRESS));
+  auto remapped_keyboard = LunaPadState{};
+  keyboard.merge(remapped_keyboard);
+  assert(remapped_keyboard.buttons[GLFW_GAMEPAD_BUTTON_B] && !remapped_keyboard.buttons[GLFW_GAMEPAD_BUTTON_A]);
+  assert(keyboard.key(GLFW_KEY_K, GLFW_RELEASE));
+  assert(keyboard.key(GLFW_KEY_J, GLFW_PRESS));
+  remapped_keyboard = {};
+  keyboard.merge(remapped_keyboard);
+  assert(remapped_keyboard.buttons[GLFW_GAMEPAD_BUTTON_A] && !remapped_keyboard.buttons[GLFW_GAMEPAD_BUTTON_B]);
 
   const float raw_axes[] = {-.5f, .75f, .5f, -.75f, -1.f, .5f};
   unsigned char raw_buttons[12]{};

@@ -66,7 +66,7 @@ class LunaKeyboardGamepad {
     for (size_t action = 0; action < bindings.size(); ++action) {
       const auto separator = value.find(';');
       auto sources = value.substr(0, separator);
-      for (;;) {
+      while (!sources.empty()) {
         const auto comma = sources.find(',');
         const auto code = sources.substr(0, comma);
         if (code.empty()) return false;
@@ -77,6 +77,7 @@ class LunaKeyboardGamepad {
         bindings[action].push_back(key);
         if (comma == std::string_view::npos) break;
         sources.remove_prefix(comma + 1);
+        if (sources.empty()) return false;
       }
       if (action + 1 == bindings.size()) {
         if (separator != std::string_view::npos) return false;

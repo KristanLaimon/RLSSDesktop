@@ -19,7 +19,6 @@ extern "C" {
 #endif
 
 /* Refresh advertised to Android for the lifetime of this process. */
-enum { LUNA_DISPLAY_MAX_HZ = 180 };
 unsigned luna_display_refresh_hz(void);
 static inline uint64_t luna_display_period_ns(void)
 {

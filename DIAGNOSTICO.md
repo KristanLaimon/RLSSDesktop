@@ -12,6 +12,15 @@ El lanzador activa `LUNARIA_TIMER_1MS=1`. La espera de los hilos admite interrup
 
 Para medir el ritmo de fotogramas se puede activar `LUNARIA_TRACE_SWAP=1`. Cada línea muestra la media, el percentil 95 y el máximo de hasta 50 intervalos entre presentaciones consecutivas. Los FPS medios corresponden a 1000 dividido entre la media en milisegundos.
 
+Con `LUNARIA_TRACE_PRESENT=1`, el runtime registra cada intervalo y los tiempos de preparación, espera de cadencia, presentación, limpieza y recuperación del lock de ejecución. En modo directo, el tiempo de presentación mide la llamada a EGL. Con el compositor activo, mide la entrega a la cola. El analizador Rust separa las dos rutas y calcula el porcentaje de intervalos completos de hasta 10 ms, el presupuesto por fotograma para 100 FPS.
+
+```powershell
+Get-Content dist/RLSSDesk-data/logs/latest.log |
+  cargo run --release --manifest-path lunaria-source/Cargo.toml --example frame_times
+```
+
+Para evaluar FPS sostenidos, analiza una captura de Entrenamiento después de cargar la arena. Incluye solo ese tramo si el registro contiene el arranque y los menús.
+
 Cuando el hilo de renderizado ARM64 tiene trabajo, ahora despierta el bucle gráfico de inmediato. Después de cargar la arena, una prueba de 3300 fotogramas dio 59,5 FPS de media. La media de los percentiles 95 de cada tanda bajó de unos 22 ms a 19,7 ms. Aún pueden aparecer cuadros más largos y tirones al cambiar de escena.
 
 ### Reproducir los tirones reportados con la RX 580

@@ -23,6 +23,7 @@
 #include "lunaria_file.h"
 #include "lib/inc/log_assert.h"
 #include "luna_boot.h"
+#include "luna_present.h"
 #include "luna_rlimit.h"
 #ifdef _WIN32
 #include "luna_windows_socket_options.h"
@@ -32586,19 +32587,6 @@ static void a64_lock_boost_drop(void) {
  * relaxed CAS; this thread only ever reads that value. */
 static std::mutex              g_sleep_timer_mx;
 #ifdef _WIN32
-static HANDLE create_high_resolution_timer() {
-  const char *enabled = LUNARIA_ENV("LUNARIA_TIMER_1MS");
-  if (!enabled || strcmp(enabled, "1")) return nullptr;
-  return CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
-                                TIMER_MODIFY_STATE | SYNCHRONIZE);
-}
-
-static bool start_relative_timer(HANDLE timer, std::chrono::nanoseconds duration) {
-  LARGE_INTEGER due;
-  due.QuadPart = -(duration.count() + 99) / 100;
-  return timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
-}
-
 // A single host thread services all guest sleep deadlines. Keep its wait
 // interruptible when another engine publishes an earlier deadline.
 class GuestTimerWait {
@@ -32607,7 +32595,7 @@ class GuestTimerWait {
 public:
   GuestTimerWait() {
     changed = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (changed) timer = create_high_resolution_timer();
+    if (changed) timer = luna_high_resolution_timer_create();
   }
   ~GuestTimerWait() {
     if (timer) CloseHandle(timer);
@@ -32621,7 +32609,7 @@ public:
   void wait_for(std::unique_lock<std::mutex>& lock, std::chrono::nanoseconds duration,
                 Predicate ready) {
     if (ready()) return;
-    if (start_relative_timer(timer, duration)) {
+    if (duration.count() >= 0 && luna_high_resolution_timer_arm(timer, (uint64_t)duration.count())) {
       HANDLE handles[] = {changed, timer};
       lock.unlock();
       const DWORD result = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
@@ -32635,19 +32623,6 @@ static GuestTimerWait g_sleep_timer_cv;
 #else
 static std::condition_variable g_sleep_timer_cv;
 #endif
-
-static void wait_for_direct_present(std::chrono::steady_clock::time_point deadline) {
-#ifdef _WIN32
-  const auto remaining = deadline - std::chrono::steady_clock::now();
-  if (remaining <= std::chrono::nanoseconds::zero()) return;
-  // A millisecond of rounding is a large part of a 180 FPS frame.
-  static thread_local const std::unique_ptr<void, decltype(&CloseHandle)> timer(
-      create_high_resolution_timer(), CloseHandle);
-  if (start_relative_timer(timer.get(), remaining) &&
-      WaitForSingleObject(timer.get(), INFINITE) == WAIT_OBJECT_0) return;
-#endif
-  std::this_thread::sleep_until(deadline);
-}
 
 static std::atomic<bool>       g_sleep_timer_stop{false};
 static std::thread             g_sleep_timer_host_thread;
@@ -45476,18 +45451,24 @@ aaudio_write_retry:
     static const bool trace_swap = LUNARIA_ENV("LUNARIA_TRACE_SWAP") != nullptr;
     static const bool render_stats = LUNARIA_ENV("LUNARIA_RLSSDESK_RENDER_STATS") != nullptr;
     static const bool trace_frames = LUNARIA_ENV("LUNARIA_TRACE_FRAMES") != nullptr;
-    const bool measure_swap = trace_swap || render_stats || trace_frames;
+    static const bool trace_present = LUNARIA_ENV("LUNARIA_TRACE_PRESENT") != nullptr;
+    const bool measure_swap = trace_swap || render_stats || trace_frames || trace_present;
     const uint64_t swap_t0 = measure_swap ? host_mono_ns() : 0;
+    uint64_t prepare_end = 0, pace_end = 0, present_end = 0, cleanup_end = 0, relock_end = 0;
+    bool composited = false;
     {
       unsigned swap_depth = arm_lock_unlock_all();
       if (luna_comp_active()) {
+        composited = true;
         /* Queue the frame for the compositor, which puts the
          * emulator's own windows over it on its own thread. */
         maybe_dump_screenshot(g_guest_egl_swap_count - 1, true);
         EGLint sw = g_fb_w, sh = g_fb_h;
         eglQuerySurface(g_egl_dpy, g_egl_surf, EGL_WIDTH, &sw);
         eglQuerySurface(g_egl_dpy, g_egl_surf, EGL_HEIGHT, &sh);
+        if (trace_present) pace_end = prepare_end = host_mono_ns();
         luna_comp_submit(sw, sh, g_guest_swap_interval);
+        if (trace_present) present_end = host_mono_ns();
         ok = EGL_TRUE;
       } else {
         /* The emulator's own windows go on last, over the finished
@@ -45496,76 +45477,64 @@ aaudio_write_retry:
         luna_overlay_present(g_fb_w, g_fb_h);
         luna_qfkey_capture_gl(g_fb_w, g_fb_h);
         maybe_dump_screenshot(g_guest_egl_swap_count - 1, true);
-        if (egl_uses_guest_high_refresh()) {
-          // Bound direct presentation even if the game submits a burst of frames.
-          using Clock = std::chrono::steady_clock;
-          static Clock::time_point next_present;
-          constexpr auto min_period = std::chrono::nanoseconds(
-              (1'000'000'000LL + LUNA_DISPLAY_MAX_HZ - 1) / LUNA_DISPLAY_MAX_HZ);
-          wait_for_direct_present(next_present);
-          next_present = Clock::now() + min_period;
-        }
+        if (trace_present) prepare_end = host_mono_ns();
+        if (egl_uses_guest_high_refresh()) luna_wait_for_direct_present();
+        if (trace_present) pace_end = host_mono_ns();
         ok = eglSwapBuffers(g_egl_dpy, g_egl_surf);
+        if (trace_present) present_end = host_mono_ns();
         gl_restore_texture_units();
       }
+      if (trace_present) cleanup_end = host_mono_ns();
       arm_lock_relock(swap_depth);
+      if (trace_present) relock_end = host_mono_ns();
     }
     if (ok) egl_on_swap_complete();
     if (measure_swap) {
-      static uint64_t last_draw = 0, last_clear = 0, sn = 0;
-      /* How long the present call itself held the thread, and the time from one
-       * swap to the next, per 50 swaps: a frame is either spent here (the host
-       * waiting for the compositor) or in the guest. */
-      static uint64_t in_swap_ns = 0, last_swap_end = 0;
-      static std::array<uint64_t, 50> frame_times;
-      static size_t frame_count = 0;
-      static bool all_swaps_ok = true;
+      static uint64_t last_draw = 0, last_clear = 0;
       const uint64_t swap_t1 = host_mono_ns();
-      if (trace_frames)
+      luna_frame_sample sample;
+      luna_record_present(swap_t0, swap_t1, ok != EGL_FALSE, &sample);
+      if (trace_frames || trace_present)
         fprintf(stderr, "[rlssdesk-frame-v1] %llu %llu %d\n", (unsigned long long)swap_t1,
-                (unsigned long long)(last_swap_end ? swap_t1 - last_swap_end : 0), (int)ok);
-      in_swap_ns += swap_t1 - swap_t0;
-      all_swaps_ok = all_swaps_ok && ok;
-      if (last_swap_end) frame_times[frame_count++] = swap_t1 - last_swap_end;
-      last_swap_end = swap_t1;
-      if ((sn + 1) % 50 == 0) {
-        uint64_t period_ns = 0;
-        for (size_t i = 0; i < frame_count; ++i) period_ns += frame_times[i];
-        std::sort(frame_times.begin(), frame_times.begin() + frame_count);
-        const size_t p95 = (frame_count * 95 + 99) / 100 - 1;
+                (unsigned long long)sample.interval_ns, (int)ok);
+      if (trace_present)
+        fprintf(stderr, "[rlssdesk-present-v1] %llu %s %llu %llu %llu %llu %llu %d\n",
+                (unsigned long long)swap_t1, composited ? "queue" : "direct",
+                (unsigned long long)(prepare_end - swap_t0),
+                (unsigned long long)(pace_end - prepare_end),
+                (unsigned long long)(present_end - pace_end),
+                (unsigned long long)(cleanup_end - present_end),
+                (unsigned long long)(relock_end - cleanup_end), (int)ok);
+      if (sample.batch_count) {
+        const size_t frame_count = sample.batch_count;
+        const uint64_t period_ns = sample.batch_period_ns;
+        const double p95_ms = (double)sample.batch_p95_ns / 1e6;
+        const double worst_ms = (double)sample.batch_worst_ns / 1e6;
         if (trace_swap)
           fprintf(stderr, "[swap-time] tid=%u: %.2f ms in the present call, "
                         "%.2f ms between swaps (p95 %.2f ms, worst %.2f ms, %zu samples)\n",
-                g_current_tid, (double)in_swap_ns / 50e6,
-                (double)period_ns / (frame_count * 1e6),
-                (double)frame_times[p95] / 1e6, (double)frame_times[frame_count - 1] / 1e6,
-                frame_count);
-        if (render_stats && all_swaps_ok && period_ns != 0)
+                g_current_tid, (double)sample.batch_present_ns / 50e6,
+                (double)period_ns / (frame_count * 1e6), p95_ms, worst_ms, frame_count);
+        if (render_stats && sample.batch_all_ok && period_ns != 0) {
           fprintf(stderr, "[rlssdesk-render-v1] %zu %llu %llu %llu\n", frame_count,
-                  (unsigned long long)period_ns, (unsigned long long)frame_times[p95],
-                  (unsigned long long)frame_times[frame_count - 1]);
-        if (render_stats && all_swaps_ok && period_ns != 0 &&
-            (double)frame_count * 1e9 / (double)period_ns < 15.0)
-          fprintf(stderr, "[rlssdesk-performance] fps=%.2f p95_ms=%.2f worst_ms=%.2f present_avg_ms=%.2f\n",
-                  (double)frame_count * 1e9 / (double)period_ns,
-                  (double)frame_times[p95] / 1e6,
-                  (double)frame_times[frame_count - 1] / 1e6,
-                  (double)in_swap_ns / (frame_count * 1e6));
-        in_swap_ns = 0;
-        frame_count = 0;
-        all_swaps_ok = ok;
+                  (unsigned long long)period_ns, (unsigned long long)sample.batch_p95_ns,
+                  (unsigned long long)sample.batch_worst_ns);
+          const double fps = (double)frame_count * 1e9 / (double)period_ns;
+          if (fps < 15.0)
+            fprintf(stderr, "[rlssdesk-performance] fps=%.2f p95_ms=%.2f worst_ms=%.2f present_avg_ms=%.2f\n",
+                    fps, p95_ms, worst_ms, (double)sample.batch_present_ns / (frame_count * 1e6));
+        }
       }
-      if (trace_swap && (sn < 40 || (sn % 50) == 0))
+      if (trace_swap && (sample.index < 40 || (sample.index % 50) == 0))
         fprintf(stderr, "[egl] swap#%llu draws=+%llu clears=+%llu "
                 "viewport=%d,%d,%dx%d\n",
-                (unsigned long long)sn,
+                (unsigned long long)sample.index,
                 (unsigned long long)(g_gl_draw_count - last_draw),
                 (unsigned long long)(g_guest_gl_clear_count - last_clear),
                 g_gl_last_viewport[0], g_gl_last_viewport[1],
                 g_gl_last_viewport[2], g_gl_last_viewport[3]);
       last_draw = g_gl_draw_count;
       last_clear = g_guest_gl_clear_count;
-      ++sn;
     }
     ret32((uint32_t)ok);
     break;

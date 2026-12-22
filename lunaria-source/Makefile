@@ -693,13 +693,13 @@ HOST_OS_TEST_RUST = $(RUST_RUNTIME)
 else ifeq ($(LUNA_OS_NAME),Darwin)
 RUST_LIBS = -lSystem -lresolv
 # libjvm resolves these Rust functions from the executable at load time.
-RUST_EXPORTS = -Wl,-u,_luna_java_file_normalize,-u,_luna_java_file_resolve,-u,_luna_fnmatch_with_unicode,-u,_luna_uc_language_tag
+RUST_EXPORTS = -Wl,-u,_luna_java_file_normalize,-u,_luna_java_file_resolve,-u,_luna_fnmatch_with_unicode,-u,_luna_uc_language_tag,-u,_luna_display_refresh_hz
 else
 ifneq (,$(filter -m32,$(CFLAGS) $(LDFLAGS)))
 RUST_TARGET ?= i686-unknown-linux-gnu
 endif
 RUST_LIBS = -ldl -lpthread -lm -lrt -lutil
-RUST_EXPORTS = -Wl,-u,luna_java_file_normalize,-u,luna_java_file_resolve,-u,luna_fnmatch_with_unicode,-u,luna_uc_language_tag
+RUST_EXPORTS = -Wl,-u,luna_java_file_normalize,-u,luna_java_file_resolve,-u,luna_fnmatch_with_unicode,-u,luna_uc_language_tag,-u,luna_display_refresh_hz
 endif
 RUST_RUNTIME = target/$(if $(RUST_TARGET),$(RUST_TARGET)/)release/liblunaria.a
 $(RUST_RUNTIME): Cargo.toml Cargo.lock $(RUST_SOURCES)
@@ -900,7 +900,7 @@ symlink-file-test: test/symlink_file_test.c src/lunaria_file.c src/lunaria_file.
 	$(CC) -std=c11 $(OPTFLAGS) -D_GNU_SOURCE -Wall -Wextra -Werror -Isrc test/symlink_file_test.c src/lunaria_file.c $(BUILD_DIR)/lunaria_os.o $(CPPFLAGS) $(HOST_TEST_RPATH) -lm $(HOST_WINDOW_LIBS) $(HOST_AUDIO_LIBS) $(HOST_SYSTEM_DL_LIBS) $(HOST_GL_LIBS) -lpthread -o test/symlink_file_test
 	test/symlink_file_test
 
-$(ARM_EXEC_OBJ): src/lunaria_file.h src/lib/inc/log_assert.h src/luna_windows_socket_options.h src/luna_astc.h src/luna_astc_upload.h src/luna_rlimit.h src/luna_gamepad.h
+$(ARM_EXEC_OBJ): src/lunaria_file.h src/lib/inc/log_assert.h src/luna_windows_socket_options.h src/luna_astc.h src/luna_astc_upload.h src/luna_rlimit.h src/luna_gamepad.h src/luna_present.h
 
 LUNARIA_OBJECTS = $(BUILD_DIR)/apk.o $(BUILD_DIR)/loader.o $(ARM_EXEC_OBJ) $(BUILD_DIR)/luna_vulkan.o $(BUILD_DIR)/luna_media_codec.o $(BUILD_DIR)/luna_qfkey.o $(BUILD_DIR)/linker64.o $(BUILD_DIR)/stb_vorbis.o $(BUILD_DIR)/luna_host.o $(LUNA_OS_OBJ)
 ifneq (,$(filter src/lunaria_windows.c,$(LUNA_OS_SRC)))
@@ -942,6 +942,7 @@ $(HOST_EXPORT): Makefile scripts/windows-exports.py $(LUNARIA_OBJECTS) $(HOST_DL
 	printf '  %s\n' luna_binary128_from_string luna_binary128_from_wstring >> "$@"
 	printf '  %s\n' luna_java_file_normalize luna_java_file_resolve >> "$@"
 	printf '  %s\n' luna_uc_language_tag >> "$@"
+	printf '  %s\n' luna_display_refresh_hz >> "$@"
 	printf '  %s\n' arm_lock_acquire arm_lock_release arm_lock_held arm_lock_unlock_all \
 	    arm_lock_relock arm_lock_yield arm_lock_waiters arm_lock_held_ns arm_lock_wait_ns \
 	    arm_lock_max_wait_ns arm_lock_max_hold_ns arm_lock_tag arm_lock_tag_take_ns \
@@ -1118,9 +1119,10 @@ DVM_DEX ?=
 # luna_ime.o comes along because the overlay presents through it: the input
 # method is part of the surface now, not a separate layer.
 test/test_boot_card: test/boot_card_test.c src/dvm/dvm_net.c src/luna_unicode.c $(DVM_HDR) $(LUNA_OS_OBJ) $(BUILD_DIR)/luna_input.o $(BUILD_DIR)/luna_overlay.o $(BUILD_DIR)/luna_boot.o $(BUILD_DIR)/luna_ime.o $(BUILD_DIR)/luna_qfkey.o \
-                     src/luna_boot.h
+                     src/luna_boot.h $(RUST_RUNTIME)
 	$(CC) -std=c11 -O2 -g $(CPPFLAGS) -D_GNU_SOURCE $(HOST_TEST_RPATH) \
 	    test/boot_card_test.c src/dvm/dvm_net.c src/luna_unicode.c $(LUNA_OS_OBJ) $(BUILD_DIR)/luna_input.o $(BUILD_DIR)/luna_overlay.o $(BUILD_DIR)/luna_boot.o $(BUILD_DIR)/luna_ime.o $(BUILD_DIR)/luna_qfkey.o \
+	    $(RUST_RUNTIME) $(RUST_LIBS) \
 	    $(HOST_GL_LIBS) $(HOST_WINDOW_LIBS) $(HOST_AUDIO_LIBS) $(HOST_CRYPTO_LIBS) $(HOST_SYSTEM_DL_LIBS) -lm -o $@
 
 boot-card-test: test/test_boot_card

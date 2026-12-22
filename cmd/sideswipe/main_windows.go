@@ -320,6 +320,17 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 			return nil
 		})
 	})
+	configureKeyboard := widget.NewButton("", func() {
+		showKeyboardMapping(window, prefs.Language, prefs.KeyboardMapping, func(mapping string) error {
+			updated := prefs
+			updated.KeyboardMapping = mapping
+			if err := updated.save(preferencesPath); err != nil {
+				return err
+			}
+			prefs = updated
+			return nil
+		})
+	})
 	scan.OnTapped = func() {
 		scan.Disable()
 		setPadStatus("Looking for controllers…", "Buscando mandos…")
@@ -366,6 +377,11 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		}
 		if !strings.EqualFold(filepath.Ext(apk), ".apk") || !filepath.IsAbs(apk) {
 			showError(errors.New(text("Select a Sideswipe APK file", "Selecciona un archivo APK de Sideswipe")))
+			return
+		}
+		keyboardCodes, err := keyboardMappingCodes(prefs.KeyboardMapping, prefs.Language)
+		if err != nil {
+			showError(err)
 			return
 		}
 		play.Disable()
@@ -447,6 +463,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 					"LUNARIA_REFRESH_HZ="+strconv.Itoa(requestedFPS),
 					"LUNARIA_LOCALE="+appliedLanguage.gameLocale(),
 					"LUNARIA_GAMEPAD_MAPPING="+mapping,
+					"LUNARIA_KEYBOARD_MAPPING="+keyboardCodes,
 					"LUNARIA_A64_ENGINES="+engines, "LUNARIA_SHOW_FPS="+showFPS, "LUNARIA_RLSSDESK_PRESENCE=1")
 				if requestedFPS > 60 && os.Getenv("LUNARIA_A64_SLICE_MS") == "" {
 					// At high refresh a 10 ms guest time slice can outlast an entire frame.
@@ -549,7 +566,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		container.NewBorder(nil, nil, apkIcon, browse, apkLabel), widget.NewSeparator())
 	controllerArt := container.NewGridWrap(fyne.NewSize(185, 125), controllerImage)
 	controller := container.NewVBox(controllerHeading, container.NewCenter(controllerArt),
-		padStatus, configurePad, pads, scan)
+		padStatus, configurePad, configureKeyboard, pads, scan)
 	fields := []struct {
 		en, es string
 		input  fyne.CanvasObject
@@ -595,6 +612,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		play.SetText(text("Play", "Jugar"))
 		scan.SetText(text("Detect controllers", "Detectar mandos"))
 		configurePad.SetText(text("Configure buttons…", "Configurar botones…"))
+		configureKeyboard.SetText(text("Configure keyboard…", "Configurar teclado…"))
 		overlay.SetText(text("Show FPS counter", "Mostrar contador de FPS"))
 		padStatus.SetText(text(padMessage[0], padMessage[1]))
 		if failureLog != "" {

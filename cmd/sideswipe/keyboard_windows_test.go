@@ -1,0 +1,88 @@
+package main
+
+import (
+	"path/filepath"
+	"testing"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
+)
+
+func TestKeyboardMappingMenuSavesBindings(t *testing.T) {
+	application := test.NewTempApp(t)
+	window := application.NewWindow("RLSSDesk")
+	window.Resize(fyne.NewSize(890, 605))
+	defer window.Close()
+	path := filepath.Join(t.TempDir(), "preferences.json")
+	prefs := launcherPreferences{Language: english, FPS: 60, WelcomeAcknowledged: true}
+	showSettings(window, path, prefs, launcher{runtime: t.TempDir()}, nil)
+	open := keyboardDialogButton(window.Content(), "Configure keyboard…")
+	if open == nil {
+		t.Fatal("keyboard settings button is missing")
+	}
+	test.Tap(open)
+	popup, ok := window.Canvas().Overlays().Top().(*widget.PopUp)
+	if !ok {
+		t.Fatal("keyboard settings dialog is missing")
+	}
+	form := settingsForm(popup.Content)
+	if form == nil || len(form.Items) != 7 {
+		t.Fatal("keyboard actions are missing")
+	}
+	form.Items[0].Widget.(*widget.Entry).SetText("LeftShift, J")
+	form.Items[1].Widget.(*widget.Entry).SetText("Z")
+	save := keyboardDialogButton(popup.Content, "Save")
+	if save == nil {
+		t.Fatal("keyboard save button is missing")
+	}
+	test.Tap(save)
+	stored, err := loadLauncherPreferences(path)
+	if err != nil || stored.KeyboardMapping != "LeftShift, J;Z;;;;;" {
+		t.Fatalf("saved keyboard mapping = %q, %v", stored.KeyboardMapping, err)
+	}
+	const want = "340,74;90;75;87,265;83,264;65,263;68,262"
+	if codes, err := keyboardMappingCodes(stored.KeyboardMapping, english); err != nil || codes != want {
+		t.Fatalf("keyboard mapping codes = %q, %v, want %q", codes, err, want)
+	}
+
+	test.Tap(open)
+	popup = window.Canvas().Overlays().Top().(*widget.PopUp)
+	reset := keyboardDialogButton(popup.Content, "Reset")
+	if reset == nil {
+		t.Fatal("keyboard reset button is missing")
+	}
+	test.Tap(reset)
+	test.Tap(keyboardDialogButton(popup.Content, "Save"))
+	stored, err = loadLauncherPreferences(path)
+	if err != nil || stored.KeyboardMapping != "" {
+		t.Fatalf("reset keyboard mapping = %q, %v", stored.KeyboardMapping, err)
+	}
+}
+
+func TestKeyboardMappingRejectsInvalidKeys(t *testing.T) {
+	for _, mapping := range []string{"J, Space", "LeftShift,;;;;;;", "F12;;;;;;"} {
+		if _, err := keyboardMappingCodes(mapping, english); err == nil {
+			t.Errorf("keyboard mapping %q should be invalid", mapping)
+		}
+	}
+}
+
+func keyboardDialogButton(object fyne.CanvasObject, text string) *widget.Button {
+	switch object := object.(type) {
+	case *widget.Button:
+		if object.Text == text {
+			return object
+		}
+	case *container.Scroll:
+		return keyboardDialogButton(object.Content, text)
+	case *fyne.Container:
+		for _, child := range object.Objects {
+			if button := keyboardDialogButton(child, text); button != nil {
+				return button
+			}
+		}
+	}
+	return nil
+}

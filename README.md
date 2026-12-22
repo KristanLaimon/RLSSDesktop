@@ -66,6 +66,12 @@ and **K** to boost and jump together. Keyboard controls and the controller
 share the game's native controller input. You can steer with the controller's
 stick while using the keyboard for boost and jump.
 
+Open **Configure keyboard…** to change any of the seven keyboard actions.
+Enter names such as `Space`, `LeftShift`, or `Up`. Separate alternative keys
+with commas, and leave a field blank to use its default. **Save** applies the
+bindings the next time you start the game. **Reset** restores the defaults
+when you save.
+
 ## Lua mods
 
 RLSSDesk loads `.lua` files from `mods/` beside `RLSSDesk.exe` when you click

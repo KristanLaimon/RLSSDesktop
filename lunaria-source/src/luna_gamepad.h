@@ -12,10 +12,12 @@ extern "C" void dvm_set_gamepad(bool connected);
 
 #include <array>
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
-#include <iterator>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 template<typename Read>
 int luna_find_gamepad(int preferred_slot, bool allow_other_slots, Read read) {
@@ -59,8 +61,40 @@ struct LunaPadState {
 
 class LunaKeyboardGamepad {
  public:
+  bool configure(std::string_view value) {
+    decltype(bindings_) bindings;
+    for (size_t action = 0; action < bindings.size(); ++action) {
+      const auto separator = value.find(';');
+      auto sources = value.substr(0, separator);
+      for (;;) {
+        const auto comma = sources.find(',');
+        const auto code = sources.substr(0, comma);
+        if (code.empty()) return false;
+        int key;
+        const auto result = std::from_chars(code.data(), code.data() + code.size(), key);
+        if (result.ec != std::errc{} || result.ptr != code.data() + code.size() ||
+            key < GLFW_KEY_SPACE || key > GLFW_KEY_LAST) return false;
+        bindings[action].push_back(key);
+        if (comma == std::string_view::npos) break;
+        sources.remove_prefix(comma + 1);
+      }
+      if (action + 1 == bindings.size()) {
+        if (separator != std::string_view::npos) return false;
+      } else if (separator == std::string_view::npos) {
+        return false;
+      }
+      if (separator != std::string_view::npos) value.remove_prefix(separator + 1);
+    }
+    bindings_ = std::move(bindings);
+    clear();
+    return true;
+  }
+
   bool key(int key, int action) {
-    if (std::find(std::begin(keys), std::end(keys), key) == std::end(keys)) return false;
+    const bool bound = std::any_of(bindings_.begin(), bindings_.end(), [key](const auto &keys) {
+      return std::find(keys.begin(), keys.end(), key) != keys.end();
+    });
+    if (!bound) return false;
     if (action == GLFW_PRESS || action == GLFW_RELEASE)
       held_[key] = action == GLFW_PRESS;
     return true;
@@ -69,22 +103,28 @@ class LunaKeyboardGamepad {
   void clear() { held_.fill(false); }
 
   void merge(LunaPadState& pad) const {
-    const bool combo = held_[GLFW_KEY_K];
-    pad.buttons[GLFW_GAMEPAD_BUTTON_A] |= held_[GLFW_KEY_SPACE] || combo;
-    pad.buttons[GLFW_GAMEPAD_BUTTON_B] |= held_[GLFW_KEY_J] || combo;
-    const int x = (held_[GLFW_KEY_D] || held_[GLFW_KEY_RIGHT]) -
-                  (held_[GLFW_KEY_A] || held_[GLFW_KEY_LEFT]);
-    const int y = (held_[GLFW_KEY_S] || held_[GLFW_KEY_DOWN]) -
-                  (held_[GLFW_KEY_W] || held_[GLFW_KEY_UP]);
+    const bool combo = held(boost_jump);
+    pad.buttons[GLFW_GAMEPAD_BUTTON_A] |= held(jump) || combo;
+    pad.buttons[GLFW_GAMEPAD_BUTTON_B] |= held(boost) || combo;
+    const int x = held(right) - held(left);
+    const int y = held(down) - held(up);
     if (x) pad.axes[0] = x;
     if (y) pad.axes[1] = y;
   }
 
  private:
-  static constexpr int keys[] = {GLFW_KEY_SPACE, GLFW_KEY_J, GLFW_KEY_K,
-    GLFW_KEY_W, GLFW_KEY_A, GLFW_KEY_S, GLFW_KEY_D,
-    GLFW_KEY_UP, GLFW_KEY_LEFT, GLFW_KEY_DOWN, GLFW_KEY_RIGHT};
+  // The launcher sends the GLFW key codes in this action order.
+  enum Action { boost, jump, boost_jump, up, down, left, right, action_count };
+  std::array<std::vector<int>, action_count> bindings_{{
+    {GLFW_KEY_J}, {GLFW_KEY_SPACE}, {GLFW_KEY_K}, {GLFW_KEY_W, GLFW_KEY_UP},
+    {GLFW_KEY_S, GLFW_KEY_DOWN}, {GLFW_KEY_A, GLFW_KEY_LEFT}, {GLFW_KEY_D, GLFW_KEY_RIGHT}
+  }};
   std::array<bool, GLFW_KEY_LAST + 1> held_{};
+
+  bool held(Action action) const {
+    const auto &keys = bindings_[action];
+    return std::any_of(keys.begin(), keys.end(), [this](int key) { return held_[key]; });
+  }
 };
 
 class LunaPadMapping {

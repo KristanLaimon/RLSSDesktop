@@ -20,6 +20,7 @@ type launcherPreferences struct {
 	Performance         string           `json:"performance"`
 	ShowFPS             bool             `json:"show-fps"`
 	GamepadMapping      string           `json:"gamepad-mapping"`
+	KeyboardMapping     string           `json:"keyboard-mapping,omitempty"`
 }
 
 func loadLauncherPreferences(path string) (launcherPreferences, error) {

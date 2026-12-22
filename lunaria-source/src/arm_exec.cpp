@@ -20368,6 +20368,11 @@ static bool ensure_glfw_window() {
   g_glfw_thread = std::this_thread::get_id();
   if (!g_glfw) fprintf(stderr, "[arm_exec] glfwCreateWindow failed\n");
   else {
+    if (sideswipe_package()) {
+      const char *keys = LUNARIA_ENV("LUNARIA_KEYBOARD_MAPPING");
+      if (keys && *keys && !keyboard_gamepad.configure(keys))
+        fprintf(stderr, "[gamepad] invalid LUNARIA_KEYBOARD_MAPPING; using defaults\n");
+    }
     if (native_window_resolution() || aspect.width)
       glfwSetWindowAttrib(g_glfw, GLFW_RESIZABLE, GLFW_TRUE);
     if (aspect.width)

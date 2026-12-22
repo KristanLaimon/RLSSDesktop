@@ -24924,6 +24924,24 @@ static bool apk_entry_stored_span(const std::string &name, std::string &path,
   return true;
 }
 
+// UE probes thousands of optional INIs under the same absent directories.
+// Only the installed package is fixed for this process. Loose files stay live.
+static bool apk_parent_missing(const std::string &name) {
+  const auto slash = name.rfind('/');
+  if (slash == std::string::npos || name.find("..") != std::string::npos)
+    return false;
+  static thread_local std::unordered_map<std::string, bool> missing;
+  const auto parent = name.substr(0, slash);
+  if (auto it = missing.find(parent); it != missing.end()) return it->second;
+  struct stat sb;
+  const auto path = g_apk_dir + "/" + parent;
+  const int result = luna_file_stat_follow(path.c_str(), &sb);
+  if (result != 0 && errno != ENOENT) return false;
+  if (missing.size() >= 512) missing.clear();
+  missing.emplace(parent, result != 0);
+  return result != 0;
+}
+
 static bool apk_read(const std::string &name, std::vector<uint8_t> &out,
                      struct ZipSpan *span = NULL) {
   if (!apk_open()) return false;
@@ -24965,7 +24983,7 @@ static bool apk_read(const std::string &name, std::vector<uint8_t> &out,
     fprintf(stderr, "[asset] unsupported compression %u for %s\n", e.method, name.c_str());
     return false;
   }
-  if (!g_apk_dir.empty()) {
+  if (!g_apk_dir.empty() && !apk_parent_missing(name)) {
     std::string fp = g_apk_dir + "/" + name;
     struct stat sb;
     if (luna_file_stat_follow(fp.c_str(), &sb) == 0 && S_ISREG(sb.st_mode)) {
@@ -25341,6 +25359,7 @@ static const char *apk_entry_host_path(const char *name, uint64_t *length) {
     root = g_framework_res_root;
   } else {
     if (!asset_bridge::apk_open() || asset_bridge::g_apk_dir.empty()) return nullptr;
+    if (asset_bridge::apk_parent_missing(name)) return nullptr;
     root = asset_bridge::g_apk_dir.c_str();
   }
   if ((size_t)snprintf(path, sizeof path, "%s/%s", root, name) >= sizeof path)

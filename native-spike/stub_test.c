@@ -9,6 +9,8 @@ extern uint64_t g_memSize;
 extern uint64_t ext_dispatch(uint64_t addr, uint64_t *r, uint64_t *vl, uint64_t *vh);
 extern uint64_t rt_invoke(uint64_t addr, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7);
 extern uint64_t rt_jni_vm(void);
+extern int rt_jni_native_count(void);
+extern uint64_t rt_jni_native_field(int i, int which);
 
 static void putstr(uint64_t a, const char *s) { memcpy(g_mem + a, s, strlen(s) + 1); }
 
@@ -63,5 +65,39 @@ int main(int argc, char **argv) {
     printf("jni_str: handle=0x%llx len=%llu chars=\"%s\" region=\"%s\" utf16len=%llu\n",
         (unsigned long long)h, (unsigned long long)jlen, (char *)(g_mem + jchars),
         (char *)(g_mem + JOUT), (unsigned long long)r[0]);
+
+    /* arrays JNI: NewIntArray, SetIntArrayRegion, GetIntArrayRegion, GetArrayLength, GetIntArrayElements */
+    const uint64_t JSRC = 0x7a33400, JDAT = 0x7a33440;
+    int vals[4] = {10, 20, 30, 40};
+    memcpy(g_mem + JSRC, vals, sizeof(vals));
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 4;
+    ext_dispatch(HOSTENV + 179 * 8, r, vl, vh);
+    uint64_t arr = r[0];
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = arr; r[2] = 0; r[3] = 4; r[4] = JSRC;
+    ext_dispatch(HOSTENV + 211 * 8, r, vl, vh);
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = arr; r[2] = 0; r[3] = 4; r[4] = JDAT;
+    ext_dispatch(HOSTENV + 203 * 8, r, vl, vh);
+    int got[4]; memcpy(got, g_mem + JDAT, sizeof(got));
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = arr;
+    ext_dispatch(HOSTENV + 171 * 8, r, vl, vh);
+    uint64_t alen = r[0];
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = arr; r[2] = 0;
+    ext_dispatch(HOSTENV + 187 * 8, r, vl, vh);
+    int elem0 = 0; if (r[0]) memcpy(&elem0, g_mem + r[0], 4);
+    printf("jni_arr: handle=0x%llx len=%llu out=%d,%d,%d,%d elem0=%d\n",
+        (unsigned long long)arr, (unsigned long long)alen, got[0], got[1], got[2], got[3], elem0);
+
+    /* RegisterNatives con 2 metodos */
+    const uint64_t JM = 0x7a33600, JN = 0x7a33700, JS = 0x7a33720;
+    putstr(JN, "nativeFoo"); putstr(JS, "(II)V");
+    uint64_t meth[6] = {JN, JS, 0x3a73678ULL, JN + 0x40, JS + 0x40, 0x3aeee94ULL};
+    putstr(JN + 0x40, "nativeBar"); putstr(JS + 0x40, "()V");
+    memcpy(g_mem + JM, meth, sizeof(meth));
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x999; r[2] = JM; r[3] = 2;
+    ext_dispatch(HOSTENV + 215 * 8, r, vl, vh);
+    int nc = rt_jni_native_count();
+    printf("jni_nat: count=%d m0=%s fn0=0x%llx m1=%s fn1=0x%llx\n", nc,
+        (char *)(g_mem + rt_jni_native_field(nc - 2, 1)), (unsigned long long)rt_jni_native_field(nc - 2, 3),
+        (char *)(g_mem + rt_jni_native_field(nc - 1, 1)), (unsigned long long)rt_jni_native_field(nc - 1, 3));
     return 0;
 }

@@ -179,6 +179,42 @@ static int jstr_find(uint64_t h, uint64_t *buf, uint64_t *len) {
     for (int i = 0; i < jstr_n; i++) if (jstr_handle[i] == h) { *buf = jstr_buf[i]; *len = jstr_len[i]; return 1; }
     return 0;
 }
+typedef struct { uint64_t h, buf, len; int esz; } JArr;
+static JArr jarr[1024];
+static int jarr_n;
+static JArr *jarr_find(uint64_t h) {
+    for (int i = 0; i < jarr_n; i++) if (jarr[i].h == h) return &jarr[i];
+    return NULL;
+}
+static uint64_t jarr_new(uint64_t len, int esz) {
+    if (len > 1000000) len = 1000000;
+    uint64_t bytes = len * (uint64_t)esz;
+    uint64_t buf = emu_malloc(bytes ? bytes : 16);
+    if (!buf) return 0;
+    if (bytes && mem_ok(buf, bytes)) memset(g_mem + buf, 0, (size_t)bytes);
+    uint64_t h = jni_handle();
+    if (jarr_n < 1024) { jarr[jarr_n].h = h; jarr[jarr_n].buf = buf; jarr[jarr_n].len = len; jarr[jarr_n].esz = esz; jarr_n++; }
+    return h;
+}
+static void jarr_in(JArr *ja, uint64_t start, uint64_t len, uint64_t src) {
+    if (!ja || start > ja->len || len > ja->len - start) return;
+    uint64_t bytes = len * (uint64_t)ja->esz;
+    if (mem_ok(ja->buf + start * (uint64_t)ja->esz, bytes) && mem_ok(src, bytes) && bytes) memmove(g_mem + ja->buf + start * (uint64_t)ja->esz, g_mem + src, (size_t)bytes);
+}
+static void jarr_out(JArr *ja, uint64_t start, uint64_t len, uint64_t dst) {
+    if (!ja || start > ja->len || len > ja->len - start) return;
+    uint64_t bytes = len * (uint64_t)ja->esz;
+    if (mem_ok(ja->buf + start * (uint64_t)ja->esz, bytes) && mem_ok(dst, bytes) && bytes) memmove(g_mem + dst, g_mem + ja->buf + start * (uint64_t)ja->esz, (size_t)bytes);
+}
+typedef struct { uint64_t clazz, namep, sigp, fnp; } JNat;
+static JNat jnat[2048];
+static int jnat_n;
+int rt_jni_native_count(void) { return jnat_n; }
+uint64_t rt_jni_native_field(int i, int which) {
+    if (i < 0 || i >= jnat_n) return 0;
+    return which == 0 ? jnat[i].clazz : (which == 1 ? jnat[i].namep : (which == 2 ? jnat[i].sigp : jnat[i].fnp));
+}
+
 static uint64_t jstr_new_from_gmem(uint64_t src, uint64_t len) {
     uint64_t p = emu_malloc(len + 1);
     if (!p) return 0;
@@ -250,7 +286,8 @@ static uint64_t jni_host_dispatch(uint64_t off, uint64_t *r, uint64_t *vl, uint6
                 r[0] = jstr_new_from_gmem(a1, a1 ? c_len(a1) : 0); return r[0];
             case 164: case 168:                                     /* GetStringLength / GetStringUTFLength */
                 { uint64_t buf, len; r[0] = jstr_find(a1, &buf, &len) ? len : 0; return r[0]; }
-            case 171: r[0] = 0; return 0;                           /* GetArrayLength */
+            case 171:                                               /* GetArrayLength */
+                { JArr *ja = jarr_find(a1); r[0] = ja ? ja->len : 0; return r[0]; }
             case 165: case 169: case 224:                           /* GetStringChars / GetStringUTFChars / GetStringCritical */
                 {
                     uint64_t buf, len;
@@ -281,7 +318,47 @@ static uint64_t jni_host_dispatch(uint64_t off, uint64_t *r, uint64_t *vl, uint6
                     }
                     return 0;
                 }
-            case 215: case 216: return 0;                           /* RegisterNatives / Unregister */
+            case 172: r[0] = jarr_new(a1, 8); return r[0];          /* NewObjectArray */
+            case 173:                                               /* GetObjectArrayElement */
+                { JArr *ja = jarr_find(a1); uint64_t v = 0; if (ja && a2 < ja->len && mem_ok(ja->buf + a2 * 8, 8)) memcpy(&v, g_mem + ja->buf + a2 * 8, 8); r[0] = v; return v; }
+            case 174:                                               /* SetObjectArrayElement */
+                { JArr *ja = jarr_find(a1); if (ja && a2 < ja->len && mem_ok(ja->buf + a2 * 8, 8)) memcpy(g_mem + ja->buf + a2 * 8, &a3, 8); return 0; }
+            case 175: case 176: r[0] = jarr_new(a1, 1); return r[0]; /* NewBoolean/ByteArray */
+            case 177: case 178: r[0] = jarr_new(a1, 2); return r[0]; /* NewChar/ShortArray */
+            case 179: case 181: r[0] = jarr_new(a1, 4); return r[0]; /* NewInt/FloatArray */
+            case 180: case 182: r[0] = jarr_new(a1, 8); return r[0]; /* NewLong/DoubleArray */
+            case 183: case 184: case 185: case 186: case 187: case 188: case 189: case 190:
+                {                                                       /* Get*ArrayElements */
+                    JArr *ja = jarr_find(a1); if (!ja) { r[0] = 0; return 0; }
+                    if (a2 && mem_ok(a2, 1)) g_mem[a2] = 1;
+                    r[0] = ja->buf; return ja->buf;
+                }
+            case 191: case 192: case 193: case 194: case 195: case 196: case 197: case 198: return 0;
+            case 199: case 200: case 201: case 202: case 203: case 204: case 205: case 206:
+                { JArr *ja = jarr_find(a1); if (ja) jarr_out(ja, a2, a3, a4); return 0; } /* Get*ArrayRegion */
+            case 207: case 208: case 209: case 210: case 211: case 212: case 213: case 214:
+                { JArr *ja = jarr_find(a1); if (ja) jarr_in(ja, a2, a3, a4); return 0; }  /* Set*ArrayRegion */
+            case 222:                                               /* GetPrimitiveArrayCritical */
+                { JArr *ja = jarr_find(a1); if (!ja) { r[0] = 0; return 0; } if (a2 && mem_ok(a2, 1)) g_mem[a2] = 1; r[0] = ja->buf; return ja->buf; }
+            case 223: return 0;                                     /* ReleasePrimitiveArrayCritical */
+            case 226: r[0] = a1 ? a1 : jni_handle(); return r[0];   /* NewWeakGlobalRef */
+            case 227: return 0;                                     /* DeleteWeakGlobalRef */
+            case 215:                                               /* RegisterNatives(env,clazz,methods,n) */
+                {
+                    uint64_t cnt = a3; if (cnt > 64) cnt = 64;
+                    if (mem_ok(a2, cnt * 24)) {
+                        for (uint64_t i = 0; i < cnt; i++) {
+                            uint64_t mp = a2 + i * 24, namep = 0, sigp = 0, fnp = 0;
+                            memcpy(&namep, g_mem + mp, 8); memcpy(&sigp, g_mem + mp + 8, 8); memcpy(&fnp, g_mem + mp + 16, 8);
+                            if (jnat_n < 2048) { jnat[jnat_n].clazz = a1; jnat[jnat_n].namep = namep; jnat[jnat_n].sigp = sigp; jnat[jnat_n].fnp = fnp; jnat_n++; }
+                            if (getenv("RT_JNI_TRACE")) fprintf(stderr, "JNI RegisterNatives clazz=0x%llx name=\"%s\" sig=\"%s\" fn=0x%llx\n",
+                                (unsigned long long)a1, mem_ok(namep, 1) ? (char *)(g_mem + namep) : "?", mem_ok(sigp, 1) ? (char *)(g_mem + sigp) : "?",
+                                (unsigned long long)fnp);
+                        }
+                    }
+                    return 0;
+                }
+            case 216: return 0;                                     /* UnregisterNatives */
             case 217: case 218: return 0;                           /* MonitorEnter/Exit */
             case 219: if (mem_ok(a1, 8)) wr64(a1, vm); return 0;    /* GetJavaVM */
             case 228: r[0] = 0; return 0;                           /* ExceptionCheck */

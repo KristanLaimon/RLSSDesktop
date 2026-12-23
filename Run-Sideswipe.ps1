@@ -3,7 +3,7 @@ param([switch]$HideFps)
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 $msys2Root = if ($env:MSYS2_ROOT) { $env:MSYS2_ROOT } else { 'C:\msys64' }
-$runtimeDir = Join-Path $projectRoot 'requirements/lunaria/lunaria-2026-12-12-windows-x86_64'
+$runtimeDir = Join-Path $projectRoot 'requirements/lunaria-optional-build'
 $runtimeExe = Join-Path $runtimeDir 'lunaria-sideswipe.exe'
 $epicReturn = Join-Path $runtimeDir 'lunaria-epic-return.exe'
 $gameApk = Join-Path $projectRoot 'RL_Sideswipe.apk'

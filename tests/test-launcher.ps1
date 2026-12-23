@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $workspace = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $fixture = Join-Path $workspace ('.launcher-test-' + [Guid]::NewGuid().ToString('N'))
-$runtime = Join-Path $fixture 'requirements/lunaria/lunaria-2026-12-12-windows-x86_64'
+$runtime = Join-Path $fixture 'requirements/lunaria-optional-build'
 $toolchain = Join-Path $fixture 'msys64/ucrt64/bin'
 $ssl = Join-Path $fixture 'msys64/ucrt64/etc/ssl'
 $probe = Join-Path $runtime 'lunaria-sideswipe.exe'

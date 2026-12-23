@@ -6,4 +6,4 @@ The launcher sets `LUNARIA_EPIC_BROWSER` and `LUNARIA_EPIC_RETURN`. The integrat
 
 In the test on December 19, 2026, the browser returned control to the game. The log showed `LoggedIn` and the loading of `Map_MainMenu`. The player confirmed the sign-in.
 
-Building with `scripts/build-lunaria.sh` produces two executables in `src`. Packaging with `./build.ps1` takes them from there. Local tests are run with `./tests/test-launcher.ps1` and `./tests/test-runtime.ps1`; the ASTC test with `scripts/test-astc.sh`.
+Building with `scripts/build-lunaria.sh` produces two executables in `.cache/lunaria`. Packaging with `./build.ps1` takes them from there. Local tests are run with `./tests/test-launcher.ps1` and `./tests/test-runtime.ps1`; the ASTC test with `scripts/test-astc.sh`.

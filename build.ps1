@@ -1,9 +1,27 @@
+[CmdletBinding(PositionalBinding = $false)]
 param(
-    [string]$Runtime = 'requirements/lunaria/lunaria-2026-12-12-windows-x86_64',
-    [switch]$SkipLunariaBuild
+    [string]$Runtime = 'requirements/lunaria-optional-build',
+    [Alias('build-lunaria')]
+    [switch]$BuildLunaria,
+    [Alias('build-sdl3')]
+    [switch]$BuildSdl3,
+    [Alias('build-astc-encoder')]
+    [switch]$BuildAstcEncoder,
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$ExtraArgs
 )
 
 $ErrorActionPreference = 'Stop'
+
+foreach ($arg in $ExtraArgs) {
+    switch ($arg) {
+        '--build-lunaria' { $BuildLunaria = $true }
+        '--build-sdl3' { $BuildSdl3 = $true }
+        '--build-astc-encoder' { $BuildAstcEncoder = $true }
+        default { throw "Argumento desconocido: $arg" }
+    }
+}
+
 Push-Location -LiteralPath $PSScriptRoot
 try {
     $msys2Root = if ($env:MSYS2_ROOT) { $env:MSYS2_ROOT } else { 'C:\msys64' }
@@ -32,6 +50,7 @@ try {
     $lunariaExe = Join-Path $lunariaOut 'lunaria.exe'
     $lunariaEpicReturnExe = Join-Path $lunariaOut 'lunaria-epic-return.exe'
     $astcBuild = Join-Path $PSScriptRoot '.cache/astc-encoder/build-runtime'
+    $astcSharedDLL = Join-Path $astcBuild 'Source/libastcdec-sse4.1-shared.dll'
     [void](New-Item -ItemType Directory -Path '.cache' -Force)
     if (-not (Test-Path -LiteralPath 'src/dependencies/astc-encoder/Source' -PathType Container)) {
         throw 'Falta la dependencia astc-encoder. Ejecuta: git submodule update --init --recursive'
@@ -39,17 +58,22 @@ try {
     if (-not (Test-Path -LiteralPath 'src/dependencies/sdl3/CMakeLists.txt' -PathType Leaf)) {
         throw 'Falta la dependencia sdl3. Ejecuta: git submodule update --init --recursive'
     }
-    if (-not $SkipLunariaBuild) {
-        $env:MSYSTEM = 'UCRT64'
-        & (Join-Path $msys2Root 'usr/bin/bash.exe') ./scripts/build-lunaria.sh
-        if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar Lunaria ($LASTEXITCODE)." }
-    }
+    $buildArgs = @()
+    if ($BuildLunaria) { $buildArgs += '--build-lunaria' }
+    if ($BuildSdl3) { $buildArgs += '--build-sdl3' }
+    if ($BuildAstcEncoder) { $buildArgs += '--build-astc-encoder' }
+    $env:MSYSTEM = 'UCRT64'
+    & (Join-Path $msys2Root 'usr/bin/bash.exe') ./scripts/build-lunaria.sh @buildArgs
+    if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar dependencias ($LASTEXITCODE)." }
     if (-not (Test-Path -LiteralPath $sdlDLL -PathType Leaf)) {
-        throw 'Falta SDL3 compilado. Ejecuta ./build.ps1 sin -SkipLunariaBuild o scripts/build-lunaria.sh.'
+        throw 'Falta SDL3 compilado. Ejecuta ./build.ps1 --build-sdl3.'
     }
     if (-not (Test-Path -LiteralPath $lunariaExe -PathType Leaf) -or
         -not (Test-Path -LiteralPath $lunariaEpicReturnExe -PathType Leaf)) {
-        throw 'Falta Lunaria compilado. Ejecuta ./build.ps1 sin -SkipLunariaBuild o scripts/build-lunaria.sh.'
+        throw 'Falta Lunaria compilado. Ejecuta ./build.ps1 --build-lunaria.'
+    }
+    if (-not (Test-Path -LiteralPath $astcSharedDLL -PathType Leaf)) {
+        throw 'Falta ASTC compilado. Ejecuta ./build.ps1 --build-astc-encoder.'
     }
     $imports = & (Join-Path $toolchainBin 'objdump.exe') -p $lunariaExe |
         Select-String -Pattern '^\s*DLL Name:\s+SDL3\.dll\s*$' -Quiet
@@ -65,7 +89,7 @@ try {
         'cert.pem' = (Join-Path $toolchain 'etc/ssl/cert.pem')
         'licenses/Lunaria.txt' = 'src/LICENSE'
         'licenses/ASTC.txt' = 'src/dependencies/astc-encoder/LICENSE.txt'
-        'libastcdec-sse4.1-shared.dll' = (Join-Path $astcBuild 'Source/libastcdec-sse4.1-shared.dll')
+        'libastcdec-sse4.1-shared.dll' = $astcSharedDLL
         'licenses/simplewebp.txt' = 'src/LICENSE.simplewebp'
         'SDL3.dll' = $sdlDLL
         'runtime/openh264.dll' = (Join-Path $runtimeRoot 'runtime/openh264.dll')

@@ -9,9 +9,9 @@ The normal run kept consuming CPU after loading `liblunaria_guest.so`, without l
 To reproduce the second test from PowerShell:
 
 ```powershell
-Set-Location requirements/lunaria/lunaria-2026-12-12-windows-x86_64
+Set-Location requirements/lunaria-optional-build
 $env:LUNARIA_GUEST_LIBC = '0'
-./lunaria.exe ../../../RL_Sideswipe.apk
+./lunaria.exe ../../RL_Sideswipe.apk
 ```
 
 The trace also shows attempts to create directories under `base.apk`, and Firebase TLS verification failures. These are observed problems; they have not been shown to cause the invalid access. The path mapping needs to be investigated and a trace of the native crash obtained; do not disable TLS verification as a solution.

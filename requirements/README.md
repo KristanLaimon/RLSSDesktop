@@ -25,12 +25,13 @@ pacman -S --needed make ca-certificates \
 ## Lunaria runtime
 
 `build.ps1` and `Run-Sideswipe.ps1` consume a Lunaria Windows x86_64 runtime
-from `requirements/lunaria/lunaria-2026-12-12-windows-x86_64/`.
+from `requirements/lunaria-optional-build/` (the runtime files sit directly
+inside that directory).
 
 Obtain it from the official Lunaria project:
 
 - Download a Windows x86_64 release from https://github.com/yui0/lunaria and
-  extract it under `requirements/lunaria/`.
+  extract it under `requirements/lunaria-optional-build/`.
 - Or build the distribution from the Lunaria source tree using its own
   `make dist` pipeline.
 

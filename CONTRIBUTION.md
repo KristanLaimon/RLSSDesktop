@@ -20,10 +20,10 @@ at the repository root in PowerShell; the paths below are relative to it.
   `src/dependencies/astc-encoder/` (commit
   `506714d329c53eeb0904fa1cfb41910e184f4a99`).
 - A Windows x86-64 Lunaria runtime at
-  `requirements/lunaria/lunaria-2026-12-12-windows-x86_64/`, or another runtime
-  passed to the build with `-Runtime`. This directory is local and ignored by
-  Git; obtain the official Lunaria release or build it with Lunaria's own
-  distribution pipeline. See `requirements/README.md`.
+  `requirements/lunaria-optional-build/`, or another runtime passed to the
+  build with `-Runtime`. This directory is local and ignored by Git; obtain
+  the official Lunaria release or build it with Lunaria's own distribution
+  pipeline. See `requirements/README.md`.
 - Internet access for Go modules, unless they are already cached.
 
 ### Set up MSYS2
@@ -50,13 +50,13 @@ installation. The local `Run-Sideswipe.ps1` also requires that directory and
 its certificate bundle. `gnurx-compat/` is an extracted local package; the
 current build script does not reference it.
 
-### Why do I need both `src/` and `requirements/lunaria/`?
+### Why do I need both `src/` and `requirements/lunaria-optional-build/`?
 
 `src/` contains the modified source. The build writes `lunaria.exe` and
 `lunaria-epic-return.exe` to `.cache/lunaria/`. The build does not create every file needed to run
 the game: `build.ps1` also copies graphics and crypto DLLs,
 `runtime/openh264.dll`, `runtime/framework-res/`, `syslib-arm64/` libraries and
-licenses from the separate Lunaria runtime in `requirements/lunaria/` (or the
+licenses from the separate Lunaria runtime in `requirements/lunaria-optional-build/` (or the
 path passed with `-Runtime`). Keep a compatible Windows runtime there with its
 original directory layout. The script reports missing files while assembling
 the package. A source tree alone is not enough for the current portable build.
@@ -81,11 +81,12 @@ To use a runtime in another location:
 ./build.ps1 -Runtime 'C:\path\to\lunaria-runtime'
 ```
 
-`-SkipLunariaBuild` reuses existing Lunaria, SDL3 and ASTC build outputs; use
-it only when those outputs are already up to date. The package embeds a version from
-`src/version.json`, the Git branch and the current commit. The game APK and
-local game data are not included; select an ARM64 Sideswipe APK when running
-the launcher.
+By default `build.ps1` reuses the cached Lunaria, SDL3 and ASTC outputs in
+`.cache/` and only builds missing dependencies. Pass `--build-lunaria`,
+`--build-sdl3` or `--build-astc-encoder` to force rebuilding a dependency. The
+package embeds a version from `src/version.json`, the Git branch and the
+current commit. The game APK and local game data are not included; select an
+ARM64 Sideswipe APK when running the launcher.
 
 `.cache/` holds the Lunaria, SDL3 and ASTC build outputs plus the Go build
 and module caches. These can be recreated, though the next build may need
@@ -93,7 +94,7 @@ downloads.
 
 ## Local runtime and checks
 
-`./Run-Sideswipe.ps1` runs the local runtime under `requirements/lunaria/` and
+`./Run-Sideswipe.ps1` runs the local runtime under `requirements/lunaria-optional-build/` and
 expects `RL_Sideswipe.apk` at the repository root; it is separate from the
 portable launcher workflow. Put the newly built `lunaria.exe`,
 `lunaria-epic-return.exe` from `.cache/lunaria/` and required support files into that runtime

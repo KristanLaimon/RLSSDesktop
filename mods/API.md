@@ -1,4 +1,4 @@
-# Sideswipe Mod API
+# Sideswipe Mod API (Alpha, extremely basic modding api, just hook-events)
 
 Lua mods live in the `mods/` folder next to the executable. Each `.lua` file
 is loaded once at startup with its own Lua state and these standard libraries:

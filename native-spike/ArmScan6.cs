@@ -12,7 +12,7 @@ class ArmScan6
     class Ins
     {
         public string op; public int rd = -1, rn = -1, rm = -1, rt2 = -1, w = 64, ty = 0, amt = 0, bytes = 0, sh = 0, cc = 0, opc = 0, bit = 0;
-        public ulong imm = 0; public long off = 0;
+        public ulong imm = 0, addr = 0; public long off = 0;
         public bool sub = false, invert = false, sign = false, dest64 = true, setFlags = false;
         public int target = -1; public bool tail = false;
     }
@@ -1298,6 +1298,7 @@ class ArmScan6
             if (!Decode(word, out it)) { Bump(diagUnsup, diagUnsupEx, word); string kk = Grp(word); if (!diagUnsupFn.ContainsKey(kk)) diagUnsupFn[kk] = f.Name + "@" + f.Addr.ToString("x") + "/" + f.Size + " i=" + i; why = "unsup"; return null; }
             code[i] = it;
             long ia = (long)f.Addr + i * 4;
+            it.addr = (ulong)ia;
             if (it.op == "adr") it.imm = (ulong)(ia + it.off);
             else if (it.op == "adrp") it.imm = (ulong)((ia & ~0xFFFL) + (it.off << 12));
             else if (it.op == "ldlit") it.imm = (ulong)(ia + it.off);
@@ -1337,6 +1338,49 @@ class ArmScan6
             {
                 if (s < 0 || s >= N) { Bump(diagNoRet, diagNoRetEx, word); string kk = Grp(word); if (!diagNoRetFn.ContainsKey(kk)) diagNoRetFn[kk] = f.Name + "@" + f.Addr.ToString("x") + "/" + f.Size + " i=" + i; why = "no-ret"; return null; }
                 if (!seen[s]) { seen[s] = true; work.Enqueue(s); }
+            }
+        }
+        // Si hay br xN (saltos por tabla dentro de la funcion), incluir todas las palabras
+        // de la funcion para que los destinos dinamicos tengan etiqueta en el C emitido.
+        bool hasComputedBr = false;
+        for (int i = 0; i < N; i++) if (seen[i] && code[i] != null && code[i].op == "br") { hasComputedBr = true; break; }
+        if (hasComputedBr)
+        {
+            for (int i = 0; i < N; i++)
+            {
+                if (seen[i]) continue;
+                uint word = BitConverter.ToUInt32(data, OffOf(f.Addr + (ulong)(i * 4)));
+                Ins it;
+                if (!Decode(word, out it)) { it = new Ins(); it.op = "skip"; }
+                code[i] = it;
+                it.addr = (ulong)((long)f.Addr + i * 4);
+                long ia2 = (long)f.Addr + i * 4;
+                if (it.op == "adr") it.imm = (ulong)(ia2 + it.off);
+                else if (it.op == "adrp") it.imm = (ulong)((ia2 & ~0xFFFL) + (it.off << 12));
+                else if (it.op == "ldlit") it.imm = (ulong)(ia2 + it.off);
+                if (it.op == "b" || it.op == "bl")
+                {
+                    if (it.off % 4 != 0) { it = new Ins(); it.op = "skip"; it.addr = (ulong)ia2; code[i] = it; seen[i] = true; continue; }
+                    long ti = i + it.off / 4;
+                    if (it.op == "b")
+                    {
+                        if (ti >= 0 && ti < N) it.target = (int)ti;
+                        else { it.tail = true; it.imm = (ulong)(ia2 + it.off); it.target = -2; }
+                    }
+                    else
+                    {
+                        it.imm = (ulong)(ia2 + it.off);
+                        if (i + 1 >= N) it.tail = true;
+                    }
+                }
+                else if (it.op == "bcond" || it.op == "cbz" || it.op == "cbnz" || it.op == "tbz" || it.op == "tbnz")
+                {
+                    if (it.off % 4 != 0) { it = new Ins(); it.op = "skip"; it.addr = (ulong)ia2; code[i] = it; seen[i] = true; continue; }
+                    long ti = i + it.off / 4;
+                    if (ti < 0 || ti >= N) { it.tail = true; it.imm = (ulong)(ia2 + it.off); it.target = -2; }
+                    else it.target = (int)ti;
+                }
+                seen[i] = true;
             }
         }
         // compactar solo lo alcanzable en orden de direccion y reindexar destinos
@@ -1881,6 +1925,7 @@ class ArmScan6
         public ulong Run(List<Ins> ins, out bool broke)
         {
             broke = false; int pc = 0, steps = 0;
+            Dictionary<ulong, int> amap = null;
             while (pc >= 0 && pc < ins.Count)
             {
                 if (++steps > 5000) { broke = true; return 0; }
@@ -3259,7 +3304,14 @@ class ArmScan6
                     case "b": if (q.tail) return ExtCall(q.imm, Args()); nx = q.target; break;
                     case "bl": { if (q.tail) return ExtCall(q.imm, Args()); x[0] = ExtCall(q.imm, Args()); Clobber(); nx = pc + 1; break; }
                     case "blr": { ulong tg = Get(q.rn); x[0] = ExtCall(tg, Args()); Clobber(); nx = pc + 1; break; }
-                    case "br": return ExtCall(Get(q.rn), Args());
+                    case "br":
+                        {
+                            ulong tg = Get(q.rn);
+                            if (amap == null) { amap = new Dictionary<ulong, int>(); for (int z = 0; z < ins.Count; z++) if (ins[z].addr != 0) amap[ins[z].addr] = z; }
+                            int bi;
+                            if (amap.TryGetValue(tg, out bi)) { nx = bi; break; }
+                            return ExtCall(tg, Args());
+                        }
                     case "bcond": if (Cond(q.cc, fl)) { if (q.tail) return ExtCall(q.imm, Args()); nx = q.target; } break;
                     case "cbz": case "cbnz":
                         { ulong v = Get(q.rd); if (q.w == 32) v = (uint)v; bool z = v == 0; if ((q.op == "cbz") == z) { if (q.tail) return ExtCall(q.imm, Args()); nx = q.target; } break; }
@@ -3304,7 +3356,28 @@ class ArmScan6
         sb.AppendLine("/* " + clean + " @0x" + tr.addr.ToString("x") + " size=" + tr.fn.Size + " */");
         sb.AppendLine("static uint64_t f" + idx + "(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8) {");
         sb.AppendLine("  uint64_t x0=a0, x1=a1, x2=a2, x3=a3, x4=a4, x5=a5, x6=a6, x7=a7, x8=a8; uint64_t x9=0,x10=0,x11=0,x12=0,x13=0,x14=0,x15=0,x16=0,x17=0,x18=0,x19=0,x20=0,x21=0,x22=0,x23=0,x24=0,x25=0,x26=0,x27=0,x28=0,x29=0,x30=0; uint64_t t=0,t2=0; uint32_t fl=0;" + VDecl());
+        bool hasBr = false;
+        foreach (Ins q in tr.ins) if (q.op == "br") { hasBr = true; break; }
+        if (hasBr)
+        {
+            int words = (int)((tr.fn.Size + 3) / 4);
+            Dictionary<int, int> rawToLabel = new Dictionary<int, int>();
+            for (int i = 0; i < tr.ins.Count; i++) rawToLabel[(int)((tr.ins[i].addr - tr.fn.Addr) / 4)] = i;
+            StringBuilder lb = new StringBuilder();
+            for (int r = 0; r < words; r++)
+            {
+                if (r > 0) lb.Append(",");
+                int li;
+                lb.Append(rawToLabel.TryGetValue(r, out li) ? "&&L" + li : "&&L__brfallback");
+            }
+            sb.AppendLine("  void *arm_lbls[" + words + "] = {" + lb.ToString() + "};");
+        }
         EmitBody(sb, tr);
+        if (hasBr)
+        {
+            sb.AppendLine("L__brfallback: ;");
+            sb.AppendLine("  return " + CallArm("t") + ";");
+        }
         sb.AppendLine("}");
     }
 
@@ -3517,7 +3590,14 @@ class ArmScan6
                     else sb.AppendLine("  t = " + CallArm(Hex(q.imm)) + "; x0 = t;" + ClobberLine());
                     break;
                 case "blr": sb.AppendLine("  t = " + CallArm(Reg(q.rn)) + "; x0 = t;" + ClobberLine()); break;
-                case "br": sb.AppendLine("  return " + CallArm(Reg(q.rn)) + ";"); break;
+                case "br":
+                    {
+                        ulong fa = tr.fn.Addr, fe = tr.fn.Addr + tr.fn.Size;
+                        sb.AppendLine("  t = " + Reg(q.rn) + ";");
+                        sb.AppendLine("  if (t >= " + Hex(fa) + " && t < " + Hex(fe) + " && ((t - " + Hex(fa) + ") & 3ull) == 0) goto *arm_lbls[(t - " + Hex(fa) + ") >> 2];");
+                        sb.AppendLine("  return " + CallArm("t") + ";");
+                        break;
+                    }
                 case "bcond":
                     if (q.tail) sb.AppendLine("  if (cond(" + q.cc + ",fl)) return " + CallArm(Hex(q.imm)) + ";");
                     else sb.AppendLine("  if (cond(" + q.cc + ",fl)) goto L" + q.target + ";");
@@ -4351,11 +4431,17 @@ class ArmScan6
         if (!string.IsNullOrEmpty(mbs)) int.TryParse(mbs, out MINBYTES);
         Dictionary<string, int> why = new Dictionary<string, int>();
         List<Tr> trs = new List<Tr>();
+        string closureEnv = Environment.GetEnvironmentVariable("CLOSURE");
+        bool ClosureMode = !string.IsNullOrEmpty(closureEnv);
+        int ClosureMax = 128;
+        if (ClosureMode) int.TryParse(closureEnv, out ClosureMax);
+        Dictionary<ulong, Tr> allMap = ClosureMode ? new Dictionary<ulong, Tr>() : null;
         foreach (Fn f in funcs)
         {
             string reason; Tr t = Analyze(f, out reason);
             if (t == null) { if (!why.ContainsKey(reason)) why[reason] = 0; why[reason]++; continue; }
             accepted++;
+            if (ClosureMode) allMap[t.addr] = t;
             if (leafDbg && leafShown < 40 && t.fn.Size <= 160)
             {
                 bool bad = false;
@@ -4384,6 +4470,27 @@ class ArmScan6
                 if (!ok) continue;
             }
             if (SplitChunkMode || trs.Count < MAXEMIT) trs.Add(t);
+        }
+        if (ClosureMode)
+        {
+            HashSet<ulong> seen = new HashSet<ulong>();
+            Queue<Tr> cq = new Queue<Tr>();
+            foreach (Tr t in trs) { if (seen.Add(t.addr)) cq.Enqueue(t); }
+            while (cq.Count > 0 && trs.Count < ClosureMax)
+            {
+                Tr cur = cq.Dequeue();
+                foreach (Ins ci in cur.ins)
+                {
+                    if (ci.op != "bl" && !(ci.op == "b" && ci.tail)) continue;
+                    Tr tgt;
+                    if (allMap.TryGetValue(ci.imm, out tgt) && seen.Add(tgt.addr))
+                    {
+                        trs.Add(tgt); cq.Enqueue(tgt);
+                        if (trs.Count >= ClosureMax) break;
+                    }
+                }
+            }
+            Console.WriteLine("CLOSURE: " + trs.Count + " funciones (max " + ClosureMax + ")");
         }
         trs.Sort(delegate(Tr a, Tr b) { return a.addr.CompareTo(b.addr); });
         if (SplitChunkMode)

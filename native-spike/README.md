@@ -18,8 +18,9 @@ This is **not** a playable build yet. It is step 2 of the port: ELF loader, real
 | Dispatcher | Sorted address table + binary search (`arm_lookup`) instead of a giant `switch` |
 | Batch emission (`SPLIT`/`SKIP`/`OUTDIR` + `rt_host.c`) | Chunks self-register via `__attribute__((constructor))`; `OUTDIR` writes many chunks in one analysis pass. Tested: 2 chunks cross-call, 200-function chunk, 1,000 functions in 4 chunks (6.85 MB C, 13.6 s generate, 8.9 s compile with `-O0`) |
 | Callback bridge | `rt_invoke(addr, a0..a7)` lets stubs call back into translated code / imports (`qsort`, `bsearch`, `pthread_once` implemented on top) |
-| Fake JNI | `rt_jni_vm()` builds fake `JavaVM`/`JNIEnv` vtables in emulated heap; host-slot dispatch (`HOST_BASE=0x200000000`) handles GetEnv/FindClass/Get*MethodID/GetJavaVM/RegisterNatives/etc. Translated `JNI_OnLoad` runs and returns `JNI_VERSION_1_6` (`0x10006`) |
-| Pending | Emitting the internal callees of `JNI_OnLoad` (currently unregistered internal `bl`s return 0), full libc++/platform stubs, threads, real JNI object/array/string semantics, EGL/GLES/EOS/audio, real game loop |
+| Fake JNI | `rt_jni_vm()` builds fake `JavaVM`/`JNIEnv` vtables in emulated heap; host-slot dispatch (`HOST_BASE=0x200000000`) handles GetEnv/FindClass/Get*MethodID/GetJavaVM/RegisterNatives/etc. Translated `JNI_OnLoad` runs with closure of 128 internal callees and returns `JNI_VERSION_1_6` (`0x10006`), SP restored (`0x9222000`) |
+| Computed branches (`br xN`) | Functions containing `br` include all instruction slots (switch jump-table targets); interpreter jumps to internal instruction addresses and emitter uses labels-as-values (`arm_lbls[]` + computed `goto`) with external fallback. 4 small `br` functions validated OK=16 FAIL=0 |
+| Pending | Full libc++/platform stubs, threads, real JNI object/array/string semantics, EGL/GLES/EOS/audio, real game loop |
 
 ## Memory layout (`g_mem`)
 
@@ -35,7 +36,7 @@ Synthetic import addresses are `0x100000000 + index * 8` (687 distinct names in 
 
 ## Files
 
-- `ArmScan6.cs`: decoder, interpreter (`Interp`), liveness/acceptance analysis, C emitter (normal validation mode + `REAL=1` runtime mode). Environment switches: `FDE=1`, `REAL=1`, `ADDRF=addr1,addr2`, `OPS=...`, `MINBYTES=...`, `LEAF=1`, `TRACE_F=idx`.
+- `ArmScan6.cs`: decoder, interpreter (`Interp`), liveness/acceptance analysis, C emitter (normal validation mode + `REAL=1` runtime mode). Environment switches: `FDE=1`, `REAL=1`, `ADDRF=addr1,addr2`, `OPS=...`, `MINBYTES=...`, `LEAF=1`, `TRACE_F=idx`, `CLOSURE=max` (include transitive internal callees of `ADDRF` seeds via `bl`/tail-`b`), `SPLIT`/`SKIP`/`COUNT`/`OUTDIR`.
 - `rt_mem.c`: ELF loader, relocation application, memory/TLS/heap/stack layout, `.plt` table (`g_pltAddr`/`g_pltTarget`). `-DRT_MAIN` prints image stats + FNV hash.
 - `rt_stubs.c`: `ext_dispatch(addr, r[9], vl[8], vh[8])` import dispatcher with emulated libc/alloc/stdio/math/C++ runtime and safe fallbacks.
 - `rt_host.h` / `rt_host.c`: shared ABI globals, global address->function registry, binary-search `call_arm`, `rt_invoke` callback bridge, and test driver `main` for chunked builds (compile with `-DRT_NO_MAIN` to reuse as library).
@@ -108,7 +109,8 @@ zig cc -target x86_64-windows-gnu -O0 -w -I $d $d\chunks\chunk_*.c $d\rt_host.c 
 
 ## Entry points found
 
-- `JNI_OnLoad` at `0x2d97a6c`: reads `(*vm)->GetEnv(vm, &env, JNI_VERSION_1_6)` via vtable offset 48 and then calls JNI functions (`FindClass`, `GetMethodID`, `GetStaticMethodID`, ...). The fake JNI layer (`rt_jni_vm()` + `jni_host_dispatch`) lets the translated function return `JNI_VERSION_1_6` (`ret=0x10006`, `sp=0x9222000`); internal translated callees not included in the emitted chunk currently fall back to 0.
+- `JNI_OnLoad` at `0x2d97a6c`: reads `(*vm)->GetEnv(vm, &env, JNI_VERSION_1_6)` via vtable offset 48 and then calls JNI functions (`FindClass`, `GetMethodID`, `GetStaticMethodID`, ...). The fake JNI layer (`rt_jni_vm()` + `jni_host_dispatch`) lets the translated function return `JNI_VERSION_1_6` (`ret=0x10006`, `sp=0x9222000`). With `ADDRF=2d97a6c SPLIT=128 CLOSURE=128` the chunk includes 128 transitive callees and still returns the correct version with restored SP; callees beyond the closure limit fall back to 0.
+- Computed jumps: `br xN` may be a switch jump table inside the same function. `Analyze` now includes all words of any function containing `br` (undecodable slots become `skip`) and `Ins.addr` maps instruction addresses; the interpreter jumps to matching internal addresses, and the emitter builds `arm_lbls[]` indexed by `(target-fnAddr)/4` with an `L__brfallback` label for external calls. Validated `0x3a73678`, `0x3aeee94`, `0x3af6ef0`, `0x3af7088` (OK=16 FAIL=0).
 - `Java_com_epicgames_ue4_GameActivity_nativeResumeMainInit` at `0x2d9a3e8` and other `Java_com_epicgames_ue4_*` exports.
 - Batch test: `build-batches.ps1 -So <so> -Start 0 -Count 500 -ChunkSize 250 -Link` generated 2 chunks (3.44 MB), linked in 21.4 s total, binary reported `registered=500`, `0x2d90e88` -> `ret=0x1`.
 

@@ -1,157 +1,201 @@
-# Lunaria RLSS
+<div align="center">
 
-An experimental fork of [Lunaria](https://github.com/yui0/lunaria), adapted to run Rocket League Sideswipe on Windows. The current state and limitations are recorded in [DIAGNOSTICO.md](DIAGNOSTICO.md).
+<image_banner>
 
-The `lunaria-source` directory contains Lunaria based on commit `44d9a86`, including local modifications and the source of its `luna-ui` dependency. Lunaria's license and third-party notices are retained in that directory. The `astc-encoder` directory contains Arm's ASTC Encoder at commit `506714d329c53eeb0904fa1cfb41910e184f4a99`, with its own license.
+</div>
 
-## Portable Windows build
+<h1 align="center">RLSS-Desktop</h1>
 
-Run `./Build-Portable.ps1` from PowerShell. It uses Go with CGO, the workspace's
-MSYS2 UCRT64 build tools, the ASTC static library, and the Windows Lunaria
-redistributable files under `lunaria/`. The output is
-`dist/RLSSDesk.exe` for Windows x64. The build packages an explicit list of
-runtime files, excluding the game's APK and local game data. The first build
-downloads and verifies the pinned SDL3 release if it is absent from `.deps/`.
+<div align="center">
 
-Set the base version in `METADATA.json`. The build reads the current Git branch
-and short commit ID and stamps `{version}-{branchName}-{commitId}` into the
-launcher. A detached HEAD uses `detached` in place of the branch name.
+Play Rocket League Sideswipe natively in your PC.<br>
+No emulator, Raw Performance, Customizable + QOL Patches.
 
-Open `RLSSDesk.exe` and select your Rocket League Sideswipe ARM64 APK. Set the
-FPS, resolution, performance profile and controller in the Fyne window, then
-click **Play**. English is the default. Choose **English** or **Español** under
-**Language** to update the launcher immediately. The saved choice applies to
-Sideswipe and Discord activity the next time you start the game.
-Closing RLSSDesk ends Lunaria. RLSSDesk creates
-`RLSSDesk-data` beside the executable, regardless of where it is launched from:
+</div>
 
-- `runtime/` holds the bundled Lunaria runtime, unpacked once per version.
-- `game/` holds game profiles, settings, and the extracted APK cache under
-  `cache/packages/`.
-- `preferences.json` holds launcher settings, including controller mappings.
-- `lunaria-*.log` contains the logs from each game launch.
+<div align="center">
 
-Move the executable and `RLSSDesk-data` together. Keep the APK beside the EXE
-or in one of its subfolders so its saved path moves with the installation.
-Lunaria may rebuild the extracted APK cache when the APK path changes.
+<image_badge_stars> <image_badge_version> <image_badge_downloads> <image_badge_license>
 
-To bring over data from an older release, close RLSSDesk and copy the `game`
-folder from `%LOCALAPPDATA%\RLSSDesk` and `preferences.json` from
-`%USERPROFILE%\AppData\Roaming\fyne\rlssdesk` into `RLSSDesk-data`. Copy any
-old `lunaria-*.log` files there if you want to keep them with the installation.
+</div>
 
-Connect your controller over USB, its wireless receiver, or Bluetooth in
-Windows Settings, then click **Detect controllers** in RLSSDesk and select it.
-The Windows portable build uses [SDL3 gamepad profiles](https://wiki.libsdl.org/SDL3/CategoryGamepad)
-and Windows input APIs for Xbox, PlayStation, Switch and other supported
-controllers. Unmapped controllers with a compatible dual-stick HID layout
-use a generic profile.
-For the Krom Kexal, hold **X + HOME** for three seconds to try its Bluetooth
-Standard mode, then select **Krom Kexal** in Windows. Krom lists its USB cable
-and included 2.4 GHz receiver as the supported PC connections. See the
-[Krom Kexal manual](https://api.kromgaming.com/uploads/product/downloads/krom_kexal_quickguide-cgg1di0t2j.pdf#page=3).
+<div align="center">
 
-If a controller uses a different layout, set `SDL_GAMECONTROLLERCONFIG` to an
-SDL mapping before starting RLSSDesk. The connected controller's GUID and its
-first input delivered to Android are recorded under `[gamepad]` in
-`RLSSDesk-data/logs/latest.log`.
+| <image_launcher_configuration> | <image_gameplay_showcase> |
+| :---: | :---: |
+| Launcher + Configuration | Gameplay \| Showcase |
 
-Open **Configure buttons…** under **Controller** to remap the controller used by
-Sideswipe. The Xbox controller image shows which button each field controls.
-Each field names the in-game output and accepts one or more physical
-sources separated by commas. For example, set **B** to `Y, RT` to let either
-physical input press B. Empty fields keep their original behavior. The menu
-saves one mapping and applies it to the selected or automatically detected
-controller the next time you click **Play**. Lunaria remaps the input
-internally, so ViGEmBus is unnecessary.
+</div>
 
-Use **WASD** or the **arrow keys** to move, **Space** to jump, **J** to boost,
-**K** to boost and jump together, and **L** for the half turn (**LT**).
-Keyboard controls send the game's original controller inputs. Controller
-remapping applies only to the physical controller.
+@2022 Rocket League Sideswipe and related trademarks belongs to Psyonix respectively. Just used as a reference. Copyright
 
-Open **Configure keyboard…** to change any of the eight keyboard actions.
-Enter names such as `Space`, `LeftShift`, or `Up`. Separate alternative keys
-with commas. Empty fields use any default keys still available. Assigning a
-key to a new action removes it from its default action. If you explicitly
-assign a key to two actions, the menu marks the conflict in red. **Save**
-applies the bindings the next time you start the game. **Reset** restores the
-defaults when you save.
+Disclaimer: This is an UNOFFICIAL port/translation layer. Not affilated to psionyx nor endorsed by them in any way. Just a hobby proyect as a RLSS player of myself. This doesn't contain advantages against other players and never will! , only Quality of Life patches improvements.
 
-## Lua mods
+Disclaimer 2: This proyect doesn't host ANY of the original game code/assets. You need to provide a legitimate .APK extracted from your original installation.
 
-RLSSDesk loads `.lua` files from `mods/` beside `RLSSDesk.exe` when you click
-**Play**. The portable build installs [the render statistics example](mods/stats.lua)
-in `dist/mods/`. On upgrade it moves `fps.lua` to `stats.lua` if that name is
-available. Move or rename a script so it no longer ends in `.lua` to disable it
-for the next run.
+RLSS-Desktop is a translator with an embbeded runtime that allows you to run the game directly in your PC a better alternative to android-emulators. Run natively the game in your PC!
 
-Register callbacks during script load with `sideswipe.on("render.stats", fn)`.
-Each update contains `fps`, `p95Ms`, `maxMs` and `samples`, derived from a batch
-of Lunaria frame presentation intervals. Lua `print()` and script errors go to
-the session's `RLSSDesk-data/lunaria-*.mods.log`. Each script has its own Lua
-5.1 environment with the base, string, table and math functions. A callback
-that errors or times out is disabled for that session.
+---
 
-**FPS target** defaults to 60 and accepts 30–180. The launcher applies it
-to Sideswipe and Lunaria's virtual display when you click **Play**. On the
-direct rendering path, targets above 60 can render independently of the
-monitor's refresh rate. The statistics mod reports measured frame rates, which
-depend on the scene, resolution and hardware. Use the 640 × 360 render size to reduce
-the work per frame. To keep the game at that resolution in a larger window,
-set **Render size** to 640 × 360 and **Window size** to 1080p. An explicit
-window size keeps the render resolution fixed as you resize the window with
-ANGLE's fixed-size window surface support. **Match render size** keeps the
-original resize behavior. A new game profile uses the game's own defaults until it
-creates its graphics preferences. The launcher applies the selected target to
-those preferences the next time you open the game.
+<div align="center">
 
-**Aspect ratio** controls the game window when you drag its edges. **Resizable
-(Any aspect ratio)** lets width and height change freely. Choose **5:4**,
-**4:3**, **3:2**, **16:10**, **16:9**, or **21:9** to keep that proportion
-while resizing. The launcher saves your selection when you click **Play**.
+<image_features_title>
 
-## Graphics
+</div>
 
-**Graphics** defaults to **Automatic**. Lunaria tries available hardware
-acceleration and falls back to Microsoft WARP when it cannot initialize a GPU.
-Choose a listed adapter to select that GPU for Sideswipe, or **CPU only (WARP)**
-to force software rendering. The selection is saved and applies the next time
-you click **Play**. If a saved GPU is absent when the launcher opens, the menu
-shows **Automatic**.
+<div align="center">
 
-For CPU rendering, start at 640 × 360 with a 30 FPS target. The session log
-shows the active renderer. The render statistics mod records frame times.
-The launcher window itself still requires a working OpenGL driver.
+<image_controller_support_title> &nbsp;&nbsp;&nbsp;&nbsp; <image_controller_users_title>
 
-On supported ANGLE builds, Lunaria saves compiled programs as you play and
-loads them into memory on the next launch. Each renderer and driver version
-gets its own file under `RLSSDesk-data/game/cache/angle/`, capped at 32 MiB or
-8,192 records. A new GPU, driver or WARP run may need to compile programs
-again. Set `LUNARIA_ANGLE_CACHE=0` before starting the launcher to disable
-this cache. Unreal's own program cache stays active.
+</div>
 
-Every Sideswipe session writes `RLSSDesk-data/logs/latest.log`. Blocks below
-15 FPS include frame interval and presentation timings. If Lunaria exits after
-a fatal error, RLSSDesk saves `RLSSDesk-data/crash.log` and opens a report
-dialog with device details and recent diagnostic lines. Use **Copy report** to
-share it.
+<div align="center">
 
-## Discord Rich Presence
+<image_controller_support>
 
-RLSSDesk publishes activity automatically to the desktop Discord client while
-Sideswipe runs. The launcher retries if Discord starts later and clears its
-activity when the game closes. Connection results are recorded in
-`RLSSDesk-data/lunaria-*.discord.log`.
+</div>
 
-The launcher reads Sideswipe's local engine log for the menu, training,
-loading and match states. On the supported APK build, Lunaria hooks Unreal's
-`UUserWidget::Construct` and `UUserWidget::Destruct` events for the garage,
-item shop and Rocket Pass. A hook on the game's outgoing Epic presence call
-supplies the online mode, score, remaining time and overtime. Discord
-resynchronizes the countdown with each clock sample. Other APK builds use the general menu
-and the player's own presence updates from the local game log.
+<div align="center">
 
-The launcher skips `unlock_fps.lua` and `discord_presence.lua` from older
-installations. The portable build removes unchanged copies of those examples
-and preserves edited files on disk.
+Bluetooth, wired, xbox, generic, playstation, whatever you want to use
+
+</div>
+
+<div align="center">
+
+<image_control_mappings_title> &nbsp;&nbsp;&nbsp;&nbsp; <image_controller_users_title>
+
+</div>
+
+<div align="center">
+
+<image_control_mappings>
+
+</div>
+
+<div align="center">
+
+Configure your buttons!, change your boost to RT or flip mid-air with A
+
+</div>
+
+<div align="center">
+
+This is native map control input to game configuration no "on-top" mapping like android emulators, no more specific software controller. Play your way.
+
+</div>
+
+<div align="center">
+
+<image_keyboard_mappings_title> &nbsp;&nbsp;&nbsp;&nbsp; <image_hybrid_users_title>
+
+</div>
+
+<div align="center">
+
+<image_keyboard_mappings>
+
+</div>
+
+<div align="center">
+
+What bout hybrid users? I thought of them. You can use controller and keyboard (configurable as well) at the same time. All native input, not "on-top" mapping. Or play only with keyboard.
+
+</div>
+
+<div align="center">
+
+<image_configurable_graphic_settings_title>
+
+</div>
+
+<div align="center">
+
+<image_graphic_settings>
+
+</div>
+
+---
+
+<div align="center">
+
+<image_installation_title>
+
+</div>
+
+> You ned to have a legitimate copy of the game in your hands as an .APK, extract it from your original installation first.
+
+1. Go to latest releases and download the latest build.
+2. Run the build and select your .APK game  
+   (Optional): Configure your controller & graphic settings
+3. Play!
+
+You can watch this tutorial:
+
+<div align="center">
+
+<image_installation_tutorial>
+
+</div>
+
+---
+
+## Building
+
+You need:
+
+- Golang Compiler
+- C++ Compiler
+- MSYS2 Tools
+
+\*\*\*\*\*\* instructions \*\*\*\*\*
+
+## Why?
+
+I'm a day 1 loyal RLSS player which happens that I'm also a developer.
+
+- This game is dying slowly in popularity and playerbase.
+- Hasn't recieved updates for the past 3 years besides basic cosmetics at the end of each season.
+- Psionyx ignores suggestions in their official RLSS Discord Server.
+- There are bugs and essential features that should be in base game that for some reason or another aren't.
+
+This project is a (fan) love letter to the game. I hope players could enjoy this game better this way, or make Psionyx react in some way, if the latter never happens.
+
+### The near future
+
+As long as Epic Games keeps alive the official servers, the only non-disruptive mods planned to add are:
+
+- Replay (Save matches)
+- Client-Side Only Mods  in Lua (Without altering hit-box, cosmetics related)
+- Tournaments  (Though launcher and automatic connection in-game across privates matches, leaderboards (In launcher))
+- Create tournaments and join through launcher!
+- Offline Training mode (Non authenticated) so you can train with specific maps or bots with imported, exported training maps (I'd need to create another GUI app to help creating them) like a RLSS-Desktop-Studio (roblox dev tools inspired?)
+
+### The future
+
+In case this game finally dies or servers are shut down, the following features will be added:
+
+#### Custom Servers Support
+
+- Modding (Cars, hit-boxes, maps, game-modes)
+- Competitive/Ranked Servers (Vanilla): So each clan could have it's  own rankeds! and, in case for new global servers. You'll be able to contact me through krislimondev@gmail.com to help with the global servers, so all players could still be able to play
+- Modded Servers: With custom mods, goofy, just for fun and play around or anything.
+
+Why not adding them now? Because, this project neither aims to damage EpicGames/Psionyx work by players stop playing in their servers (and their metrics) nor affect vanilla gameplay, I do not endorse it. This project tries to revive it, not kill it even further.
+
+## Special Thanks & Credits
+
+| Libraries | Beta Testers |
+| :---: | :---: |
+| This proyect was made on top of these open-source libraries/technologies: | The very few people who believed in the proyect and helped at least once with early-beta testing. |
+| Lunaria<br>dynarmic<br>astc-encoder | ZERONINE &nbsp;&nbsp; Zeda |
+
+## Sponsors
+
+If you feel this project is worth or you really love what it does and what can it do, I accept donations through gh sponsors program. That would really HELP with the development of this revival project, so all RLSS  players will deserve a proper game experience.
+
+THANK YOU to:
+
+KL Zao
+
+## MIT License + Custom License

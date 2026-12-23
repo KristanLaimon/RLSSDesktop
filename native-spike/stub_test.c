@@ -140,5 +140,24 @@ int main(int argc, char **argv) {
     printf("jni_mth: count=%d h=0x%llx name=%s sig=%s\n", mc, (unsigned long long)rt_jni_method_field(mc - 1, 0),
         (char *)(g_mem + rt_jni_method_field(mc - 1, 1)), (char *)(g_mem + rt_jni_method_field(mc - 1, 2)));
     (void)mh;
+
+    /* Call*Method con despacho por nombre: GetFontDirectory (objeto/string) y GetNetworkConnectionType (int) */
+    putstr(JN + 0x100, "AndroidThunkJava_GetFontDirectory"); putstr(JS + 0xb0, "()Ljava/lang/String;");
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x555; r[2] = JN + 0x100; r[3] = JS + 0xb0;
+    ext_dispatch(HOSTENV + 33 * 8, r, vl, vh);
+    uint64_t midFont = r[0];
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x777; r[2] = midFont;
+    ext_dispatch(HOSTENV + 34 * 8, r, vl, vh); /* CallObjectMethod */
+    uint64_t jfont = r[0];
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = jfont; r[2] = 0;
+    ext_dispatch(HOSTENV + 169 * 8, r, vl, vh); /* GetStringUTFChars */
+    printf("jni_call: fontHandle=0x%llx fontDir=\"%s\"\n", (unsigned long long)jfont, r[0] ? (char *)(g_mem + r[0]) : "(null)");
+    putstr(JN + 0x140, "AndroidThunkJava_GetNetworkConnectionType"); putstr(JS + 0xc0, "()I");
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x555; r[2] = JN + 0x140; r[3] = JS + 0xc0;
+    ext_dispatch(HOSTENV + 33 * 8, r, vl, vh);
+    uint64_t midNet = r[0];
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x777; r[2] = midNet;
+    ext_dispatch(HOSTENV + 49 * 8, r, vl, vh); /* CallIntMethod */
+    printf("jni_call: netType=%lld\n", (long long)r[0]);
     return 0;
 }

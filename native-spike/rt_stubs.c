@@ -227,6 +227,17 @@ static uint64_t jmeth_add(uint64_t h, uint64_t namep, uint64_t sigp) {
     if (jmeth_n < 2048) { jmeth[jmeth_n].h = h; jmeth[jmeth_n].namep = namep; jmeth[jmeth_n].sigp = sigp; jmeth_n++; }
     return h;
 }
+static JMeth *jmeth_find(uint64_t h) {
+    for (int i = 0; i < jmeth_n; i++) if (jmeth[i].h == h) return &jmeth[i];
+    return NULL;
+}
+static int jni_call_kind(int slot) {
+    /* 0 object,1 boolean,2 byte,3 char,4 short,5 int,6 long,7 float,8 double,9 void */
+    if (slot >= 34 && slot <= 63) return (slot - 34) / 3;
+    if (slot >= 64 && slot <= 93) return (slot - 64) / 3;
+    if (slot >= 114 && slot <= 143) return (slot - 114) / 3;
+    return -1;
+}
 int rt_jni_field_count(void) { return jfld_n; }
 uint64_t rt_jni_field_value(int i) { return (i >= 0 && i < jfld_n) ? jfld[i].val : 0; }
 int rt_jni_method_count(void) { return jmeth_n; }
@@ -406,11 +417,27 @@ static uint64_t jni_host_dispatch(uint64_t off, uint64_t *r, uint64_t *vl, uint6
             case 228: r[0] = 0; return 0;                           /* ExceptionCheck */
             case 229: case 230: case 231: return 0;                 /* DirectByteBuffer */
             default:
-                if (slot >= 34 && slot <= 93) { r[0] = (slot % 3 == 0) ? jni_handle() : 0; return r[0]; } /* Call*Method */
-                if (slot >= 114 && slot <= 143) { r[0] = 0; return 0; } /* CallStatic*Method */
-                if (slot >= 145 && slot <= 162) { r[0] = 0; return 0; } /* fields */
-                if (slot >= 172 && slot <= 214) { r[0] = 0; return 0; } /* arrays */
-                return 0;
+                {
+                    int ck = jni_call_kind(slot);
+                    if (ck >= 0) {
+                        JMeth *jm = jmeth_find(a2);
+                        const char *mn = (jm && mem_ok(jm->namep, 1)) ? (const char *)(g_mem + jm->namep) : "";
+                        if (ck == 0) {
+                            if (!strcmp(mn, "AndroidThunkJava_GetFontDirectory")) {
+                                uint64_t p = emu_malloc(32);
+                                if (p && mem_ok(p, 32)) strcpy((char *)(g_mem + p), "/system/fonts");
+                                r[0] = jstr_new_from_gmem(p, 13); return r[0];
+                            }
+                            r[0] = jni_handle(); return r[0];
+                        }
+                        if (ck == 5 && !strcmp(mn, "AndroidThunkJava_GetNetworkConnectionType")) { r[0] = 1; return 1; }
+                        if (ck == 7 || ck == 8) { vl[0] = 0; vh[0] = 0; return 0; } /* float/double 0.0 */
+                        r[0] = 0; return 0;
+                    }
+                    if (slot >= 145 && slot <= 162) { r[0] = 0; return 0; }
+                    if (slot >= 172 && slot <= 214) { r[0] = 0; return 0; }
+                    return 0;
+                }
         }
     }
     return 0;

@@ -5,6 +5,15 @@
 #include <string.h>
 #include <math.h>
 #include <sys/stat.h>
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #define EXT_BASE 0x100000000ULL
 #define MAXALLOC 65536
@@ -17,6 +26,10 @@ extern int g_extCount;
 extern uint64_t g_pltAddr[1024], g_pltTarget[1024];
 extern int g_pltCount;
 extern uint64_t rt_invoke(uint64_t addr, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7);
+extern uint64_t rt_get_sp(void);
+extern void rt_set_sp(uint64_t v);
+extern uint64_t rt_get_tp(void);
+extern void rt_set_tp(uint64_t v);
 
 static uint64_t alloc_ptr[MAXALLOC], alloc_sz[MAXALLOC];
 static int alloc_n;
@@ -56,21 +69,28 @@ static uint64_t emu_memset(uint64_t d, int c, uint64_t n) {
     if (mem_ok(d, n) && n) memset(g_mem + d, c, (size_t)n);
     return d;
 }
+static volatile int g_mem_lock;
+static void mem_lock(void) { while (__atomic_exchange_n(&g_mem_lock, 1, __ATOMIC_ACQUIRE)) SwitchToThread(); }
+static void mem_unlock(void) { __atomic_store_n(&g_mem_lock, 0, __ATOMIC_RELEASE); }
 static uint64_t emu_memalign(uint64_t align, uint64_t n) {
     if (align < 16) align = 16;
+    mem_lock();
     uint64_t a = (g_heapCur + align - 1) & ~(align - 1);
     uint64_t sz = (n + 15) & ~15ULL;
-    if (a < g_heapCur || a + sz > g_heapBase + g_heapSize) return 0;
+    if (a < g_heapCur || a + sz > g_heapBase + g_heapSize) { mem_unlock(); return 0; }
     g_heapCur = a + sz;
     if (alloc_n < MAXALLOC) { alloc_ptr[alloc_n] = a; alloc_sz[alloc_n] = n; alloc_n++; }
+    mem_unlock();
     return a;
 }
 static uint64_t emu_malloc(uint64_t n) {
     if (n == 0) n = 1;
+    mem_lock();
     uint64_t sz = (n + 15) & ~15ULL;
-    if (g_heapCur + sz < g_heapCur || g_heapCur + sz > g_heapBase + g_heapSize) return 0;
+    if (g_heapCur + sz < g_heapCur || g_heapCur + sz > g_heapBase + g_heapSize) { mem_unlock(); return 0; }
     uint64_t p = g_heapCur; g_heapCur += sz;
     if (alloc_n < MAXALLOC) { alloc_ptr[alloc_n] = p; alloc_sz[alloc_n] = n; alloc_n++; }
+    mem_unlock();
     return p;
 }
 static uint64_t emu_calloc(uint64_t cnt, uint64_t sz) {
@@ -529,6 +549,63 @@ static uint64_t jni_host_dispatch(uint64_t off, uint64_t *r, uint64_t *vl, uint6
     return 0;
 }
 
+/* ---- hilos / mutex / cond / TLS keys (Win32) ---- */
+static volatile int g_tbl_lock;
+static void tbl_lock(void) { while (__atomic_exchange_n(&g_tbl_lock, 1, __ATOMIC_ACQUIRE)) SwitchToThread(); }
+static void tbl_unlock(void) { __atomic_store_n(&g_tbl_lock, 0, __ATOMIC_RELEASE); }
+static _Thread_local uint64_t tls_token;
+#define MAX_RT_THREADS 64
+typedef struct { int used, state, detached; uint64_t tok, start, arg; HANDLE h; DWORD tid, exitcode; } RtThread;
+static RtThread g_threads[MAX_RT_THREADS];
+static uint64_t g_thread_next = 0x70000001;
+static DWORD WINAPI rt_thread_proc(LPVOID lp) {
+    int idx = (int)(intptr_t)lp;
+    RtThread *t = &g_threads[idx];
+    tls_token = t->tok;
+    uint64_t stk = emu_malloc(256 * 1024);
+    if (stk) rt_set_sp((stk + 256 * 1024) & ~15ull);
+    uint64_t tls = emu_malloc(0x1000);
+    if (tls) rt_set_tp(tls + 0x800);
+    uint64_t start = t->start, arg = t->arg;
+    uint64_t ret = rt_invoke(start, arg, 0, 0, 0, 0, 0, 0, 0);
+    tbl_lock();
+    t->exitcode = (DWORD)ret; t->state = 2;
+    int det = t->detached; HANDLE h = t->h;
+    if (det) { t->used = 0; t->h = NULL; }
+    tbl_unlock();
+    if (det && h) CloseHandle(h);
+    return (DWORD)ret;
+}
+#define MAX_RT_MX 256
+typedef struct { uint64_t key; CRITICAL_SECTION cs; } RtMx;
+static RtMx g_mx[MAX_RT_MX];
+static int g_mx_n;
+static CRITICAL_SECTION *mx_get(uint64_t key, int create) {
+    tbl_lock();
+    for (int i = 0; i < g_mx_n; i++) if (g_mx[i].key == key) { CRITICAL_SECTION *cs = &g_mx[i].cs; tbl_unlock(); return cs; }
+    if (!create || g_mx_n >= MAX_RT_MX) { tbl_unlock(); return NULL; }
+    int idx = g_mx_n++;
+    g_mx[idx].key = key;
+    InitializeCriticalSection(&g_mx[idx].cs);
+    CRITICAL_SECTION *cs = &g_mx[idx].cs;
+    tbl_unlock();
+    return cs;
+}
+typedef struct { uint64_t key; CONDITION_VARIABLE cv; } RtCv;
+static RtCv g_cv[128];
+static int g_cv_n;
+static CONDITION_VARIABLE *cv_get(uint64_t key, int create) {
+    tbl_lock();
+    for (int i = 0; i < g_cv_n; i++) if (g_cv[i].key == key) { CONDITION_VARIABLE *cv = &g_cv[i].cv; tbl_unlock(); return cv; }
+    if (!create || g_cv_n >= 128) { tbl_unlock(); return NULL; }
+    int idx = g_cv_n++;
+    g_cv[idx].key = key;
+    InitializeConditionVariable(&g_cv[idx].cv);
+    CONDITION_VARIABLE *cv = &g_cv[idx].cv;
+    tbl_unlock();
+    return cv;
+}
+
 uint64_t ext_dispatch(uint64_t addr, uint64_t *r, uint64_t *vl, uint64_t *vh) {
     for (int pi = 0; pi < g_pltCount; pi++) if (g_pltAddr[pi] == addr) { addr = g_pltTarget[pi]; break; }
     if (addr >= HOST_BASE && addr - HOST_BASE < 0x10000) return jni_host_dispatch(addr - HOST_BASE, r, vl, vh);
@@ -753,8 +830,9 @@ uint64_t ext_dispatch(uint64_t addr, uint64_t *r, uint64_t *vl, uint64_t *vh) {
 
     /* ---- errno / tiempo / azar / hilos ---- */
     if (!strcmp(nm, "__errno")) { r[0] = g_errnoAddr; return r[0]; }
-    if (!strcmp(nm, "gettid") || !strcmp(nm, "getpid")) { r[0] = 1234; return r[0]; }
-    if (!strcmp(nm, "pthread_self")) { r[0] = 1; return r[0]; }
+    if (!strcmp(nm, "gettid")) { r[0] = (uint64_t)GetCurrentThreadId(); return r[0]; }
+    if (!strcmp(nm, "getpid")) { r[0] = 1234; return r[0]; }
+    if (!strcmp(nm, "pthread_self")) { if (!tls_token) tls_token = 1; r[0] = tls_token; return r[0]; }
     if (!strcmp(nm, "clock_gettime")) {
         time_ctr += 1000000;
         if (mem_ok(a1, 16)) { wr64(a1, time_ctr / 1000000000ULL); wr64(a1 + 8, time_ctr % 1000000000ULL); }
@@ -764,17 +842,87 @@ uint64_t ext_dispatch(uint64_t addr, uint64_t *r, uint64_t *vl, uint64_t *vh) {
     if (!strcmp(nm, "srand")) { rng_state = a0; return 0; }
     if (!strcmp(nm, "rand")) { rng_state = rng_state * 1103515245ULL + 12345ULL; r[0] = (rng_state >> 16) & 0x7fff; return r[0]; }
     if (!strcmp(nm, "getentropy")) { if (a1 <= 256 && mem_ok(a0, a1)) memset(g_mem + a0, 0, (size_t)a1); r[0] = 0; return 0; }
-    if (!strcmp(nm, "pthread_mutex_init") || !strcmp(nm, "pthread_mutex_lock") || !strcmp(nm, "pthread_mutex_unlock") ||
-        !strcmp(nm, "pthread_mutex_trylock") || !strcmp(nm, "pthread_mutex_destroy") ||
-        !strcmp(nm, "pthread_mutexattr_init") || !strcmp(nm, "pthread_mutexattr_settype") || !strcmp(nm, "pthread_mutexattr_destroy") ||
-        !strcmp(nm, "pthread_rwlock_init") || !strcmp(nm, "pthread_rwlock_rdlock") || !strcmp(nm, "pthread_rwlock_wrlock") ||
-        !strcmp(nm, "pthread_rwlock_unlock") || !strcmp(nm, "pthread_rwlock_destroy") ||
-        !strcmp(nm, "pthread_cond_init") || !strcmp(nm, "pthread_cond_destroy") || !strcmp(nm, "pthread_cond_broadcast") ||
-        !strcmp(nm, "pthread_cond_wait") || !strcmp(nm, "pthread_cond_signal") ||
+    if (!strcmp(nm, "pthread_mutexattr_init") || !strcmp(nm, "pthread_mutexattr_settype") || !strcmp(nm, "pthread_mutexattr_destroy") ||
         !strcmp(nm, "pthread_attr_init") || !strcmp(nm, "pthread_attr_setdetachstate") || !strcmp(nm, "pthread_setname_np") ||
-        !strcmp(nm, "pthread_getspecific") || !strcmp(nm, "pthread_setspecific") || !strcmp(nm, "pthread_key_delete")) { r[0] = 0; return 0; }
-    if (!strcmp(nm, "pthread_key_create")) { if (mem_ok(a0, 4)) { uint32_t z = 0; memcpy(g_mem + a0, &z, 4); } r[0] = 0; return 0; }
-    if (!strcmp(nm, "pthread_create")) { r[0] = 1; return 1; }
+        !strcmp(nm, "pthread_attr_setstacksize") || !strcmp(nm, "pthread_attr_destroy") ||
+        !strcmp(nm, "pthread_condattr_init") || !strcmp(nm, "pthread_condattr_destroy") ||
+        !strcmp(nm, "pthread_getschedparam") || !strcmp(nm, "pthread_setschedparam")) { r[0] = 0; return 0; }
+    if (!strcmp(nm, "pthread_equal")) { r[0] = (a0 == a1) ? 1 : 0; return r[0]; }
+    if (!strcmp(nm, "pthread_exit")) { ExitThread((DWORD)(uintptr_t)a0); return 0; }
+    if (!strcmp(nm, "pthread_mutex_init")) { mx_get(a0, 1); r[0] = 0; return 0; }
+    if (!strcmp(nm, "pthread_mutex_destroy")) { r[0] = 0; return 0; }
+    if (!strcmp(nm, "pthread_mutex_lock")) { CRITICAL_SECTION *cs = mx_get(a0, 1); if (cs) EnterCriticalSection(cs); r[0] = 0; return 0; }
+    if (!strcmp(nm, "pthread_mutex_unlock")) { CRITICAL_SECTION *cs = mx_get(a0, 0); if (cs) LeaveCriticalSection(cs); r[0] = 0; return 0; }
+    if (!strcmp(nm, "pthread_mutex_trylock")) { CRITICAL_SECTION *cs = mx_get(a0, 1); r[0] = cs ? (TryEnterCriticalSection(cs) ? 0 : 16) : 22; return r[0]; }
+    if (!strcmp(nm, "pthread_rwlock_init")) { mx_get(a0, 1); r[0] = 0; return 0; }
+    if (!strcmp(nm, "pthread_rwlock_destroy")) { r[0] = 0; return 0; }
+    if (!strcmp(nm, "pthread_rwlock_rdlock") || !strcmp(nm, "pthread_rwlock_wrlock")) { CRITICAL_SECTION *cs = mx_get(a0, 1); if (cs) EnterCriticalSection(cs); r[0] = 0; return 0; }
+    if (!strcmp(nm, "pthread_rwlock_unlock")) { CRITICAL_SECTION *cs = mx_get(a0, 0); if (cs) LeaveCriticalSection(cs); r[0] = 0; return 0; }
+    if (!strcmp(nm, "pthread_cond_init")) { cv_get(a0, 1); r[0] = 0; return 0; }
+    if (!strcmp(nm, "pthread_cond_destroy")) { r[0] = 0; return 0; }
+    if (!strcmp(nm, "pthread_cond_broadcast")) { CONDITION_VARIABLE *cv = cv_get(a0, 1); if (cv) WakeAllConditionVariable(cv); r[0] = 0; return 0; }
+    if (!strcmp(nm, "pthread_cond_signal")) { CONDITION_VARIABLE *cv = cv_get(a0, 1); if (cv) WakeConditionVariable(cv); r[0] = 0; return 0; }
+    if (!strcmp(nm, "pthread_cond_wait")) {
+        CONDITION_VARIABLE *cv = cv_get(a0, 1); CRITICAL_SECTION *cs = mx_get(a1, 1);
+        if (cv && cs) SleepConditionVariableCS(cv, cs, INFINITE);
+        r[0] = 0; return 0;
+    }
+    if (!strcmp(nm, "pthread_cond_timedwait")) {
+        CONDITION_VARIABLE *cv = cv_get(a0, 1); CRITICAL_SECTION *cs = mx_get(a1, 1);
+        BOOL ok = (cv && cs) ? SleepConditionVariableCS(cv, cs, 50) : FALSE;
+        r[0] = ok ? 0 : 110; /* 0 o ETIMEDOUT */
+        return r[0];
+    }
+    if (!strcmp(nm, "pthread_key_create")) {
+        DWORD idx = TlsAlloc();
+        if (idx == TLS_OUT_OF_INDEXES) { r[0] = 11; return 11; }
+        if (mem_ok(a0, 4)) { uint32_t v = (uint32_t)idx; memcpy(g_mem + a0, &v, 4); }
+        r[0] = 0; return 0;
+    }
+    if (!strcmp(nm, "pthread_key_delete")) { TlsFree((DWORD)a0); r[0] = 0; return 0; }
+    if (!strcmp(nm, "pthread_getspecific")) { r[0] = (uint64_t)(uintptr_t)TlsGetValue((DWORD)a0); return r[0]; }
+    if (!strcmp(nm, "pthread_setspecific")) { r[0] = TlsSetValue((DWORD)a0, (LPVOID)(uintptr_t)a1) ? 0 : 22; return r[0]; }
+    if (!strcmp(nm, "pthread_create")) {
+        int slot = -1; uint64_t tok = 0;
+        tbl_lock();
+        for (int i = 0; i < MAX_RT_THREADS; i++) if (!g_threads[i].used) { slot = i; break; }
+        if (slot >= 0) {
+            g_threads[slot].used = 1; g_threads[slot].state = 0; g_threads[slot].detached = 0;
+            g_threads[slot].tok = g_thread_next++; g_threads[slot].start = a2; g_threads[slot].arg = a3;
+            g_threads[slot].h = NULL; g_threads[slot].tid = 0; g_threads[slot].exitcode = 0;
+            tok = g_threads[slot].tok;
+        }
+        tbl_unlock();
+        if (slot < 0) { r[0] = 11; return 11; }
+        DWORD tid = 0;
+        HANDLE h = CreateThread(NULL, 0, rt_thread_proc, (LPVOID)(intptr_t)slot, 0, &tid);
+        if (!h) { tbl_lock(); g_threads[slot].used = 0; tbl_unlock(); r[0] = 11; return 11; }
+        tbl_lock(); g_threads[slot].h = h; g_threads[slot].tid = tid; g_threads[slot].state = 1; tbl_unlock();
+        if (a0 && mem_ok(a0, 8)) wr64(a0, tok);
+        r[0] = 0; return 0;
+    }
+    if (!strcmp(nm, "pthread_join")) {
+        int slot = -1; HANDLE h = NULL;
+        tbl_lock();
+        for (int i = 0; i < MAX_RT_THREADS; i++) if (g_threads[i].used && g_threads[i].tok == a0) { slot = i; h = g_threads[i].h; break; }
+        tbl_unlock();
+        if (slot < 0) { r[0] = 3; return 3; }
+        if (h) { WaitForSingleObject(h, INFINITE); DWORD ec = 0; GetExitCodeThread(h, &ec); CloseHandle(h); if (a1 && mem_ok(a1, 8)) wr64(a1, (uint64_t)ec); }
+        tbl_lock(); g_threads[slot].used = 0; g_threads[slot].h = NULL; tbl_unlock();
+        r[0] = 0; return 0;
+    }
+    if (!strcmp(nm, "pthread_detach")) {
+        int slot = -1; HANDLE h = NULL; int done = 0;
+        tbl_lock();
+        for (int i = 0; i < MAX_RT_THREADS; i++) if (g_threads[i].used && g_threads[i].tok == a0) {
+            slot = i; g_threads[i].detached = 1;
+            if (g_threads[i].state == 2) { h = g_threads[i].h; g_threads[i].used = 0; g_threads[i].h = NULL; done = 1; }
+            break;
+        }
+        tbl_unlock();
+        if (done && h) CloseHandle(h);
+        r[0] = slot >= 0 ? 0 : 3; return r[0];
+    }
     if (!strcmp(nm, "longjmp")) { r[0] = a1; return a1; }
     if (!strcmp(nm, "setjmp")) { r[0] = 0; return 0; }
 

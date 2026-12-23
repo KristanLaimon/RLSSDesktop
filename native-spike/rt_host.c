@@ -4,10 +4,15 @@
 #include <stdlib.h>
 #include <string.h>
 
-uint64_t g_sp, g_tp;
-uint64_t g_r1,g_r2,g_r3,g_r4,g_r5,g_r6,g_r7;
-uint64_t g_v0l,g_v0h,g_v1l,g_v1h,g_v2l,g_v2h,g_v3l,g_v3h;
-uint64_t g_val[8], g_vah[8];
+_Thread_local uint64_t g_sp, g_tp;
+_Thread_local uint64_t g_r1,g_r2,g_r3,g_r4,g_r5,g_r6,g_r7;
+_Thread_local uint64_t g_v0l,g_v0h,g_v1l,g_v1h,g_v2l,g_v2h,g_v3l,g_v3h;
+_Thread_local uint64_t g_val[8], g_vah[8];
+
+uint64_t rt_get_sp(void) { return g_sp; }
+void rt_set_sp(uint64_t v) { g_sp = v; }
+uint64_t rt_get_tp(void) { return g_tp; }
+void rt_set_tp(uint64_t v) { g_tp = v; }
 
 extern uint8_t *g_mem;
 extern uint64_t g_memSize, g_imageSize, g_tlsBase;

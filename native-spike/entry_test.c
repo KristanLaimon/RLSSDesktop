@@ -4,7 +4,7 @@
 #include "rt_host.h"
 
 extern int rt_load(const char *path);
-extern uint64_t g_memSize, g_tlsBase, g_sp, g_tp;
+extern uint64_t g_memSize, g_tlsBase;
 extern uint64_t rt_jni_vm(void);
 extern uint64_t rt_invoke(uint64_t addr, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7);
 

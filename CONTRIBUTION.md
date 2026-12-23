@@ -10,9 +10,9 @@ at the repository root in PowerShell; the paths below are relative to it.
 - A recursive clone so the `astc-encoder` submodule is initialized:
   `git clone --recursive <repo>` (existing clones:
   `git submodule update --init --recursive`).
-- MSYS2 installed at `msys64/` in the repository root, with the UCRT64
-  toolchain. The scripts use this exact path, even if you have MSYS2 installed
-  elsewhere.
+- MSYS2 installed normally on the system, with the UCRT64 toolchain (default
+  `C:\msys64`; override the location with the `MSYS2_ROOT` environment
+  variable).
 - The `src/` source tree, `toolchain-include/`, and the vendored SDL3 package
   in `src/dependencies/sdl3/`. The ASTC source is the pinned submodule at
   `src/dependencies/astc-encoder/` (commit
@@ -26,9 +26,10 @@ at the repository root in PowerShell; the paths below are relative to it.
 
 ### Set up MSYS2
 
-Install [MSYS2](https://www.msys2.org/) at `<repository>\msys64` and update it
-using its installation instructions. In the MSYS2 UCRT64 shell, install the
-build tools and libraries used by the current workspace:
+Install [MSYS2](https://www.msys2.org/) in the default location (or set
+`MSYS2_ROOT` to its directory) and update it using its installation
+instructions. In the MSYS2 UCRT64 shell, install the build tools and libraries
+used by the project (also documented in `requirements/README.md`):
 
 ```sh
 pacman -S --needed make ca-certificates \
@@ -36,14 +37,16 @@ pacman -S --needed make ca-certificates \
   mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf \
   mingw-w64-ucrt-x86_64-glfw mingw-w64-ucrt-x86_64-angleproject \
   mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-zlib \
-  mingw-w64-ucrt-x86_64-libsystre mingw-w64-ucrt-x86_64-libtre
+  mingw-w64-ucrt-x86_64-libsystre mingw-w64-ucrt-x86_64-libtre \
+  mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-boost \
+  mingw-w64-ucrt-x86_64-vulkan-headers mingw-w64-ucrt-x86_64-ca-certificates
 ```
 
 Use UCRT64 consistently: the build links its compiler and libraries, and the
-portable package includes DLLs and certificates from `msys64/ucrt64/`. The
-local `Run-Sideswipe.ps1` also requires that directory and its certificate
-bundle. `gnurx-compat/` is an extracted local package; the current build script
-does not reference it.
+portable package includes DLLs and certificates from the system MSYS2 UCRT64
+installation. The local `Run-Sideswipe.ps1` also requires that directory and
+its certificate bundle. `gnurx-compat/` is an extracted local package; the
+current build script does not reference it.
 
 ### Why do I need both `src/` and `requirements/lunaria/`?
 
@@ -99,7 +102,7 @@ Run the local checks from PowerShell:
 ./tests/test-runtime.ps1
 ```
 
-Both use the workspace's UCRT64 tools. The runtime tests use the vendored SDL3
+Both use the system MSYS2 UCRT64 tools. The runtime tests use the vendored SDL3
 files in `src/dependencies/sdl3/`. The ASTC tests can be run with
 `scripts/test-astc.sh` inside MSYS2 UCRT64. See [README.md](README.md) for
 launcher usage and [DIAGNOSTICO.md](DIAGNOSTICO.md) for current runtime

@@ -6,6 +6,11 @@ param(
 $ErrorActionPreference = 'Stop'
 Push-Location -LiteralPath $PSScriptRoot
 try {
+    $msys2Root = if ($env:MSYS2_ROOT) { $env:MSYS2_ROOT } else { 'C:\msys64' }
+    if (-not (Test-Path -LiteralPath (Join-Path $msys2Root 'usr/bin/bash.exe') -PathType Leaf)) {
+        throw "No se encontró MSYS2 en '$msys2Root'. Instálalo o define la variable MSYS2_ROOT."
+    }
+    $msys2Root = (Resolve-Path -LiteralPath $msys2Root).Path
     $metadata = Get-Content -LiteralPath 'src/version.json' -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($metadata.version -isnot [string] -or $metadata.version -notmatch '\A[A-Za-z0-9][A-Za-z0-9.+-]*\z') {
         throw 'src/version.json debe contener una version valida.'
@@ -18,7 +23,7 @@ try {
     $launcherVersion = "$($metadata.version)-$branchName-$commitID"
 
     $runtimeRoot = (Resolve-Path -LiteralPath $Runtime).Path
-    $toolchain = Join-Path $PSScriptRoot 'msys64/ucrt64'
+    $toolchain = Join-Path $msys2Root 'ucrt64'
     $toolchainBin = Join-Path $toolchain 'bin'
     $sdlRoot = Join-Path $PSScriptRoot 'src/dependencies/sdl3'
     $sdlDLL = Join-Path $sdlRoot 'bin/SDL3.dll'
@@ -28,7 +33,7 @@ try {
     }
     if (-not $SkipLunariaBuild) {
         $env:MSYSTEM = 'UCRT64'
-        & ./msys64/usr/bin/bash.exe ./scripts/build-lunaria.sh
+        & (Join-Path $msys2Root 'usr/bin/bash.exe') ./scripts/build-lunaria.sh
         if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar Lunaria ($LASTEXITCODE)." }
     }
     $imports = & (Join-Path $toolchainBin 'objdump.exe') -p 'src/lunaria.exe' |

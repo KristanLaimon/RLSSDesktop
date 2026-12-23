@@ -14,7 +14,6 @@ temp/
 RLSSDesk-data/
 /cmd/sideswipe/payload/runtime.zip
 /cmd/sideswipe/payload/.runtime-*.tmp
-/msys64/
 /tmp_*/
 /rl-*-frames/
 /screenshots/
@@ -23,6 +22,7 @@ RLSSDesk-data/
 *.exe
 *.dll
 *.o
+*.syso
 *.log
 *.zip
 *.tar.xz

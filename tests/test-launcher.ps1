@@ -5,12 +5,15 @@ $runtime = Join-Path $fixture 'requirements/lunaria/lunaria-2026-12-12-windows-x
 $toolchain = Join-Path $fixture 'msys64/ucrt64/bin'
 $ssl = Join-Path $fixture 'msys64/ucrt64/etc/ssl'
 $probe = Join-Path $runtime 'lunaria-sideswipe.exe'
-$gcc = Join-Path $workspace 'msys64/ucrt64/bin/gcc.exe'
+$msys2Root = if ($env:MSYS2_ROOT) { $env:MSYS2_ROOT } else { 'C:\msys64' }
+$gcc = Join-Path $msys2Root 'ucrt64/bin/gcc.exe'
 $previousPath = $env:PATH
 $previousGLBatch = $env:LUNARIA_GL_BATCH
+$previousMsys2Root = $env:MSYS2_ROOT
 
 try {
     New-Item -ItemType Directory -Path $runtime, $toolchain, $ssl | Out-Null
+    $env:MSYS2_ROOT = Join-Path $fixture 'msys64'
     Copy-Item -LiteralPath (Join-Path $workspace 'Run-Sideswipe.ps1') -Destination $fixture
     New-Item -ItemType File -Path (Join-Path $fixture 'RL_Sideswipe.apk'), (Join-Path $ssl 'cert.pem') | Out-Null
     $returnHandler = Join-Path $runtime 'lunaria-epic-return.exe'
@@ -76,6 +79,7 @@ exit 0
 } finally {
     $env:PATH = $previousPath
     $env:LUNARIA_GL_BATCH = $previousGLBatch
+    $env:MSYS2_ROOT = $previousMsys2Root
     if (Test-Path -LiteralPath $fixture) {
         $resolved = (Resolve-Path -LiteralPath $fixture).Path
         $expectedPrefix = [System.IO.Path]::GetFullPath($workspace).TrimEnd('\') + '\.launcher-test-'

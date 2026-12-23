@@ -2,12 +2,13 @@ param([switch]$HideFps)
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
+$msys2Root = if ($env:MSYS2_ROOT) { $env:MSYS2_ROOT } else { 'C:\msys64' }
 $runtimeDir = Join-Path $projectRoot 'requirements/lunaria/lunaria-2026-12-12-windows-x86_64'
 $runtimeExe = Join-Path $runtimeDir 'lunaria-sideswipe.exe'
 $epicReturn = Join-Path $runtimeDir 'lunaria-epic-return.exe'
 $gameApk = Join-Path $projectRoot 'RL_Sideswipe.apk'
-$toolchainBin = Join-Path $projectRoot 'msys64/ucrt64/bin'
-$certificateBundle = Join-Path $projectRoot 'msys64/ucrt64/etc/ssl/cert.pem'
+$toolchainBin = Join-Path $msys2Root 'ucrt64/bin'
+$certificateBundle = Join-Path $msys2Root 'ucrt64/etc/ssl/cert.pem'
 
 foreach ($requiredPath in @($runtimeExe, $epicReturn, $gameApk, $toolchainBin, $certificateBundle)) {
     if (-not (Test-Path -LiteralPath $requiredPath)) {

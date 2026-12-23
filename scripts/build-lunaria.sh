@@ -15,4 +15,4 @@ gcc -O2 -Wall -Wextra -Werror -D_WIN32_WINNT=0x0A00 -municode -mwindows \
 make -j3 lunaria.exe CC=gcc CXX=g++ DYNARMIC_JOBS=3 \
   SDL_GAMEPAD_ROOT="$sdl_root" HOST_WINDOW_LIBS="-lglfw3 -L$sdl_root/lib -lSDL3" \
   ASTC_INCLUDE="$astc_root/Source" ASTC_LIB="$astc_root/build-runtime/Source/libastcdec-none-static.a" \
-  CPPFLAGS="-D_FORTIFY_SOURCE=2 -Isrc -I$root/toolchain-include -UANDROID_X86_LINKER -DANDROID_X86_64_LINKER -mcrtdll=ucrt -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00"
+  CPPFLAGS="-D_FORTIFY_SOURCE=2 -Isrc -I$root/src/toolchain-include -UANDROID_X86_LINKER -DANDROID_X86_64_LINKER -mcrtdll=ucrt -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00"

@@ -13,7 +13,7 @@ at the repository root in PowerShell; the paths below are relative to it.
 - MSYS2 installed normally on the system, with the UCRT64 toolchain (default
   `C:\msys64`; override the location with the `MSYS2_ROOT` environment
   variable).
-- The `src/` source tree, `toolchain-include/`, and the vendored SDL3 package
+- The `src/` source tree, `src/toolchain-include/`, and the vendored SDL3 package
   in `src/dependencies/sdl3/`. The ASTC source is the pinned submodule at
   `src/dependencies/astc-encoder/` (commit
   `506714d329c53eeb0904fa1cfb41910e184f4a99`).

@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <sys/stat.h>
 
 #define EXT_BASE 0x100000000ULL
 #define MAXALLOC 65536
@@ -90,7 +91,7 @@ static uint64_t emu_realloc(uint64_t p, uint64_t n) {
     return q;
 }
 /* ---- ficheros / AAsset ---- */
-static int host_exists(const char *p) { FILE *f = fopen(p, "rb"); if (f) { fclose(f); return 1; } return 0; }
+static int host_exists(const char *p) { struct stat st; return stat(p, &st) == 0; }
 static const char *asset_root(void) {
     const char *r = getenv("RLSS_ASSET_ROOT");
     if (r && *r) return r;
@@ -139,6 +140,25 @@ static uint64_t emu_open_path(uint64_t pathaddr, uint64_t flags) {
     int fd = fd_alloc(f);
     if (fd < 0) { fclose(f); return (uint64_t)(int64_t)-1; }
     return (uint64_t)fd;
+}
+
+static void put32g(uint64_t a, int64_t off, uint32_t v) { if (mem_ok(a + off, 4)) memcpy(g_mem + a + off, &v, 4); }
+static void fill_android_stat(uint64_t dst, uint64_t size, uint32_t mode, uint64_t ino) {
+    if (!mem_ok(dst, 128)) return;
+    memset(g_mem + dst, 0, 128);
+    wr64(dst + 0, 0x1234);                       /* st_dev */
+    wr64(dst + 8, ino ? ino : 0x1000);           /* st_ino */
+    put32g(dst, 16, mode);                       /* st_mode */
+    put32g(dst, 20, 1);                          /* st_nlink */
+    put32g(dst, 24, 0);                          /* st_uid */
+    put32g(dst, 28, 0);                          /* st_gid */
+    wr64(dst + 32, 0);                           /* st_rdev */
+    wr64(dst + 40, 0);                           /* __pad1 */
+    wr64(dst + 48, size);                        /* st_size */
+    put32g(dst, 56, 4096);                       /* st_blksize */
+    put32g(dst, 60, 0);                          /* __pad2 */
+    wr64(dst + 64, (size + 511) / 512);          /* st_blocks */
+    /* st_atim/st_mtim/st_ctim y __unused quedan a cero */
 }
 
 static void swap_gmem(uint64_t a, uint64_t b, uint64_t n) {
@@ -712,7 +732,21 @@ uint64_t ext_dispatch(uint64_t addr, uint64_t *r, uint64_t *vl, uint64_t *vh) {
     if (!strcmp(nm, "fdatasync")) { r[0] = 0; return 0; }
     if (!strcmp(nm, "unlink")) { char hp[1024]; host_path_of(a0, 1, hp, sizeof(hp)); r[0] = (uint64_t)(int64_t)remove(hp); return r[0]; }
     if (!strcmp(nm, "access")) { char hp[1024]; host_path_of(a0, 1, hp, sizeof(hp)); r[0] = host_exists(hp) ? 0 : (uint64_t)(int64_t)-1; return r[0]; }
-    if (!strcmp(nm, "stat") || !strcmp(nm, "fstat") || !strcmp(nm, "statfs")) { r[0] = (uint64_t)(int64_t)-1; return r[0]; }
+    if (!strcmp(nm, "stat")) {
+        char hp[1024]; host_path_of(a0, 1, hp, sizeof(hp));
+        struct stat st;
+        if (stat(hp, &st) != 0) { r[0] = (uint64_t)(int64_t)-1; return r[0]; }
+        uint32_t md = S_ISDIR(st.st_mode) ? 0040555u : 0100444u;
+        fill_android_stat(a1, (uint64_t)(st.st_size > 0 ? st.st_size : 0), md, (uint64_t)st.st_ino);
+        r[0] = 0; return 0;
+    }
+    if (!strcmp(nm, "fstat")) {
+        FILE *f = fd_get(a0); if (!f) { r[0] = (uint64_t)(int64_t)-1; return r[0]; }
+        long pos = ftell(f); fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, pos, SEEK_SET);
+        fill_android_stat(a1, (uint64_t)(sz > 0 ? sz : 0), 0100444u, 0x1000 + a0);
+        r[0] = 0; return 0;
+    }
+    if (!strcmp(nm, "statfs")) { r[0] = (uint64_t)(int64_t)-1; return r[0]; }
     if (!strcmp(nm, "mmap")) { r[0] = (uint64_t)(int64_t)-1; return r[0]; }
     if (!strcmp(nm, "munmap")) { r[0] = 0; return 0; }
     if (!strcmp(nm, "pipe")) { r[0] = (uint64_t)(int64_t)-1; return r[0]; }

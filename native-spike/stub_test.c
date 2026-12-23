@@ -211,5 +211,33 @@ int main(int argc, char **argv) {
     ext_dispatch(0x1000004b8ULL, r, vl, vh); /* lseek */
     memset(r, 0, sizeof(r)); r[0] = (uint64_t)fd;
     ext_dispatch(0x1000003e0ULL, r, vl, vh); /* close */
+
+    /* stat / fstat con struct stat Android arm64 (128 bytes) */
+    const uint64_t STBUF = 0x7a33a00, STBUF2 = 0x7a33a80;
+    memset(g_mem + STBUF, 0, 128); memset(g_mem + STBUF2, 0, 128);
+    memset(r, 0, sizeof(r)); r[0] = AP; r[1] = STBUF;
+    ext_dispatch(0x1000006a8ULL, r, vl, vh); /* stat */
+    int st_rc = (int)(int64_t)r[0];
+    uint64_t st_size = 0; uint32_t st_mode = 0; uint32_t st_nlink = 0; uint32_t st_blksize = 0;
+    memcpy(&st_size, g_mem + STBUF + 48, 8); memcpy(&st_mode, g_mem + STBUF + 16, 4);
+    memcpy(&st_nlink, g_mem + STBUF + 20, 4); memcpy(&st_blksize, g_mem + STBUF + 56, 4);
+    memset(r, 0, sizeof(r)); r[0] = AP; r[1] = 0;
+    ext_dispatch(0x1000004b0ULL, r, vl, vh); int fd2 = (int)(int64_t)r[0];
+    memset(r, 0, sizeof(r)); r[0] = (uint64_t)fd2; r[1] = STBUF2;
+    ext_dispatch(0x100001150ULL, r, vl, vh); /* fstat */
+    int fst_rc = (int)(int64_t)r[0];
+    uint64_t fst_size = 0; uint32_t fst_mode = 0;
+    memcpy(&fst_size, g_mem + STBUF2 + 48, 8); memcpy(&fst_mode, g_mem + STBUF2 + 16, 4);
+    memset(r, 0, sizeof(r)); r[0] = (uint64_t)fd2;
+    ext_dispatch(0x1000003e0ULL, r, vl, vh); /* close */
+    printf("stat: rc=%d size=%llu mode=0%o nlink=%u blksize=%u | fstat: rc=%d size=%llu mode=0%o\n",
+        st_rc, (unsigned long long)st_size, st_mode, st_nlink, st_blksize, fst_rc, (unsigned long long)fst_size, fst_mode);
+    putstr(AP, "assets");
+    memset(g_mem + STBUF, 0, 128);
+    memset(r, 0, sizeof(r)); r[0] = AP; r[1] = STBUF;
+    ext_dispatch(0x1000006a8ULL, r, vl, vh); /* stat("assets") */
+    int dst_rc = (int)(int64_t)r[0]; uint32_t dst_mode = 0;
+    memcpy(&dst_mode, g_mem + STBUF + 16, 4);
+    printf("dstat: rc=%d mode=0%o\n", dst_rc, dst_mode);
     return 0;
 }

@@ -85,6 +85,8 @@ zig cc -target x86_64-windows-gnu -O0 -w -I $d $d\chunk0.c $d\chunk1.c $d\rt_hos
 - ABI: `0x4ea091c` (`ldp x0,x1,[x8]; ret`) returns `x0=0x6d1123e9d105c3ff`, `x1=0xa9135ff8f90093fc`; caller `0x4f3c0b4` stores both returned qwords on its stack.
 - TLS: emitted code uses `xN = g_tp` for `mrs xN, TPIDR_EL0`.
 - End-to-end PLT/stub: translated `0x3a6cd54` calls `malloc(16416)` and `memset` through `.plt`, returns `0x7e22000` from the emulated heap, buffer zeroed, SP restored.
+- Chunks: two chunks (`SPLIT=3`, `SKIP=0/3`) register 4 functions; `0x4f3c0b4` in chunk 1 calls `0x4ea091c` in chunk 0 through the global registry and stores `x0/x1` correctly on its stack. A 200-function chunk registers 200 functions and `0x2d90e88` returns `1`.
+- PLT resolution: 660/660 entries mapped (`pltdump`).
 - Stubs: `memset(0x7a30000,0x5a,32)` -> `0x5a5a5a5a5a5a5a5a`; `sincosf(0.0, ...)` writes `cos = 0x3f800000` (`1.0f`).
 
 ## Known limitations

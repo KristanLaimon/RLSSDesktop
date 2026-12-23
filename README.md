@@ -147,8 +147,9 @@ You need:
 - Golang Compiler
 - C++ Compiler
 - MSYS2 Tools
+- Git, with submodules initialized: `git clone --recursive`
 
-\*\*\*\*\*\* instructions \*\*\*\*\*
+See [CONTRIBUTION.md](CONTRIBUTION.md) for setup and run `./build.ps1` from PowerShell.
 
 ## Why?
 

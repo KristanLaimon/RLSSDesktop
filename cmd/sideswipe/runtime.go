@@ -18,7 +18,7 @@ var payload embed.FS
 func prepareRuntime(base string) (string, error) {
 	data, err := payload.ReadFile("payload/runtime.zip")
 	if err != nil {
-		return "", errors.New("Falta el runtime embebido. Compila el ejecutable con Build-Portable.ps1")
+		return "", errors.New("Falta el runtime embebido. Compila el ejecutable con build.ps1")
 	}
 	return unpackRuntime(base, data)
 }

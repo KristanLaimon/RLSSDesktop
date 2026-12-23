@@ -1,7 +1,7 @@
+.commandcode/
 RL_Sideswipe.apk
-PROMPT.md
 report-chat.md
-lunaria-source/target/
+src/target/
 temp/
 
 # Local packages, tools, and runtime data
@@ -9,7 +9,7 @@ temp/
 /.deps/
 /.foxnvim/
 /gnurx-compat/
-/lunaria/
+/requirements/lunaria/
 /dist/
 RLSSDesk-data/
 /cmd/sideswipe/payload/runtime.zip
@@ -28,12 +28,11 @@ RLSSDesk-data/
 *.tar.xz
 *.pkg.tar.zst
 *.pkg.tar.zst.sig
-/astc-encoder/build-*/
-/astc-encoder/.gitmodules
-/lunaria-source/dynarmic/build/
+!/src/dependencies/sdl3/bin/SDL3.dll
+/src/dynarmic/build/
 
 # luna-ui is included directly, without the upstream submodule declaration.
-/lunaria-source/.gitmodules
+/src/.gitmodules
 
 # Local cached tools
 /cache/

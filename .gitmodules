@@ -1,0 +1,3 @@
+[submodule "src/dependencies/astc-encoder"]
+	path = src/dependencies/astc-encoder
+	url = https://github.com/ARM-software/astc-encoder.git

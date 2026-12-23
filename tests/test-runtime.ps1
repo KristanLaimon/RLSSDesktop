@@ -3,8 +3,8 @@ $workspace = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $output = Join-Path $workspace ('.runtime-test-' + [Guid]::NewGuid().ToString('N'))
 $previousPath = $env:PATH
 $bin = Join-Path $workspace 'msys64/ucrt64/bin'
-$sdl = Join-Path $workspace '.deps/SDL3-3.4.22/x86_64-w64-mingw32'
-$flags = @('-Ilunaria-source/src', '-D_WIN32_WINNT=0x0A00', '-DWINVER=0x0A00',
+$sdl = Join-Path $workspace 'src/dependencies/sdl3'
+$flags = @('-Isrc/src', '-D_WIN32_WINNT=0x0A00', '-DWINVER=0x0A00',
            '-ffunction-sections', '-fdata-sections')
 $libraries = @('-Wl,--gc-sections', '-lglfw3', '-lonecore', '-lws2_32', '-ladvapi32',
                '-lpsapi', '-lwinmm', '-lntdll', '-lgdi32', '-liphlpapi', '-lshell32')
@@ -21,10 +21,10 @@ try {
     $env:PATH = "$bin;$sdl/bin;$env:PATH"
     New-Item -ItemType Directory -Path $output | Out-Null
     $hostObject = Join-Path $output 'lunaria_windows.o'
-    Invoke-RuntimeTestCommand gcc.exe ($flags + @('-c', 'lunaria-source/src/lunaria_windows.c', '-o', $hostObject))
+    Invoke-RuntimeTestCommand gcc.exe ($flags + @('-c', 'src/src/lunaria_windows.c', '-o', $hostObject))
     foreach ($name in @('file_identity', 'random_fd', 'socket_options', 'poll', 'timezone',
                          'rlimit', 'audio_clock', 'browser', 'resident', 'gamepad', 'window_fit', 'angle_cache')) {
-        $source = "lunaria-source/test/sideswipe_${name}_test"
+        $source = "src/test/sideswipe_${name}_test"
         $exe = Join-Path $output "$name.exe"
         if (Test-Path -LiteralPath "$source.cpp") {
             $testFlags = @()

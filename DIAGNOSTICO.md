@@ -8,7 +8,7 @@ El lanzador solicita la GPU de alto rendimiento en equipos híbridos. Windows y 
 
 Lunaria reutiliza la instalación del paquete en `cache/packages`. Cada proceso mantiene su propia caché de código traducido en RAM. Dynarmic ahora amplía la memoria en bloques de 1 MiB. En dos arranques aislados, el tiempo acumulado de compilación observado antes del primer fotograma pasó de 24,1 s a 6,6 s para unas 370 000 traducciones. Este dato excluye el resto de la carga.
 
-El lanzador activa `LUNARIA_TIMER_1MS=1`. La espera de los hilos admite interrupciones cuando llega un plazo anterior. En el menú de acceso el retraso medio de los despertares bajó de unos 5,6 ms a 0,3 ms. En Windows, `Install-SideswipeRuntime.ps1` instala también el `libwinpthread-1.dll` del compilador UCRT64. Con la biblioteca anterior una espera de 1 ms podía tardar unos 15,6 ms. Con UCRT64 y el juego configurado a 60 FPS, los primeros 1450 fotogramas medidos en Entrenamiento tras la carga promediaron 16,95 ms por cuadro, unos 59 FPS.
+El lanzador activa `LUNARIA_TIMER_1MS=1`. La espera de los hilos admite interrupciones cuando llega un plazo anterior. En el menú de acceso el retraso medio de los despertares bajó de unos 5,6 ms a 0,3 ms. En Windows, el empaquetado usa también el `libwinpthread-1.dll` del compilador UCRT64. Con la biblioteca anterior una espera de 1 ms podía tardar unos 15,6 ms. Con UCRT64 y el juego configurado a 60 FPS, los primeros 1450 fotogramas medidos en Entrenamiento tras la carga promediaron 16,95 ms por cuadro, unos 59 FPS.
 
 Para medir el ritmo de fotogramas se puede activar `LUNARIA_TRACE_SWAP=1`. Cada línea muestra la media, el percentil 95 y el máximo de hasta 50 intervalos entre presentaciones consecutivas. Los FPS medios corresponden a 1000 dividido entre la media en milisegundos.
 
@@ -46,7 +46,7 @@ El lanzador activa `LUNARIA_EPIC_BROWSER` y `LUNARIA_EPIC_RETURN`. La integraci�
 
 En la prueba del 19 de diciembre de 2026, el navegador devolvió el control al juego. El registro mostró `LoggedIn` y la carga de `Map_MainMenu`. El jugador confirmó el acceso.
 
-La compilación con `build-lunaria.sh` genera dos ejecutables en `lunaria-source`. Con el juego cerrado, ejecuta `./Install-SideswipeRuntime.ps1` para instalarlos junto con la biblioteca de hilos UCRT64. Las pruebas locales se ejecutan con `./tests/test-launcher.ps1` y `./tests/test-runtime.ps1`.
+La compilación con `scripts/build-lunaria.sh` genera dos ejecutables en `src`. El empaquetado con `./build.ps1` los toma de ahí. Las pruebas locales se ejecutan con `./tests/test-launcher.ps1` y `./tests/test-runtime.ps1`; la prueba ASTC con `scripts/test-astc.sh`.
 
 ## Historial de las primeras pruebas
 
@@ -59,22 +59,22 @@ La ejecución normal se quedó consumiendo CPU después de cargar `liblunaria_gu
 Para reproducir la segunda prueba desde PowerShell:
 
 ```powershell
-Set-Location lunaria/lunaria-2026-12-12-windows-x86_64
+Set-Location requirements/lunaria/lunaria-2026-12-12-windows-x86_64
 $env:LUNARIA_GUEST_LIBC = '0'
-./lunaria.exe ../../RL_Sideswipe.apk
+./lunaria.exe ../../../RL_Sideswipe.apk
 ```
 
 La traza también muestra intentos de crear directorios debajo de `base.apk`, y fallos de verificación TLS de Firebase. Son problemas observados, no se ha demostrado que causen el acceso inválido. Hay que investigar el mapeo de rutas y obtener una traza del fallo nativo; no desactivar la verificación TLS como solución.
 
 ## Avance: identidad de archivos en Windows
 
-La comparación de dispositivo e inodo con `stat` confundía directorios con `base.apk` en Windows. La corrección en `lunaria-source` usa la identidad nativa del archivo y evita entrar al resolvedor de enlaces desde el mapeo inverso. Una prueba con el código real de archivos de Windows comprobó que distingue dos archivos y un directorio, y que reconoce un enlace duro al mismo archivo.
+La comparación de dispositivo e inodo con `stat` confundía directorios con `base.apk` en Windows. La corrección en `src` usa la identidad nativa del archivo y evita entrar al resolvedor de enlaces desde el mapeo inverso. Una prueba con el código real de archivos de Windows comprobó que distingue dos archivos y un directorio, y que reconoce un enlace duro al mismo archivo.
 
 El ejecutable recompilado con la corrección confirmó que las rutas del juego pasan a `/data/data/com.Psyonix.RL2D/files` y `/storage/emulated/0/Android/data/com.Psyonix.RL2D/files`. El cierre `0xC0000005` continúa con `LUNARIA_GUEST_LIBC=0` y `LUNARIA_A64_FASTMEM=0`; no es todavía una configuración jugable. En una prueba anterior con una modificación temporal de diagnóstico, UE4 alcanzó la creación de hilos de TaskGraph antes del cierre. La compilación y prueba corregidas se registraron en `lunaria-build.log` y `sideswipe-corrected.log`.
 
 Bajo GDB el proceso avanzó más: montó `pakchunk0-Android_ASTC.pak`, inicializó OpenGL ES y mostró el diálogo **Unsupported Texture Format**: contenido ASTC, soporte anunciado ETC2/DXT. El registro `sideswipe-gdb.log` documenta el diálogo. El puente gráfico tendrá que proporcionar soporte ASTC real para este APK; anunciar la extensión sin decodificar las texturas no basta. La causa del cierre observado fuera de GDB sigue sin identificarse.
 
-Se integró experimentalmente `lunaria-source/src/luna_astc.cpp` con el decodificador de Arm `astc-encoder` en el commit `506714d329c53eeb0904fa1cfb41910e184f4a99` (Apache-2.0). La prueba `test-astc.sh` cubre los 14 tamaños ASTC 2D lineales y sRGB, varias capas, bloques inválidos y entradas de tamaño incorrecto. El puente implementa cargas comprimidas 2D y 3D, almacenamiento inmutable y lectura desde PBO; se activa solo al compilar con `ASTC_LIB` y ejecutar con `LUNARIA_SIDESWIPE_ASTC=1`. La corrección visual y la preservación del estado GL aún no están verificadas.
+Se integró experimentalmente `src/src/luna_astc.cpp` con el decodificador de Arm `astc-encoder` en el commit `506714d329c53eeb0904fa1cfb41910e184f4a99` (Apache-2.0, submódulo en `src/dependencies/astc-encoder`). La prueba `scripts/test-astc.sh` cubre los 14 tamaños ASTC 2D lineales y sRGB, varias capas, bloques inválidos y entradas de tamaño incorrecto. El puente implementa cargas comprimidas 2D y 3D, almacenamiento inmutable y lectura desde PBO; se activa solo al compilar con `ASTC_LIB` y ejecutar con `LUNARIA_SIDESWIPE_ASTC=1`. La corrección visual y la preservación del estado GL aún no están verificadas.
 
 Con `LUNARIA_COMPOSITOR=0`, `LUNARIA_GUEST_LIBC=0`, `LUNARIA_A64_FASTMEM=0` y la opción ASTC activa, el juego superó la comprobación de formato, inicializó audio, pidió numerosas cargas ASTC desde PBO y guardó `SaveData_Global`. Después falló el hilo principal ARM por una llamada a dirección cero; su registro también muestra errores al crear el socket `UdpPing`. La instrucción ARM lee un objeto nulo y llama a una entrada de su tabla virtual, pero no se ha demostrado que el error de socket sea la causa. Con el compositor activo se capturó otro cierre en `luna_render` dentro de ANGLE. Los registros están en `sideswipe-astc-no-compositor.log` y `sideswipe-astc-gdb.log`. No se alcanzó una pantalla interactiva ni se ha comprobado el aspecto de las texturas.
 
@@ -90,7 +90,7 @@ El análisis estático de `libEOSSDK.so` (SHA-256 `f0945e33ef07e56de92d590dc216c
 
 La prueba posterior bajo GDB se cerró normalmente al cerrarse la ventana, antes de llegar a la inicialización de EOS; no aporta evidencia sobre `/dev/urandom`. Una prueba aislada de la carga ASTC cubre lectura desde PBO, restauración de los seis parámetros de desempaquetado, restauración del PBO y rutas de entrada inválida. Se evitó que un fallo de memoria informe además un error GL de valor inválido. Esta prueba usa funciones GL simuladas; no verifica el resultado visual del controlador ni la compatibilidad integral del juego.
 
-Una prueba adicional con GLES real sobre ANGLE y RTX 3050 (`test/sideswipe_astc_gl_test.cpp`) verificó cargas desde PBO, lectura de píxeles y restauración de estado para texturas 2D, arreglos de dos capas y las seis caras de cubemap sRGB ASTC 6×6, incluidos mipmaps de 3×3 y 1×1. También comprobó una textura ASTC no uniforme incluida en las muestras del decodificador. Estas pruebas no validan visualmente los recursos del juego. Puede ejecutarse con `LUNARIA_TEST_GLES=1` al usar `test-astc.sh` en un entorno con EGL y GLES disponibles.
+Una prueba adicional con GLES real sobre ANGLE y RTX 3050 (`test/sideswipe_astc_gl_test.cpp`) verificó cargas desde PBO, lectura de píxeles y restauración de estado para texturas 2D, arreglos de dos capas y las seis caras de cubemap sRGB ASTC 6×6, incluidos mipmaps de 3×3 y 1×1. También comprobó una textura ASTC no uniforme incluida en las muestras del decodificador. Estas pruebas no validan visualmente los recursos del juego. Puede ejecutarse con `LUNARIA_TEST_GLES=1` al usar `scripts/test-astc.sh` en un entorno con EGL y GLES disponibles.
 
 La carga ASTC también rechaza ahora el caso en que el controlador informa que el contenido del PBO quedó inválido al desmapearlo, y limita los fallos de asignación a un error GL. La prueba simulada cubre este fallo y la restauración del estado; el ejecutable se recompiló con la corrección, sin ejecutar el juego.
 

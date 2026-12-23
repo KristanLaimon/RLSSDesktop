@@ -17,7 +17,7 @@ import (
 	"rlsideswipe/assets"
 )
 
-// Build-Portable.ps1 sets the launcher version at link time.
+// build.ps1 sets the launcher version at link time.
 var launcherVersion = "dev"
 
 var (

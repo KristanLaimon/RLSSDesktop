@@ -104,5 +104,5 @@ Run the local checks from PowerShell:
 Both use the system MSYS2 UCRT64 tools. The runtime tests use the vendored SDL3
 files in `src/dependencies/sdl3/`. The ASTC tests can be run with
 `scripts/test-astc.sh` inside MSYS2 UCRT64. See [README.md](README.md) for
-launcher usage and [DIAGNOSTICO.md](DIAGNOSTICO.md) for current runtime
+launcher usage and [docs/README.md](docs/README.md) for current runtime
 limitations.

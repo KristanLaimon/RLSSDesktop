@@ -73,8 +73,13 @@ uint64_t call_arm(uint64_t addr,
     return ret;
 }
 
+uint64_t rt_invoke(uint64_t addr, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    return call_arm(addr, a0, a1, a2, a3, a4, a5, a6, a7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+}
+
 static uint8_t rbyte(uint64_t a) { return a < g_memSize ? g_mem[a] : 0; }
 
+#ifndef RT_NO_MAIN
 int main(int argc, char **argv) {
     if (argc < 3) { printf("uso: exe libUE4.so addr [a0..a7] [peek]\n"); return 1; }
     if (rt_load(argv[1]) != 0) { printf("fallo load\n"); return 2; }
@@ -94,3 +99,4 @@ int main(int argc, char **argv) {
     }
     return 0;
 }
+#endif

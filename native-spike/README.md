@@ -17,6 +17,7 @@ This is **not** a playable build yet. It is step 2 of the port: ELF loader, real
 | Import stubs (`rt_stubs.c`) | Real semantics for ~60 libc/memory/heap/stdio/math/C++ runtime imports; safe no-op for GLES/EGL/EOS/Android/OpenSL/etc. |
 | Dispatcher | Sorted address table + binary search (`arm_lookup`) instead of a giant `switch` |
 | Batch emission (`SPLIT`/`SKIP` + `rt_host.c`) | Chunks self-register via `__attribute__((constructor))`; host sorts a global registry and dispatches across chunks (tested 2 chunks with cross-chunk call and a 200-function chunk) |
+| Callback bridge | `rt_invoke(addr, a0..a7)` lets stubs call back into translated code / imports (`qsort`, `bsearch`, `pthread_once` implemented on top) |
 | Pending | Full emission of all 358k functions into chunks, full libc++/platform stubs, threads, JNI/EGL/GLES/EOS/audio, real game loop |
 
 ## Memory layout (`g_mem`)
@@ -36,7 +37,8 @@ Synthetic import addresses are `0x100000000 + index * 8` (687 distinct names in 
 - `ArmScan6.cs`: decoder, interpreter (`Interp`), liveness/acceptance analysis, C emitter (normal validation mode + `REAL=1` runtime mode). Environment switches: `FDE=1`, `REAL=1`, `ADDRF=addr1,addr2`, `OPS=...`, `MINBYTES=...`, `LEAF=1`, `TRACE_F=idx`.
 - `rt_mem.c`: ELF loader, relocation application, memory/TLS/heap/stack layout, `.plt` table (`g_pltAddr`/`g_pltTarget`). `-DRT_MAIN` prints image stats + FNV hash.
 - `rt_stubs.c`: `ext_dispatch(addr, r[9], vl[8], vh[8])` import dispatcher with emulated libc/alloc/stdio/math/C++ runtime and safe fallbacks.
-- `rt_host.h` / `rt_host.c`: shared ABI globals, global address->function registry, binary-search `call_arm`, and test driver `main` for chunked builds.
+- `rt_host.h` / `rt_host.c`: shared ABI globals, global address->function registry, binary-search `call_arm`, `rt_invoke` callback bridge, and test driver `main` for chunked builds (compile with `-DRT_NO_MAIN` to reuse as library).
+- `stub_test.c`: standalone test harness for import stubs and callbacks (qsort/bsearch via `rt_invoke`).
 - `rt_loader.c`: standalone early loader reference.
 - `LoaderRef.cs`: independent C# loader/hash reference.
 - `RelaDump.cs`, `RelaSyms.cs`, `FdeDump.cs`: ELF relocation/FDE inspection tools.
@@ -88,6 +90,7 @@ zig cc -target x86_64-windows-gnu -O0 -w -I $d $d\chunk0.c $d\chunk1.c $d\rt_hos
 - Chunks: two chunks (`SPLIT=3`, `SKIP=0/3`) register 4 functions; `0x4f3c0b4` in chunk 1 calls `0x4ea091c` in chunk 0 through the global registry and stores `x0/x1` correctly on its stack. A 200-function chunk registers 200 functions and `0x2d90e88` returns `1`.
 - PLT resolution: 660/660 entries mapped (`pltdump`).
 - Stubs: `memset(0x7a30000,0x5a,32)` -> `0x5a5a5a5a5a5a5a5a`; `sincosf(0.0, ...)` writes `cos = 0x3f800000` (`1.0f`).
+- Callback bridge: `stub_test.c` runs `qsort` with `strcmp` comparator through `rt_invoke` -> `apple banana cherry pear`; `bsearch("cherry", ...)` -> slot 2; direct callback `strcmp("apple","banana")` = `-1`.
 
 ## Known limitations
 

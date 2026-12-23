@@ -4582,6 +4582,7 @@ class ArmScan6
             sb.AppendLine("    g_v0l=va_l[0]; g_v0h=va_h[0]; g_v1l=va_l[1]; g_v1h=va_h[1]; g_v2l=va_l[2]; g_v2h=va_h[2]; g_v3l=va_l[3]; g_v3h=va_h[3];");
             sb.AppendLine("    return ret; }");
             sb.AppendLine("}");
+            sb.AppendLine("uint64_t rt_invoke(uint64_t addr, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) { return call_arm(addr,a0,a1,a2,a3,a4,a5,a6,a7,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0); }");
             sb.AppendLine("int main(int argc, char **argv) {");
             sb.AppendLine("  if (argc < 3) { printf(\"uso: exe libUE4.so addr [a0..a7]\\n\"); return 1; }");
             sb.AppendLine("  if (rt_load(argv[1]) != 0) { printf(\"fallo load\\n\"); return 2; }");

@@ -15,6 +15,7 @@ extern char *g_extName[2048];
 extern int g_extCount;
 extern uint64_t g_pltAddr[1024], g_pltTarget[1024];
 extern int g_pltCount;
+extern uint64_t rt_invoke(uint64_t addr, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7);
 
 static uint64_t alloc_ptr[MAXALLOC], alloc_sz[MAXALLOC];
 static int alloc_n;
@@ -87,6 +88,35 @@ static uint64_t emu_realloc(uint64_t p, uint64_t n) {
     uint64_t c = old < n ? old : n;
     if (c && mem_ok(p, c) && mem_ok(q, c)) memcpy(g_mem + q, g_mem + p, (size_t)c);
     return q;
+}
+static void swap_gmem(uint64_t a, uint64_t b, uint64_t n) {
+    for (uint64_t i = 0; i < n; i++) {
+        if (mem_ok(a + i, 1) && mem_ok(b + i, 1)) {
+            uint8_t t = g_mem[a + i]; g_mem[a + i] = g_mem[b + i]; g_mem[b + i] = t;
+        }
+    }
+}
+static uint64_t qs_base, qs_size, qs_cmp;
+static int qs_depth;
+static int qs_cmp_at(uint64_t i, uint64_t j) {
+    return (int)(int64_t)rt_invoke(qs_cmp, qs_base + i * qs_size, qs_base + j * qs_size, 0, 0, 0, 0, 0, 0);
+}
+static void qs_rec(uint64_t lo, uint64_t hi) {
+    if (lo >= hi || qs_depth > 64) return;
+    qs_depth++;
+    uint64_t mid = lo + ((hi - lo) >> 1);
+    if (qs_cmp_at(mid, lo) < 0) swap_gmem(qs_base + mid * qs_size, qs_base + lo * qs_size, qs_size);
+    if (qs_cmp_at(hi, lo) < 0) swap_gmem(qs_base + hi * qs_size, qs_base + lo * qs_size, qs_size);
+    if (qs_cmp_at(hi, mid) < 0) swap_gmem(qs_base + hi * qs_size, qs_base + mid * qs_size, qs_size);
+    swap_gmem(qs_base + mid * qs_size, qs_base + hi * qs_size, qs_size);
+    uint64_t i = lo;
+    for (uint64_t j = lo; j < hi; j++) {
+        if (qs_cmp_at(j, hi) < 0) { swap_gmem(qs_base + i * qs_size, qs_base + j * qs_size, qs_size); i++; }
+    }
+    swap_gmem(qs_base + i * qs_size, qs_base + hi * qs_size, qs_size);
+    if (i > lo) qs_rec(lo, i - 1);
+    if (i < hi) qs_rec(i + 1, hi);
+    qs_depth--;
 }
 static FILE *get_fp(uint64_t a) {
     for (int i = 0; i < fn_tab; i++) if ((uint64_t)(uintptr_t)ftab[i] == a) return ftab[i];
@@ -201,6 +231,30 @@ uint64_t ext_dispatch(uint64_t addr, uint64_t *r, uint64_t *vl, uint64_t *vh) {
     if (!strcmp(nm, "strtoul") || !strcmp(nm, "strtoull")) { r[0] = (uint64_t)parse_int(a0, a2 ? (int)a2 : 0, a1, 1, 1); return r[0]; }
     if (!strcmp(nm, "atoi")) { r[0] = (uint64_t)(int64_t)(int32_t)parse_int(a0, 10, 0, 0, 0); return r[0]; }
     if (!strcmp(nm, "strerror")) { r[0] = 0; return 0; }
+    if (!strcmp(nm, "qsort")) {
+        if (a2 == 0 || a1 < 2) return 0;
+        qs_base = a0; qs_size = a2; qs_cmp = a3; qs_depth = 0;
+        qs_rec(0, a1 - 1);
+        return 0;
+    }
+    if (!strcmp(nm, "bsearch")) {
+        uint64_t lo = 0, hi = a2;
+        while (lo < hi) {
+            uint64_t mid = lo + ((hi - lo) >> 1);
+            uint64_t elem = a1 + mid * a3;
+            int c = (int)(int64_t)rt_invoke(a4, a0, elem, 0, 0, 0, 0, 0, 0);
+            if (c == 0) { r[0] = elem; return elem; }
+            if (c < 0) hi = mid; else lo = mid + 1;
+        }
+        r[0] = 0; return 0;
+    }
+    if (!strcmp(nm, "pthread_once")) {
+        if (mem_ok(a0, 4)) {
+            uint32_t v; memcpy(&v, g_mem + a0, 4);
+            if (!v) { v = 1; memcpy(g_mem + a0, &v, 4); rt_invoke(a1, 0, 0, 0, 0, 0, 0, 0, 0); }
+        }
+        r[0] = 0; return 0;
+    }
     if (!strcmp(nm, "isspace")) { int c = (int)(uint8_t)a0; r[0] = (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'); return r[0]; }
     if (!strcmp(nm, "iscntrl")) { int c = (int)(uint8_t)a0; r[0] = (c < 32 || c == 127); return r[0]; }
     if (!strcmp(nm, "iswdigit")) { int c = (int)a0; r[0] = (c >= '0' && c <= '9'); return r[0]; }
@@ -274,8 +328,7 @@ uint64_t ext_dispatch(uint64_t addr, uint64_t *r, uint64_t *vl, uint64_t *vh) {
         !strcmp(nm, "pthread_cond_init") || !strcmp(nm, "pthread_cond_destroy") || !strcmp(nm, "pthread_cond_broadcast") ||
         !strcmp(nm, "pthread_cond_wait") || !strcmp(nm, "pthread_cond_signal") ||
         !strcmp(nm, "pthread_attr_init") || !strcmp(nm, "pthread_attr_setdetachstate") || !strcmp(nm, "pthread_setname_np") ||
-        !strcmp(nm, "pthread_getspecific") || !strcmp(nm, "pthread_setspecific") || !strcmp(nm, "pthread_key_delete") ||
-        !strcmp(nm, "pthread_once")) { r[0] = 0; return 0; }
+        !strcmp(nm, "pthread_getspecific") || !strcmp(nm, "pthread_setspecific") || !strcmp(nm, "pthread_key_delete")) { r[0] = 0; return 0; }
     if (!strcmp(nm, "pthread_key_create")) { if (mem_ok(a0, 4)) { uint32_t z = 0; memcpy(g_mem + a0, &z, 4); } r[0] = 0; return 0; }
     if (!strcmp(nm, "pthread_create")) { r[0] = 1; return 1; }
     if (!strcmp(nm, "longjmp")) { r[0] = a1; return a1; }

@@ -18,6 +18,8 @@ class ArmScan6
     }
     class Tr { public List<Ins> ins; public Fn fn; public ulong addr; public bool hasBranches; }
     static bool RealMode = false;
+    static bool SplitChunkMode = false;
+    static int SplitTake = 0, SplitSkip = 0;
     static string CallArm(string addr) { return RealMode ? "call_arm(" + addr + ",x0,x1,x2,x3,x4,x5,x6,x7,x8,v0l,v0h,v1l,v1h,v2l,v2h,v3l,v3h,v4l,v4h,v5l,v5h,v6l,v6h,v7l,v7h)" : "ext_call(" + addr + "," + Args8() + ")"; }
     static string VecArgsDecl() { StringBuilder b = new StringBuilder(", uint64_t vl0, uint64_t vh0"); for (int i = 1; i < 8; i++) b.Append(", uint64_t vl" + i + ", uint64_t vh" + i); return b.ToString(); }
     static string VecArgs8() { StringBuilder b = new StringBuilder(); for (int i = 0; i < 8; i++) for (int k = 0; k < 2; k++) b.Append("," + (k == 0 ? "vl" : "vh") + i); return b.ToString(); }
@@ -4266,6 +4268,16 @@ class ArmScan6
     {
         string path = args[0], outC = args[1];
         RealMode = Environment.GetEnvironmentVariable("REAL") != null;
+        string splitEnv = Environment.GetEnvironmentVariable("SPLIT");
+        if (RealMode && !string.IsNullOrEmpty(splitEnv))
+        {
+            SplitChunkMode = true;
+            SplitTake = int.Parse(splitEnv);
+            string skipEnv = Environment.GetEnvironmentVariable("SKIP");
+            if (!string.IsNullOrEmpty(skipEnv)) SplitSkip = int.Parse(skipEnv);
+            string cntEnv = Environment.GetEnvironmentVariable("COUNT");
+            if (!string.IsNullOrEmpty(cntEnv)) SplitTake = int.Parse(cntEnv);
+        }
         data = File.ReadAllBytes(path);
         ulong shoff = U64(0x28);
         int shentsize = U16(0x3A), shnum = U16(0x3C), shstrndx = U16(0x3E);
@@ -4352,26 +4364,38 @@ class ArmScan6
                 bool ok = false; foreach (string s in af.Split(',')) if (t.fn.Addr == Convert.ToUInt64(s.Trim(), 16)) { ok = true; break; }
                 if (!ok) continue;
             }
-            if (trs.Count < MAXEMIT) trs.Add(t);
+            if (SplitChunkMode || trs.Count < MAXEMIT) trs.Add(t);
         }
         trs.Sort(delegate(Tr a, Tr b) { return a.addr.CompareTo(b.addr); });
+        if (SplitChunkMode)
+        {
+            if (SplitSkip > 0) { if (SplitSkip >= trs.Count) trs.Clear(); else trs = trs.GetRange(SplitSkip, trs.Count - SplitSkip); }
+            if (SplitTake > 0 && trs.Count > SplitTake) trs = trs.GetRange(0, SplitTake);
+        }
         int emitted = 0, skippedBroke = 0;
 
         StringBuilder sb = new StringBuilder();
         sb.AppendLine("/* ArmScan6: ARM64 -> C/x86_64 con flags, ramas, llamadas y ALO/bitfield (spike) */");
         sb.AppendLine("#include <stdint.h>\n#include <stdio.h>\n#include <string.h>\n#include <math.h>\n#include <stdlib.h>");
         sb.AppendLine("static int OK = 0, FAIL = 0;");
-        sb.AppendLine("static uint64_t g_sp, g_tp;");
-        sb.AppendLine("static uint64_t g_r1,g_r2,g_r3,g_r4,g_r5,g_r6,g_r7;");
-        sb.AppendLine("static uint64_t g_v0l,g_v0h,g_v1l,g_v1h,g_v2l,g_v2h,g_v3l,g_v3h;");
-        sb.AppendLine("static uint64_t g_val[8], g_vah[8];");
+        if (SplitChunkMode)
+        {
+            sb.AppendLine("#include \"rt_host.h\"");
+        }
+        else
+        {
+            sb.AppendLine("static uint64_t g_sp, g_tp;");
+            sb.AppendLine("static uint64_t g_r1,g_r2,g_r3,g_r4,g_r5,g_r6,g_r7;");
+            sb.AppendLine("static uint64_t g_v0l,g_v0h,g_v1l,g_v1h,g_v2l,g_v2h,g_v3l,g_v3h;");
+            sb.AppendLine("static uint64_t g_val[8], g_vah[8];");
+        }
         if (RealMode)
         {
             sb.AppendLine("extern uint8_t *g_mem; extern uint64_t g_memSize, g_imageSize, g_tlsBase; extern int rt_load(const char *path);");
             sb.AppendLine("extern uint64_t ext_dispatch(uint64_t addr, uint64_t *r, uint64_t *vl, uint64_t *vh);");
             sb.AppendLine("static uint8_t rbyte(uint64_t a){ return a < g_memSize ? g_mem[a] : 0; }");
             sb.AppendLine("static void wbyte(uint64_t a, uint8_t v){ if(a < g_memSize) g_mem[a] = v; }");
-            sb.AppendLine("static uint64_t call_arm(uint64_t addr, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8" + VecArgsDecl() + ");");
+            if (!SplitChunkMode) sb.AppendLine("static uint64_t call_arm(uint64_t addr, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8" + VecArgsDecl() + ");");
         }
         else
         {
@@ -4520,6 +4544,19 @@ class ArmScan6
         }
         if (RealMode)
         {
+            if (SplitChunkMode)
+            {
+                if (emitted > 0)
+                {
+                    StringBuilder can = new StringBuilder(), cfn = new StringBuilder();
+                    for (int i = 0; i < emitted; i++) { if (i > 0) { can.Append(","); cfn.Append(","); } can.Append(Hex(trs[i].addr)); cfn.Append("f" + i); }
+                    sb.AppendLine("static const uint64_t arm_addrs[" + emitted + "] = {" + can.ToString() + "};");
+                    sb.AppendLine("static arm_fn_t arm_fns[" + emitted + "] = {" + cfn.ToString() + "};");
+                    sb.AppendLine("__attribute__((constructor)) static void arm_chunk_register(void){ arm_register_batch(arm_addrs, arm_fns, " + emitted + "); }");
+                }
+            }
+            else
+            {
             sb.AppendLine("typedef uint64_t (*arm_fn_t)(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);");
             if (emitted > 0)
             {
@@ -4559,6 +4596,7 @@ class ArmScan6
             sb.AppendLine("  if (argc > 11) { uint64_t pa = strtoull(argv[11], 0, 16), pv = 0; for (int i = 0; i < 8; i++) pv |= ((uint64_t)rbyte(pa + i)) << (8*i); printf(\"peek=0x%llx\\n\", (unsigned long long)pv); }");
             sb.AppendLine("  return 0;");
             sb.AppendLine("}");
+            }
         }
         else
         {

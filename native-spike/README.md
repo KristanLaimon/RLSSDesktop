@@ -16,7 +16,8 @@ This is **not** a playable build yet. It is step 2 of the port: ELF loader, real
 | PLT resolution | 660/660 `.plt` entries mapped to synthetic import addresses |
 | Import stubs (`rt_stubs.c`) | Real semantics for ~60 libc/memory/heap/stdio/math/C++ runtime imports; safe no-op for GLES/EGL/EOS/Android/OpenSL/etc. |
 | Dispatcher | Sorted address table + binary search (`arm_lookup`) instead of a giant `switch` |
-| Pending | Batch emission of all functions, full libc++/platform stubs, threads, JNI/EGL/GLES/EOS/audio, real game loop |
+| Batch emission (`SPLIT`/`SKIP` + `rt_host.c`) | Chunks self-register via `__attribute__((constructor))`; host sorts a global registry and dispatches across chunks (tested 2 chunks with cross-chunk call and a 200-function chunk) |
+| Pending | Full emission of all 358k functions into chunks, full libc++/platform stubs, threads, JNI/EGL/GLES/EOS/audio, real game loop |
 
 ## Memory layout (`g_mem`)
 
@@ -35,6 +36,7 @@ Synthetic import addresses are `0x100000000 + index * 8` (687 distinct names in 
 - `ArmScan6.cs`: decoder, interpreter (`Interp`), liveness/acceptance analysis, C emitter (normal validation mode + `REAL=1` runtime mode). Environment switches: `FDE=1`, `REAL=1`, `ADDRF=addr1,addr2`, `OPS=...`, `MINBYTES=...`, `LEAF=1`, `TRACE_F=idx`.
 - `rt_mem.c`: ELF loader, relocation application, memory/TLS/heap/stack layout, `.plt` table (`g_pltAddr`/`g_pltTarget`). `-DRT_MAIN` prints image stats + FNV hash.
 - `rt_stubs.c`: `ext_dispatch(addr, r[9], vl[8], vh[8])` import dispatcher with emulated libc/alloc/stdio/math/C++ runtime and safe fallbacks.
+- `rt_host.h` / `rt_host.c`: shared ABI globals, global address->function registry, binary-search `call_arm`, and test driver `main` for chunked builds.
 - `rt_loader.c`: standalone early loader reference.
 - `LoaderRef.cs`: independent C# loader/hash reference.
 - `RelaDump.cs`, `RelaSyms.cs`, `FdeDump.cs`: ELF relocation/FDE inspection tools.
@@ -60,6 +62,17 @@ $d\ArmScan6.exe $so $d\real.c 10
 Remove-Item Env:REAL,Env:ADDRF,Env:FDE
 zig cc -target x86_64-windows-gnu -O0 -w $d\real.c $d\rt_mem.c $d\rt_stubs.c -o $d\real.exe
 $d\real.exe $so 3a6cd54 0 0 0 0 0 0 0 0 7e22000
+```
+
+Chunked REAL build (`ADDRF` optional; without it `SKIP` indexes the globally sorted accepted functions):
+
+```powershell
+$env:FDE="1"; $env:REAL="1"; $env:SPLIT="3"; $env:SKIP="0"
+$d\ArmScan6.exe $so $d\chunk0.c 10
+$env:SKIP="3"
+$d\ArmScan6.exe $so $d\chunk1.c 10
+Remove-Item Env:REAL,Env:ADDRF,Env:FDE,Env:SPLIT,Env:SKIP,Env:COUNT
+zig cc -target x86_64-windows-gnu -O0 -w -I $d $d\chunk0.c $d\chunk1.c $d\rt_host.c $d\rt_mem.c $d\rt_stubs.c -o $d\split.exe
 ```
 
 `zig` is the portable Zig toolchain (`zig-x86_64-windows-0.17.1\zig.exe` used during development).

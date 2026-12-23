@@ -18,7 +18,7 @@ This is **not** a playable build yet. It is step 2 of the port: ELF loader, real
 | Dispatcher | Sorted address table + binary search (`arm_lookup`) instead of a giant `switch` |
 | Batch emission (`SPLIT`/`SKIP`/`OUTDIR` + `rt_host.c`) | Chunks self-register via `__attribute__((constructor))`; `OUTDIR` writes many chunks in one analysis pass. Tested: 2 chunks cross-call, 200-function chunk, 1,000 functions in 4 chunks (6.85 MB C, 13.6 s generate, 8.9 s compile with `-O0`) |
 | Callback bridge | `rt_invoke(addr, a0..a7)` lets stubs call back into translated code / imports (`qsort`, `bsearch`, `pthread_once` implemented on top) |
-| Fake JNI | `rt_jni_vm()` builds fake `JavaVM`/`JNIEnv` vtables in emulated heap; host-slot dispatch (`HOST_BASE=0x200000000`) handles GetEnv/FindClass/Get*MethodID/GetJavaVM/RegisterNatives/etc. Translated `JNI_OnLoad` runs with closure of 128 internal callees and returns `JNI_VERSION_1_6` (`0x10006`), SP restored (`0x9222000`) |
+| Fake JNI | `rt_jni_vm()` builds fake `JavaVM`/`JNIEnv` vtables in emulated heap; host-slot dispatch (`HOST_BASE=0x200000000`) handles GetEnv/FindClass/Get*MethodID/GetJavaVM/RegisterNatives/etc. JNI string handles backed in `g_mem` (NewString/NewStringUTF/GetString*Length/Chars/UTFChars/UTFRegion/Region). `RT_JNI_TRACE=1` logs slot calls. Translated `JNI_OnLoad` runs with closure of 128 internal callees, makes 206 JNI calls, returns `JNI_VERSION_1_6` (`0x10006`), SP restored (`0x9222000`) |
 | Computed branches (`br xN`) | Functions containing `br` include all instruction slots (switch jump-table targets); interpreter jumps to internal instruction addresses and emitter uses labels-as-values (`arm_lbls[]` + computed `goto`) with external fallback. 4 small `br` functions validated OK=16 FAIL=0 |
 | Pending | Full libc++/platform stubs, threads, real JNI object/array/string semantics, EGL/GLES/EOS/audio, real game loop |
 
@@ -105,6 +105,8 @@ zig cc -target x86_64-windows-gnu -O0 -w -I $d $d\chunks\chunk_*.c $d\rt_host.c 
 - PLT resolution: 660/660 entries mapped (`pltdump`).
 - Stubs: `memset(0x7a30000,0x5a,32)` -> `0x5a5a5a5a5a5a5a5a`; `sincosf(0.0, ...)` writes `cos = 0x3f800000` (`1.0f`).
 - Callback bridge: `stub_test.c` runs `qsort` with `strcmp` comparator through `rt_invoke` -> `apple banana cherry pear`; `bsearch("cherry", ...)` -> slot 2; direct callback `strcmp("apple","banana")` = `-1`.
+- JNI strings (`stub_test.c`): `NewStringUTF("hola mundo")` -> handle `0x100`, length 10, UTF chars `"hola mundo"`, `GetStringUTFRegion(5,5)` -> `"mundo"`, `NewString("abc")` UTF-16 length 3.
+- JNI trace (`RT_JNI_TRACE=1` with `JNI_OnLoad` closure 128): 206 JNI calls — 11 FindClass, 82 GetMethodID, 3 GetStaticMethodID, 8 GetFieldID, 3 GetStaticFieldID, 3 GetStaticIntField, 6 NewStringUTF, 5 CallObjectMethodV, etc. — then `JNI_OnLoad ret=0x10006 sp=0x9222000`.
 - Multi-chunk output: `OUTDIR` with `SPLIT=250 SKIP=0 COUNT=1000` generated 4 chunks (chunk_0000.c..chunk_0003.c, 6.85 MB total) in 13.6 s; compiling all chunks + host with `-O0` took 8.9 s; binary reports `registered=1000` and `0x2d90e88` returns `1`. Extrapolated full 358,580 functions: ~2.4 GB of generated C, so compile in batches.
 
 ## Entry points found

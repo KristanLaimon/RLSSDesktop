@@ -172,8 +172,27 @@ uint64_t rt_jni_vm(void) { return jni_init(); }
 
 static uint64_t jni_handle(void) { return g_jniNextHandle++; }
 
+#define MAX_JSTR 4096
+static uint64_t jstr_handle[MAX_JSTR], jstr_buf[MAX_JSTR], jstr_len[MAX_JSTR];
+static int jstr_n;
+static int jstr_find(uint64_t h, uint64_t *buf, uint64_t *len) {
+    for (int i = 0; i < jstr_n; i++) if (jstr_handle[i] == h) { *buf = jstr_buf[i]; *len = jstr_len[i]; return 1; }
+    return 0;
+}
+static uint64_t jstr_new_from_gmem(uint64_t src, uint64_t len) {
+    uint64_t p = emu_malloc(len + 1);
+    if (!p) return 0;
+    if (mem_ok(p, len + 1)) {
+        for (uint64_t i = 0; i < len; i++) g_mem[p + i] = (uint8_t)c_get(src, i);
+        g_mem[p + len] = 0;
+    }
+    uint64_t h = jni_handle();
+    if (jstr_n < MAX_JSTR) { jstr_handle[jstr_n] = h; jstr_buf[jstr_n] = p; jstr_len[jstr_n] = len; jstr_n++; }
+    return h;
+}
+
 static uint64_t jni_host_dispatch(uint64_t off, uint64_t *r, uint64_t *vl, uint64_t *vh) {
-    uint64_t a0 = r[0], a1 = r[1], a2 = r[2], a3 = r[3];
+    uint64_t a0 = r[0], a1 = r[1], a2 = r[2], a3 = r[3], a4 = r[4];
     uint64_t ivl0 = vl[0];
     for (int i = 0; i < 9; i++) r[i] = 0;
     for (int i = 0; i < 4; i++) { vl[i] = 0; vh[i] = 0; }
@@ -189,6 +208,14 @@ static uint64_t jni_host_dispatch(uint64_t off, uint64_t *r, uint64_t *vl, uint6
     }
     if ((off & 7) == 0 && off >= 0x2000 && off < 0x2000 + 240 * 8) {
         int slot = (int)((off - 0x2000) / 8);
+        if (getenv("RT_JNI_TRACE")) {
+            fprintf(stderr, "JNI slot=%d a1=0x%llx a2=0x%llx a3=0x%llx a4=0x%llx",
+                slot, (unsigned long long)a1, (unsigned long long)a2, (unsigned long long)a3, (unsigned long long)a4);
+            if ((slot == 6 || slot == 167 || slot == 163) && a1 && mem_ok(a1, 1)) fprintf(stderr, " str1=\"%s\"", (char *)(g_mem + a1));
+            if ((slot == 33 || slot == 113 || slot == 94 || slot == 144) && mem_ok(a2, 1)) fprintf(stderr, " name=\"%s\"", (char *)(g_mem + a2));
+            if ((slot == 33 || slot == 113 || slot == 94 || slot == 144) && mem_ok(a3, 1)) fprintf(stderr, " sig=\"%s\"", (char *)(g_mem + a3));
+            fprintf(stderr, "\n");
+        }
         switch (slot) {
             case 4: r[0] = 0x00010006; return r[0];                 /* GetVersion */
             case 6: r[0] = jni_handle(); return r[0];               /* FindClass */
@@ -203,10 +230,57 @@ static uint64_t jni_host_dispatch(uint64_t off, uint64_t *r, uint64_t *vl, uint6
             case 31: r[0] = jni_handle(); return r[0];              /* GetObjectClass */
             case 32: r[0] = 1; return 1;                            /* IsInstanceOf */
             case 33: case 94: case 113: case 144: r[0] = jni_handle(); return r[0]; /* Get*ID */
-            case 163: case 167: r[0] = jni_handle(); return r[0];   /* NewString(UTF) */
-            case 164: case 168: case 171: r[0] = 0; return 0;       /* lengths */
-            case 169: r[0] = base + 0x1F00; return r[0];            /* GetStringUTFChars */
-            case 170: return 0;                                     /* ReleaseStringUTFChars */
+            case 163:                                               /* NewString(env, jchar* chars, jsize len) */
+                {
+                    uint64_t len = a2, p = emu_malloc(len + 1);
+                    if (!p) { r[0] = 0; return 0; }
+                    if (mem_ok(p, len + 1)) {
+                        for (uint64_t i = 0; i < len; i++) {
+                            uint16_t u = 0;
+                            if (mem_ok(a1 + 2 * i, 2)) memcpy(&u, g_mem + a1 + 2 * i, 2);
+                            g_mem[p + i] = (uint8_t)(u < 128 ? u : '?');
+                        }
+                        g_mem[p + len] = 0;
+                    }
+                    uint64_t h = jni_handle();
+                    if (jstr_n < MAX_JSTR) { jstr_handle[jstr_n] = h; jstr_buf[jstr_n] = p; jstr_len[jstr_n] = len; jstr_n++; }
+                    r[0] = h; return h;
+                }
+            case 167:                                               /* NewStringUTF(env, const char* utf) */
+                r[0] = jstr_new_from_gmem(a1, a1 ? c_len(a1) : 0); return r[0];
+            case 164: case 168:                                     /* GetStringLength / GetStringUTFLength */
+                { uint64_t buf, len; r[0] = jstr_find(a1, &buf, &len) ? len : 0; return r[0]; }
+            case 171: r[0] = 0; return 0;                           /* GetArrayLength */
+            case 165: case 169: case 224:                           /* GetStringChars / GetStringUTFChars / GetStringCritical */
+                {
+                    uint64_t buf, len;
+                    if (!jstr_find(a1, &buf, &len)) { r[0] = base + 0x1F00; return r[0]; }
+                    if (a2 && mem_ok(a2, 1)) g_mem[a2] = 1; /* isCopy = JNI_TRUE */
+                    r[0] = buf; return buf;
+                }
+            case 170: case 166: case 225: return 0;                 /* ReleaseString* */
+            case 220:                                               /* GetStringRegion(env,str,start,len,jchar* buf) */
+                {
+                    uint64_t buf, len;
+                    if (jstr_find(a1, &buf, &len)) {
+                        uint64_t i;
+                        for (i = 0; i < a3; i++) {
+                            uint8_t c = (a2 + i < len) ? g_mem[buf + a2 + i] : 0;
+                            uint16_t u = c;
+                            if (mem_ok(a4 + 2 * i, 2)) memcpy(g_mem + a4 + 2 * i, &u, 2);
+                        }
+                    }
+                    return 0;
+                }
+            case 221:                                               /* GetStringUTFRegion(env,str,start,len,char* buf) */
+                {
+                    uint64_t buf, len;
+                    if (jstr_find(a1, &buf, &len) && mem_ok(a4, a3 + 1)) {
+                        for (uint64_t i = 0; i < a3; i++) g_mem[a4 + i] = (a2 + i < len) ? g_mem[buf + a2 + i] : 0;
+                        g_mem[a4 + a3] = 0;
+                    }
+                    return 0;
+                }
             case 215: case 216: return 0;                           /* RegisterNatives / Unregister */
             case 217: case 218: return 0;                           /* MonitorEnter/Exit */
             case 219: if (mem_ok(a1, 8)) wr64(a1, vm); return 0;    /* GetJavaVM */

@@ -49,6 +49,7 @@ Synthetic import addresses are `0x100000000 + index * 8` (687 distinct names in 
 - `boot_test.c`: startup orchestrator that runs `JNI_OnLoad` followed by 16 `Java_com_epicgames_ue4_GameActivity_*` exports in order against one fake `JNIEnv`, checking return values and that `sp` is restored after each step.
 - `build-batches.ps1`: batch manager (`-So`, `-Start`, `-Count`, `-ChunkSize`, `-OutDir`, `-Link`) that generates chunks with `OUTDIR` and optionally links `split.exe` with host + runtime.
 - `ExportFind.cs`: lists defined/exported FUNC symbols from `.dynsym` (used to find `JNI_OnLoad` and Java entry points).
+- `Xref.cs`, `SymAt.cs`: small scanners used to find store instructions referencing a global address and to resolve dynsym names at a given address.
 - `rt_loader.c`: standalone early loader reference.
 - `LoaderRef.cs`: independent C# loader/hash reference.
 - `RelaDump.cs`, `RelaSyms.cs`, `FdeDump.cs`: ELF relocation/FDE inspection tools.
@@ -126,7 +127,8 @@ zig cc -target x86_64-windows-gnu -O0 -w -I $d $d\chunks\chunk_*.c $d\rt_host.c 
 
 - `JNI_OnLoad` at `0x2d97a6c`: reads `(*vm)->GetEnv(vm, &env, JNI_VERSION_1_6)` via vtable offset 48 and then calls JNI functions (`FindClass`, `GetMethodID`, `GetStaticMethodID`, ...). The fake JNI layer (`rt_jni_vm()` + `jni_host_dispatch`) lets the translated function return `JNI_VERSION_1_6` (`ret=0x10006`, `sp=0x9222000`). With `ADDRF=2d97a6c SPLIT=128 CLOSURE=128` the chunk includes 128 transitive callees and still returns the correct version with restored SP; callees beyond the closure limit fall back to 0.
 - Computed jumps: `br xN` may be a switch jump table inside the same function. `Analyze` now includes all words of any function containing `br` (undecodable slots become `skip`) and `Ins.addr` maps instruction addresses; the interpreter jumps to matching internal addresses, and the emitter builds `arm_lbls[]` indexed by `(target-fnAddr)/4` with an `L__brfallback` label for external calls. Validated `0x3a73678`, `0x3aeee94`, `0x3af6ef0`, `0x3af7088` (OK=16 FAIL=0).
-- `Java_com_epicgames_ue4_GameActivity_nativeResumeMainInit` at `0x2d9a3e8` and other `Java_com_epicgames_ue4_*` exports.
+- `Java_com_epicgames_ue4_GameActivity_nativeResumeMainInit` at `0x2d9a3e8` (76 B): sets byte `0x7a23938 = 1`, then polls byte `0x7a237d0` in a loop (sleeps 10 ms via `0x3ac84f0` with float `0x3c23d70a`) until it becomes non-zero, then returns.
+- The only static writer of `0x7a237d0` is `0x2d9a628` (3488 B, heavy engine init, store at `0x2d9b108`); it is called from `0x2d9e850` (184 B, which also calls `pthread_create`), which is called from `0x2db7258` (348 B, no static `bl` callers -> passed as a callback/function pointer). So `nativeResumeMainInit` must run concurrently with the `0x2db7258`/`0x2d9e850` path (or after it has set the flag); calling it alone loops forever.
 - Batch test: `build-batches.ps1 -So <so> -Start 0 -Count 500 -ChunkSize 250 -Link` generated 2 chunks (3.44 MB), linked in 21.4 s total, binary reported `registered=500`, `0x2d90e88` -> `ret=0x1`.
 
 ## Known limitations

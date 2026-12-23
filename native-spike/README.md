@@ -16,9 +16,9 @@ This is **not** a playable build yet. It is step 2 of the port: ELF loader, real
 | PLT resolution | 660/660 `.plt` entries mapped to synthetic import addresses |
 | Import stubs (`rt_stubs.c`) | Real semantics for ~60 libc/memory/heap/stdio/math/C++ runtime imports; safe no-op for GLES/EGL/EOS/Android/OpenSL/etc. |
 | Dispatcher | Sorted address table + binary search (`arm_lookup`) instead of a giant `switch` |
-| Batch emission (`SPLIT`/`SKIP` + `rt_host.c`) | Chunks self-register via `__attribute__((constructor))`; host sorts a global registry and dispatches across chunks (tested 2 chunks with cross-chunk call and a 200-function chunk) |
+| Batch emission (`SPLIT`/`SKIP`/`OUTDIR` + `rt_host.c`) | Chunks self-register via `__attribute__((constructor))`; `OUTDIR` writes many chunks in one analysis pass. Tested: 2 chunks cross-call, 200-function chunk, 1,000 functions in 4 chunks (6.85 MB C, 13.6 s generate, 8.9 s compile with `-O0`) |
 | Callback bridge | `rt_invoke(addr, a0..a7)` lets stubs call back into translated code / imports (`qsort`, `bsearch`, `pthread_once` implemented on top) |
-| Pending | Full emission of all 358k functions into chunks, full libc++/platform stubs, threads, JNI/EGL/GLES/EOS/audio, real game loop |
+| Pending | Full emission of all 358k functions into chunks (~2.4 GB C estimated; compile in batches on a weak PC), full libc++/platform stubs, threads, JNI/EGL/GLES/EOS/audio, real game loop |
 
 ## Memory layout (`g_mem`)
 
@@ -77,6 +77,15 @@ Remove-Item Env:REAL,Env:ADDRF,Env:FDE,Env:SPLIT,Env:SKIP,Env:COUNT
 zig cc -target x86_64-windows-gnu -O0 -w -I $d $d\chunk0.c $d\chunk1.c $d\rt_host.c $d\rt_mem.c $d\rt_stubs.c -o $d\split.exe
 ```
 
+Multi-chunk output in a single analysis pass (`OUTDIR`; `SKIP` is the global start index, `COUNT` the total functions to emit, `SPLIT` the chunk size):
+
+```powershell
+$env:FDE="1"; $env:REAL="1"; $env:SPLIT="250"; $env:SKIP="0"; $env:COUNT="1000"; $env:OUTDIR="$d\chunks"
+$d\ArmScan6.exe $so "$d\unused.c" 10
+Remove-Item Env:REAL,Env:FDE,Env:SPLIT,Env:SKIP,Env:COUNT,Env:OUTDIR
+zig cc -target x86_64-windows-gnu -O0 -w -I $d $d\chunks\chunk_*.c $d\rt_host.c $d\rt_mem.c $d\rt_stubs.c -o $d\split.exe
+```
+
 `zig` is the portable Zig toolchain (`zig-x86_64-windows-0.17.1\zig.exe` used during development).
 
 ## Verified checkpoints
@@ -91,6 +100,7 @@ zig cc -target x86_64-windows-gnu -O0 -w -I $d $d\chunk0.c $d\chunk1.c $d\rt_hos
 - PLT resolution: 660/660 entries mapped (`pltdump`).
 - Stubs: `memset(0x7a30000,0x5a,32)` -> `0x5a5a5a5a5a5a5a5a`; `sincosf(0.0, ...)` writes `cos = 0x3f800000` (`1.0f`).
 - Callback bridge: `stub_test.c` runs `qsort` with `strcmp` comparator through `rt_invoke` -> `apple banana cherry pear`; `bsearch("cherry", ...)` -> slot 2; direct callback `strcmp("apple","banana")` = `-1`.
+- Multi-chunk output: `OUTDIR` with `SPLIT=250 SKIP=0 COUNT=1000` generated 4 chunks (chunk_0000.c..chunk_0003.c, 6.85 MB total) in 13.6 s; compiling all chunks + host with `-O0` took 8.9 s; binary reports `registered=1000` and `0x2d90e88` returns `1`. Extrapolated full 358,580 functions: ~2.4 GB of generated C, so compile in batches.
 
 ## Known limitations
 

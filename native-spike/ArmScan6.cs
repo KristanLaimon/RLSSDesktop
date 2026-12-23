@@ -19,7 +19,9 @@ class ArmScan6
     class Tr { public List<Ins> ins; public Fn fn; public ulong addr; public bool hasBranches; }
     static bool RealMode = false;
     static bool SplitChunkMode = false;
-    static int SplitTake = 0, SplitSkip = 0;
+    static bool OutDirMode = false;
+    static string OutDir = "";
+    static int SplitTake = 0, SplitSkip = 0, SplitCount = -1;
     static string CallArm(string addr) { return RealMode ? "call_arm(" + addr + ",x0,x1,x2,x3,x4,x5,x6,x7,x8,v0l,v0h,v1l,v1h,v2l,v2h,v3l,v3h,v4l,v4h,v5l,v5h,v6l,v6h,v7l,v7h)" : "ext_call(" + addr + "," + Args8() + ")"; }
     static string VecArgsDecl() { StringBuilder b = new StringBuilder(", uint64_t vl0, uint64_t vh0"); for (int i = 1; i < 8; i++) b.Append(", uint64_t vl" + i + ", uint64_t vh" + i); return b.ToString(); }
     static string VecArgs8() { StringBuilder b = new StringBuilder(); for (int i = 0; i < 8; i++) for (int k = 0; k < 2; k++) b.Append("," + (k == 0 ? "vl" : "vh") + i); return b.ToString(); }
@@ -3296,6 +3298,16 @@ class ArmScan6
                " v0l=g_v0l; v0h=g_v0h; v1l=g_v1l; v1h=g_v1h; v2l=g_v2l; v2h=g_v2h; v3l=g_v3l; v3h=g_v3h; fl=0;";
     }
 
+    static void EmitOneFunction(StringBuilder sb, Tr tr, int idx)
+    {
+        string clean = tr.fn.Name.Replace("*/", "");
+        sb.AppendLine("/* " + clean + " @0x" + tr.addr.ToString("x") + " size=" + tr.fn.Size + " */");
+        sb.AppendLine("static uint64_t f" + idx + "(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8) {");
+        sb.AppendLine("  uint64_t x0=a0, x1=a1, x2=a2, x3=a3, x4=a4, x5=a5, x6=a6, x7=a7, x8=a8; uint64_t x9=0,x10=0,x11=0,x12=0,x13=0,x14=0,x15=0,x16=0,x17=0,x18=0,x19=0,x20=0,x21=0,x22=0,x23=0,x24=0,x25=0,x26=0,x27=0,x28=0,x29=0,x30=0; uint64_t t=0,t2=0; uint32_t fl=0;" + VDecl());
+        EmitBody(sb, tr);
+        sb.AppendLine("}");
+    }
+
     static void EmitBody(StringBuilder sb, Tr tr)
     {
         List<Ins> ins = tr.ins;
@@ -4269,14 +4281,21 @@ class ArmScan6
         string path = args[0], outC = args[1];
         RealMode = Environment.GetEnvironmentVariable("REAL") != null;
         string splitEnv = Environment.GetEnvironmentVariable("SPLIT");
-        if (RealMode && !string.IsNullOrEmpty(splitEnv))
+        string outdirEnv = Environment.GetEnvironmentVariable("OUTDIR");
+        if (RealMode && (!string.IsNullOrEmpty(splitEnv) || !string.IsNullOrEmpty(outdirEnv)))
         {
             SplitChunkMode = true;
-            SplitTake = int.Parse(splitEnv);
+            SplitTake = string.IsNullOrEmpty(splitEnv) ? 500 : int.Parse(splitEnv);
             string skipEnv = Environment.GetEnvironmentVariable("SKIP");
             if (!string.IsNullOrEmpty(skipEnv)) SplitSkip = int.Parse(skipEnv);
             string cntEnv = Environment.GetEnvironmentVariable("COUNT");
-            if (!string.IsNullOrEmpty(cntEnv)) SplitTake = int.Parse(cntEnv);
+            if (!string.IsNullOrEmpty(cntEnv)) SplitCount = int.Parse(cntEnv);
+            if (!string.IsNullOrEmpty(outdirEnv))
+            {
+                OutDirMode = true;
+                OutDir = outdirEnv;
+                if (!Directory.Exists(OutDir)) Directory.CreateDirectory(OutDir);
+            }
         }
         data = File.ReadAllBytes(path);
         ulong shoff = U64(0x28);
@@ -4369,8 +4388,21 @@ class ArmScan6
         trs.Sort(delegate(Tr a, Tr b) { return a.addr.CompareTo(b.addr); });
         if (SplitChunkMode)
         {
-            if (SplitSkip > 0) { if (SplitSkip >= trs.Count) trs.Clear(); else trs = trs.GetRange(SplitSkip, trs.Count - SplitSkip); }
-            if (SplitTake > 0 && trs.Count > SplitTake) trs = trs.GetRange(0, SplitTake);
+            if (OutDirMode)
+            {
+                int start = SplitSkip < 0 ? 0 : SplitSkip;
+                if (start > trs.Count) start = trs.Count;
+                int cnt = SplitCount >= 0 ? SplitCount : (trs.Count - start);
+                if (cnt < 0) cnt = 0;
+                if (start + cnt > trs.Count) cnt = trs.Count - start;
+                trs = trs.GetRange(start, cnt);
+            }
+            else
+            {
+                if (SplitSkip > 0) { if (SplitSkip >= trs.Count) trs.Clear(); else trs = trs.GetRange(SplitSkip, trs.Count - SplitSkip); }
+                int take = SplitCount >= 0 ? SplitCount : SplitTake;
+                if (take > 0 && trs.Count > take) trs = trs.GetRange(0, take);
+            }
         }
         int emitted = 0, skippedBroke = 0;
 
@@ -4509,14 +4541,32 @@ class ArmScan6
         sb.AppendLine("static uint8_t aesinvsbox(uint8_t x){ for(int i=0;i<256;i++) if(aessbox((uint8_t)i)==x) return (uint8_t)i; return 0; }");
         sb.AppendLine("static void vaesv(uint64_t dl,uint64_t dh,uint64_t nl,uint64_t nh,int opc,uint64_t*ol,uint64_t*oh){ uint8_t st[16], t[16]; uint64_t s0, s1; if(opc<=1){ s0=dl^nl; s1=dh^nh; } else { s0=nl; s1=nh; } for(int i=0;i<8;i++){ st[i]=(uint8_t)(s0>>(8*i)); st[8+i]=(uint8_t)(s1>>(8*i)); } if(opc==0){ for(int i=0;i<16;i++) st[i]=aessbox(st[i]); for(int c=0;c<4;c++) for(int row=0;row<4;row++) t[row+4*c]=st[row+4*((c+row)&3)]; memcpy(st,t,16); } else if(opc==1){ for(int i=0;i<16;i++) st[i]=aesinvsbox(st[i]); for(int c=0;c<4;c++) for(int row=0;row<4;row++) t[row+4*((c+row)&3)]=st[row+4*c]; memcpy(st,t,16); } else { for(int c=0;c<4;c++){ uint8_t a0=st[4*c], a1=st[4*c+1], a2=st[4*c+2], a3=st[4*c+3]; if(opc==2){ t[4*c]=(uint8_t)(aesgm(2,a0)^aesgm(3,a1)^a2^a3); t[4*c+1]=(uint8_t)(a0^aesgm(2,a1)^aesgm(3,a2)^a3); t[4*c+2]=(uint8_t)(a0^a1^aesgm(2,a2)^aesgm(3,a3)); t[4*c+3]=(uint8_t)(aesgm(3,a0)^a1^a2^aesgm(2,a3)); } else { t[4*c]=(uint8_t)(aesgm(0x0e,a0)^aesgm(0x0b,a1)^aesgm(0x0d,a2)^aesgm(0x09,a3)); t[4*c+1]=(uint8_t)(aesgm(0x09,a0)^aesgm(0x0e,a1)^aesgm(0x0b,a2)^aesgm(0x0d,a3)); t[4*c+2]=(uint8_t)(aesgm(0x0d,a0)^aesgm(0x09,a1)^aesgm(0x0e,a2)^aesgm(0x0b,a3)); t[4*c+3]=(uint8_t)(aesgm(0x0b,a0)^aesgm(0x0d,a1)^aesgm(0x09,a2)^aesgm(0x0e,a3)); } } memcpy(st,t,16); } uint64_t lo=0, hi=0; for(int i=0;i<8;i++){ lo|=(uint64_t)st[i]<<(8*i); hi|=(uint64_t)st[8+i]<<(8*i); } *ol=lo; *oh=hi; }");
 
+        if (OutDirMode)
+        {
+            int chunkIndex = 0, written = 0;
+            string prefix = sb.ToString();
+            for (int baseIdx = 0; baseIdx < trs.Count; baseIdx += SplitTake)
+            {
+                int cn = Math.Min(SplitTake, trs.Count - baseIdx);
+                if (cn <= 0) break;
+                StringBuilder csb = new StringBuilder(prefix);
+                for (int i = 0; i < cn; i++) EmitOneFunction(csb, trs[baseIdx + i], i);
+                StringBuilder can = new StringBuilder(), cfn = new StringBuilder();
+                for (int i = 0; i < cn; i++) { if (i > 0) { can.Append(","); cfn.Append(","); } can.Append(Hex(trs[baseIdx + i].addr)); cfn.Append("f" + i); }
+                csb.AppendLine("static const uint64_t arm_addrs[" + cn + "] = {" + can.ToString() + "};");
+                csb.AppendLine("static arm_fn_t arm_fns[" + cn + "] = {" + cfn.ToString() + "};");
+                csb.AppendLine("__attribute__((constructor)) static void arm_chunk_register(void){ arm_register_batch(arm_addrs, arm_fns, " + cn + "); }");
+                string fp = Path.Combine(OutDir, "chunk_" + chunkIndex.ToString("D4") + ".c");
+                File.WriteAllText(fp, csb.ToString());
+                chunkIndex++; written += cn;
+            }
+            Console.WriteLine("OUTDIR: " + chunkIndex + " chunks escritos en " + OutDir + " (" + written + " funciones)");
+            return;
+        }
         for (int idx = 0; idx < trs.Count; idx++)
         {
-            Tr tr = trs[idx]; string clean = tr.fn.Name.Replace("*/", "");
-            sb.AppendLine("/* " + clean + " @0x" + tr.addr.ToString("x") + " size=" + tr.fn.Size + " */");
-            sb.AppendLine("static uint64_t f" + idx + "(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8) {");
-            sb.AppendLine("  uint64_t x0=a0, x1=a1, x2=a2, x3=a3, x4=a4, x5=a5, x6=a6, x7=a7, x8=a8; uint64_t x9=0,x10=0,x11=0,x12=0,x13=0,x14=0,x15=0,x16=0,x17=0,x18=0,x19=0,x20=0,x21=0,x22=0,x23=0,x24=0,x25=0,x26=0,x27=0,x28=0,x29=0,x30=0; uint64_t t=0,t2=0; uint32_t fl=0;" + VDecl());
-            EmitBody(sb, tr);
-            sb.AppendLine("}");
+            Tr tr = trs[idx];
+            EmitOneFunction(sb, tr, idx);
             emitted++;
             if (!RealMode)
             {

@@ -4,7 +4,7 @@ $output = Join-Path $workspace ('.runtime-test-' + [Guid]::NewGuid().ToString('N
 $previousPath = $env:PATH
 $msys2Root = if ($env:MSYS2_ROOT) { $env:MSYS2_ROOT } else { 'C:\msys64' }
 $bin = Join-Path $msys2Root 'ucrt64/bin'
-$sdl = Join-Path $workspace 'src/dependencies/sdl3'
+$sdl = Join-Path $workspace '.cache/sdl3/prefix'
 $flags = @('-Isrc/src', '-D_WIN32_WINNT=0x0A00', '-DWINVER=0x0A00',
            '-ffunction-sections', '-fdata-sections')
 $libraries = @('-Wl,--gc-sections', '-lglfw3', '-lonecore', '-lws2_32', '-ladvapi32',

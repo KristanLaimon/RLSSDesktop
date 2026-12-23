@@ -26,15 +26,22 @@ try {
     $toolchain = Join-Path $msys2Root 'ucrt64'
     $toolchainBin = Join-Path $toolchain 'bin'
     $sdlRoot = Join-Path $PSScriptRoot 'src/dependencies/sdl3'
-    $sdlDLL = Join-Path $sdlRoot 'bin/SDL3.dll'
+    $sdlPrefix = Join-Path $PSScriptRoot '.cache/sdl3/prefix'
+    $sdlDLL = Join-Path $sdlPrefix 'bin/SDL3.dll'
     [void](New-Item -ItemType Directory -Path '.cache' -Force)
     if (-not (Test-Path -LiteralPath 'src/dependencies/astc-encoder/Source' -PathType Container)) {
         throw 'Falta la dependencia astc-encoder. Ejecuta: git submodule update --init --recursive'
+    }
+    if (-not (Test-Path -LiteralPath 'src/dependencies/sdl3/CMakeLists.txt' -PathType Leaf)) {
+        throw 'Falta la dependencia sdl3. Ejecuta: git submodule update --init --recursive'
     }
     if (-not $SkipLunariaBuild) {
         $env:MSYSTEM = 'UCRT64'
         & (Join-Path $msys2Root 'usr/bin/bash.exe') ./scripts/build-lunaria.sh
         if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar Lunaria ($LASTEXITCODE)." }
+    }
+    if (-not (Test-Path -LiteralPath $sdlDLL -PathType Leaf)) {
+        throw 'Falta SDL3 compilado. Ejecuta ./build.ps1 sin -SkipLunariaBuild o scripts/build-lunaria.sh.'
     }
     $imports = & (Join-Path $toolchainBin 'objdump.exe') -p 'src/lunaria.exe' |
         Select-String -Pattern '^\s*DLL Name:\s+SDL3\.dll\s*$' -Quiet

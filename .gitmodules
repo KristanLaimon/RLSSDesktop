@@ -1,3 +1,6 @@
 [submodule "src/dependencies/astc-encoder"]
 	path = src/dependencies/astc-encoder
 	url = https://github.com/ARM-software/astc-encoder.git
+[submodule "src/dependencies/sdl3"]
+	path = src/dependencies/sdl3
+	url = https://github.com/libsdl-org/SDL.git

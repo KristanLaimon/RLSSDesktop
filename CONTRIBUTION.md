@@ -7,14 +7,16 @@ at the repository root in PowerShell; the paths below are relative to it.
 ## What you need
 
 - Git and Go 1.26 or newer on `PATH` (see `go.mod` for the current Go version).
-- A recursive clone so the `astc-encoder` submodule is initialized:
-  `git clone --recursive <repo>` (existing clones:
+- A recursive clone so the dependency submodules (`astc-encoder` and `sdl3`)
+  are initialized: `git clone --recursive <repo>` (existing clones:
   `git submodule update --init --recursive`).
 - MSYS2 installed normally on the system, with the UCRT64 toolchain (default
   `C:\msys64`; override the location with the `MSYS2_ROOT` environment
   variable).
-- The `src/` source tree, `src/toolchain-include/`, and the vendored SDL3 package
-  in `src/dependencies/sdl3/`. The ASTC source is the pinned submodule at
+- The `src/` source tree and `src/toolchain-include/`. The pinned `sdl3`
+  submodule at `src/dependencies/sdl3/` (commit
+  `4efb4a0d95e8187a77f2574d197e6843e483c5bf`, release-3.4.22) is built from
+  source. The ASTC source is the pinned submodule at
   `src/dependencies/astc-encoder/` (commit
   `506714d329c53eeb0904fa1cfb41910e184f4a99`).
 - A Windows x86-64 Lunaria runtime at
@@ -65,9 +67,10 @@ the package. A source tree alone is not enough for the current portable build.
 ./build.ps1
 ```
 
-The script uses the vendored SDL3 in `src/dependencies/sdl3/` (no download),
-builds ASTC from the `src/dependencies/astc-encoder/` submodule and Lunaria
-via `scripts/build-lunaria.sh`, then builds the Go launcher with CGO. It checks
+The script builds SDL3 from the `src/dependencies/sdl3/` submodule into
+`.cache/sdl3/` (no download), builds ASTC from the
+`src/dependencies/astc-encoder/` submodule and Lunaria via
+`scripts/build-lunaria.sh`, then builds the Go launcher with CGO. It checks
 that Lunaria imports SDL3 before packaging. The result is `dist/RLSSDesk.exe`,
 with the example mod in `dist/mods/`.
 
@@ -77,14 +80,14 @@ To use a runtime in another location:
 ./build.ps1 -Runtime 'C:\path\to\lunaria-runtime'
 ```
 
-`-SkipLunariaBuild` reuses existing Lunaria and ASTC build outputs; use it only
-when those outputs are already up to date. The package embeds a version from
+`-SkipLunariaBuild` reuses existing Lunaria, SDL3 and ASTC build outputs; use
+it only when those outputs are already up to date. The package embeds a version from
 `src/version.json`, the Git branch and the current commit. The game APK and
 local game data are not included; select an ARM64 Sideswipe APK when running
 the launcher.
 
-`.cache/` holds Go build and module caches. These can be recreated, though the
-next build may need downloads.
+`.cache/` holds the SDL3 build, Go build and module caches. These can be
+recreated, though the next build may need downloads.
 
 ## Local runtime and checks
 
@@ -101,8 +104,8 @@ Run the local checks from PowerShell:
 ./tests/test-runtime.ps1
 ```
 
-Both use the system MSYS2 UCRT64 tools. The runtime tests use the vendored SDL3
-files in `src/dependencies/sdl3/`. The ASTC tests can be run with
+Both use the system MSYS2 UCRT64 tools. The runtime tests use the SDL3 build
+in `.cache/sdl3/`. The ASTC tests can be run with
 `scripts/test-astc.sh` inside MSYS2 UCRT64. See [README.md](README.md) for
 launcher usage and [docs/README.md](docs/README.md) for current runtime
 limitations.

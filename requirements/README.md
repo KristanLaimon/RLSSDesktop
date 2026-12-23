@@ -38,6 +38,6 @@ The runtime must include the host graphics/crypto DLLs, `runtime/openh264.dll`,
 `runtime/framework-res/`, `syslib-arm64/`, and the accompanying licenses used
 by `build.ps1` when assembling `cmd/sideswipe/payload/runtime.zip`.
 
-The build script does not generate this directory; it only compiles
-`lunaria.exe` and `lunaria-epic-return.exe` from `src/` into that packaging
+The build script does not generate this directory; it packages `lunaria.exe`
+and `lunaria-epic-return.exe` built into `.cache/lunaria/` in that packaging
 step. You can pass another location with `build.ps1 -Runtime <path>`.

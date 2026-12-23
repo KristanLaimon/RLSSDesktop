@@ -52,8 +52,8 @@ current build script does not reference it.
 
 ### Why do I need both `src/` and `requirements/lunaria/`?
 
-`src/` contains the modified source and produces `lunaria.exe` and
-`lunaria-epic-return.exe`. The build does not create every file needed to run
+`src/` contains the modified source. The build writes `lunaria.exe` and
+`lunaria-epic-return.exe` to `.cache/lunaria/`. The build does not create every file needed to run
 the game: `build.ps1` also copies graphics and crypto DLLs,
 `runtime/openh264.dll`, `runtime/framework-res/`, `syslib-arm64/` libraries and
 licenses from the separate Lunaria runtime in `requirements/lunaria/` (or the
@@ -69,10 +69,11 @@ the package. A source tree alone is not enough for the current portable build.
 
 The script builds SDL3 from the `src/dependencies/sdl3/` submodule into
 `.cache/sdl3/` (no download), builds ASTC from the
-`src/dependencies/astc-encoder/` submodule and Lunaria via
-`scripts/build-lunaria.sh`, then builds the Go launcher with CGO. It checks
-that Lunaria imports SDL3 before packaging. The result is `dist/RLSSDesk.exe`,
-with the example mod in `dist/mods/`.
+`src/dependencies/astc-encoder/` submodule into `.cache/astc-encoder/`, and
+builds Lunaria via `scripts/build-lunaria.sh` into `.cache/lunaria/`, then
+builds the Go launcher with CGO. It checks that Lunaria imports SDL3 before
+packaging. The result is `dist/RLSSDesk.exe`, with the example mod in
+`dist/mods/`.
 
 To use a runtime in another location:
 
@@ -86,15 +87,16 @@ it only when those outputs are already up to date. The package embeds a version 
 local game data are not included; select an ARM64 Sideswipe APK when running
 the launcher.
 
-`.cache/` holds the SDL3 build, Go build and module caches. These can be
-recreated, though the next build may need downloads.
+`.cache/` holds the Lunaria, SDL3 and ASTC build outputs plus the Go build
+and module caches. These can be recreated, though the next build may need
+downloads.
 
 ## Local runtime and checks
 
 `./Run-Sideswipe.ps1` runs the local runtime under `requirements/lunaria/` and
 expects `RL_Sideswipe.apk` at the repository root; it is separate from the
 portable launcher workflow. Put the newly built `lunaria.exe`,
-`lunaria-epic-return.exe` and required support files into that runtime
+`lunaria-epic-return.exe` from `.cache/lunaria/` and required support files into that runtime
 directory yourself when updating it.
 
 Run the local checks from PowerShell:

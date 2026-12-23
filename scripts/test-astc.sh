@@ -2,7 +2,7 @@
 set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
 astc_root="$root/src/dependencies/astc-encoder"
-build_dir="$astc_root/build-none"
+build_dir="$root/.cache/astc-encoder/build-none"
 cd "$root"
 
 cmake -S "$astc_root" -B "$build_dir" -G Ninja \

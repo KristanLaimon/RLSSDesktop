@@ -28,6 +28,10 @@ try {
     $sdlRoot = Join-Path $PSScriptRoot 'src/dependencies/sdl3'
     $sdlPrefix = Join-Path $PSScriptRoot '.cache/sdl3/prefix'
     $sdlDLL = Join-Path $sdlPrefix 'bin/SDL3.dll'
+    $lunariaOut = Join-Path $PSScriptRoot '.cache/lunaria'
+    $lunariaExe = Join-Path $lunariaOut 'lunaria.exe'
+    $lunariaEpicReturnExe = Join-Path $lunariaOut 'lunaria-epic-return.exe'
+    $astcBuild = Join-Path $PSScriptRoot '.cache/astc-encoder/build-runtime'
     [void](New-Item -ItemType Directory -Path '.cache' -Force)
     if (-not (Test-Path -LiteralPath 'src/dependencies/astc-encoder/Source' -PathType Container)) {
         throw 'Falta la dependencia astc-encoder. Ejecuta: git submodule update --init --recursive'
@@ -43,7 +47,11 @@ try {
     if (-not (Test-Path -LiteralPath $sdlDLL -PathType Leaf)) {
         throw 'Falta SDL3 compilado. Ejecuta ./build.ps1 sin -SkipLunariaBuild o scripts/build-lunaria.sh.'
     }
-    $imports = & (Join-Path $toolchainBin 'objdump.exe') -p 'src/lunaria.exe' |
+    if (-not (Test-Path -LiteralPath $lunariaExe -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $lunariaEpicReturnExe -PathType Leaf)) {
+        throw 'Falta Lunaria compilado. Ejecuta ./build.ps1 sin -SkipLunariaBuild o scripts/build-lunaria.sh.'
+    }
+    $imports = & (Join-Path $toolchainBin 'objdump.exe') -p $lunariaExe |
         Select-String -Pattern '^\s*DLL Name:\s+SDL3\.dll\s*$' -Quiet
     if ($LASTEXITCODE -ne 0 -or -not $imports) {
         throw 'Lunaria debe estar compilado con SDL3 para crear el portable.'
@@ -52,12 +60,12 @@ try {
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     $payload = Join-Path $PSScriptRoot 'cmd/sideswipe/payload/runtime.zip'
     $portableFiles = [ordered]@{
-        'lunaria-sideswipe.exe' = 'src/lunaria.exe'
-        'lunaria-epic-return.exe' = 'src/lunaria-epic-return.exe'
+        'lunaria-sideswipe.exe' = $lunariaExe
+        'lunaria-epic-return.exe' = $lunariaEpicReturnExe
         'cert.pem' = (Join-Path $toolchain 'etc/ssl/cert.pem')
         'licenses/Lunaria.txt' = 'src/LICENSE'
         'licenses/ASTC.txt' = 'src/dependencies/astc-encoder/LICENSE.txt'
-        'libastcdec-sse4.1-shared.dll' = 'src/dependencies/astc-encoder/build-runtime/Source/libastcdec-sse4.1-shared.dll'
+        'libastcdec-sse4.1-shared.dll' = (Join-Path $astcBuild 'Source/libastcdec-sse4.1-shared.dll')
         'licenses/simplewebp.txt' = 'src/LICENSE.simplewebp'
         'SDL3.dll' = $sdlDLL
         'runtime/openh264.dll' = (Join-Path $runtimeRoot 'runtime/openh264.dll')

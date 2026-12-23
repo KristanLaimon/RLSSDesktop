@@ -28,7 +28,6 @@ RLSSDesk-data/
 *.tar.xz
 *.pkg.tar.zst
 *.pkg.tar.zst.sig
-/src/dynarmic/build/
 
 # luna-ui is included directly, without the upstream submodule declaration.
 /src/.gitmodules

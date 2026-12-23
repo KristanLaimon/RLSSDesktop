@@ -89,6 +89,58 @@ static uint64_t emu_realloc(uint64_t p, uint64_t n) {
     if (c && mem_ok(p, c) && mem_ok(q, c)) memcpy(g_mem + q, g_mem + p, (size_t)c);
     return q;
 }
+/* ---- ficheros / AAsset ---- */
+static int host_exists(const char *p) { FILE *f = fopen(p, "rb"); if (f) { fclose(f); return 1; } return 0; }
+static const char *asset_root(void) {
+    const char *r = getenv("RLSS_ASSET_ROOT");
+    if (r && *r) return r;
+    const char *h = getenv("RLSS_HOST_ROOT");
+    static char buf[1024];
+    if (h && *h) { snprintf(buf, sizeof(buf), "%s/assets", h); return buf; }
+    return "assets";
+}
+static const char *host_path_of(uint64_t a, int asset_hint, char *out, size_t osz) {
+    out[0] = 0;
+    if (!mem_ok(a, 1)) return out;
+    const char *src = (const char *)(g_mem + a);
+    if (host_exists(src)) { snprintf(out, osz, "%s", src); return out; }
+    const char *root = getenv("RLSS_HOST_ROOT");
+    if (!root || !*root) root = asset_root();
+    const char *rel = src; while (*rel == '/') rel++;
+    const char *rel2 = rel; if (!strncmp(rel2, "assets/", 7)) rel2 += 7;
+    snprintf(out, osz, "%s/%s", root, rel);
+    if (host_exists(out)) return out;
+    snprintf(out, osz, "%s/assets/%s", root, rel2);
+    if (host_exists(out)) return out;
+    if (asset_hint) {
+        const char *ar = asset_root();
+        snprintf(out, osz, "%s/%s", ar, rel2);
+        if (host_exists(out)) return out;
+    }
+    return out;
+}
+typedef struct { uint64_t h; FILE *f; uint64_t len; uint64_t buf; } AAssetE;
+static AAssetE aas[128];
+static int aas_n;
+static uint64_t aas_next = 0x9100;
+static AAssetE *aas_find(uint64_t h) { for (int i = 0; i < aas_n; i++) if (aas[i].h == h) return &aas[i]; return NULL; }
+static FILE *fdtab[64];
+static int fd_alloc(FILE *f) {
+    for (int i = 3; i < 64; i++) if (!fdtab[i]) { fdtab[i] = f; return i; }
+    return -1;
+}
+static FILE *fd_get(uint64_t fd) { return (fd >= 3 && fd < 64) ? fdtab[fd] : NULL; }
+static uint64_t emu_open_path(uint64_t pathaddr, uint64_t flags) {
+    char hp[1024]; host_path_of(pathaddr, 1, hp, sizeof(hp));
+    int acc = (int)(flags & 3);
+    const char *mode = acc == 0 ? "rb" : (acc == 1 ? ((flags & 0x40) ? "wb" : "r+b") : ((flags & 0x40) ? "w+b" : "r+b"));
+    FILE *f = fopen(hp, mode);
+    if (!f) return (uint64_t)(int64_t)-1;
+    int fd = fd_alloc(f);
+    if (fd < 0) { fclose(f); return (uint64_t)(int64_t)-1; }
+    return (uint64_t)fd;
+}
+
 static void swap_gmem(uint64_t a, uint64_t b, uint64_t n) {
     for (uint64_t i = 0; i < n; i++) {
         if (mem_ok(a + i, 1) && mem_ok(b + i, 1)) {
@@ -611,6 +663,59 @@ uint64_t ext_dispatch(uint64_t addr, uint64_t *r, uint64_t *vl, uint64_t *vh) {
         r[0] = 0; return 0;
     }
     if (!strcmp(nm, "printf") || !strcmp(nm, "__android_log_print") || !strcmp(nm, "__android_log_write")) { r[0] = 0; return 0; }
+
+    /* ---- AAssetManager / AAsset ---- */
+    if (!strcmp(nm, "AAssetManager_fromJava")) { r[0] = 0xA55E7ULL; return r[0]; }
+    if (!strcmp(nm, "AAssetManager_open")) {
+        char hp[1024]; host_path_of(a1, 1, hp, sizeof(hp));
+        FILE *f = fopen(hp, "rb");
+        if (!f) { r[0] = 0; return 0; }
+        fseek(f, 0, SEEK_END); long len = ftell(f); fseek(f, 0, SEEK_SET);
+        if (len < 0) len = 0;
+        uint64_t h = aas_next++;
+        if (aas_n < 128) { aas[aas_n].h = h; aas[aas_n].f = f; aas[aas_n].len = (uint64_t)len; aas[aas_n].buf = 0; aas_n++; }
+        r[0] = h; return h;
+    }
+    if (!strcmp(nm, "AAsset_getLength")) { AAssetE *e = aas_find(a0); r[0] = e ? e->len : 0; return r[0]; }
+    if (!strcmp(nm, "AAsset_getBuffer")) {
+        AAssetE *e = aas_find(a0);
+        if (!e || !e->f || e->len == 0 || e->len > (16ULL << 20)) { r[0] = 0; return 0; }
+        if (!e->buf) {
+            uint64_t p = emu_malloc(e->len);
+            if (p && mem_ok(p, e->len)) { fseek(e->f, 0, SEEK_SET); if (fread(g_mem + p, 1, (size_t)e->len, e->f) != e->len) p = 0; }
+            e->buf = p;
+        }
+        r[0] = e->buf; return e->buf;
+    }
+    if (!strcmp(nm, "AAsset_close")) { AAssetE *e = aas_find(a0); if (e) { if (e->f) fclose(e->f); e->f = NULL; e->h = 0; } return 0; }
+    if (!strcmp(nm, "AAsset_openFileDescriptor")) return (uint64_t)(int64_t)-1;
+    if (!strcmp(nm, "AAssetManager_openDir") || !strcmp(nm, "AAssetDir_getNextFileName") || !strcmp(nm, "AAssetDir_close")) { r[0] = 0; return 0; }
+
+    /* ---- ficheros POSIX basicos ---- */
+    if (!strcmp(nm, "open")) { r[0] = emu_open_path(a0, a1); return r[0]; }
+    if (!strcmp(nm, "__open_2")) { r[0] = emu_open_path(a0, a1); return r[0]; }
+    if (!strcmp(nm, "read") || !strcmp(nm, "__read_chk")) {
+        FILE *f = fd_get(a0); if (!f || !mem_ok(a1, a2)) { r[0] = (uint64_t)(int64_t)-1; return r[0]; }
+        r[0] = (uint64_t)fread(g_mem + a1, 1, (size_t)a2, f); return r[0];
+    }
+    if (!strcmp(nm, "write") || !strcmp(nm, "__write_chk")) {
+        if (a0 == 1 || a0 == 2) { if (mem_ok(a1, a2)) fwrite(g_mem + a1, 1, (size_t)a2, a0 == 1 ? stdout : stderr); r[0] = a2; return r[0]; }
+        FILE *f = fd_get(a0); if (!f || !mem_ok(a1, a2)) { r[0] = (uint64_t)(int64_t)-1; return r[0]; }
+        r[0] = (uint64_t)fwrite(g_mem + a1, 1, (size_t)a2, f); return r[0];
+    }
+    if (!strcmp(nm, "lseek")) {
+        FILE *f = fd_get(a0); if (!f) { r[0] = (uint64_t)(int64_t)-1; return r[0]; }
+        if (fseek(f, (long)(int64_t)a1, (int)a2) != 0) { r[0] = (uint64_t)(int64_t)-1; return r[0]; }
+        r[0] = (uint64_t)(int64_t)ftell(f); return r[0];
+    }
+    if (!strcmp(nm, "close")) { FILE *f = fd_get(a0); if (f) { fclose(f); fdtab[a0] = NULL; r[0] = 0; } else r[0] = (uint64_t)(int64_t)-1; return r[0]; }
+    if (!strcmp(nm, "fdatasync")) { r[0] = 0; return 0; }
+    if (!strcmp(nm, "unlink")) { char hp[1024]; host_path_of(a0, 1, hp, sizeof(hp)); r[0] = (uint64_t)(int64_t)remove(hp); return r[0]; }
+    if (!strcmp(nm, "access")) { char hp[1024]; host_path_of(a0, 1, hp, sizeof(hp)); r[0] = host_exists(hp) ? 0 : (uint64_t)(int64_t)-1; return r[0]; }
+    if (!strcmp(nm, "stat") || !strcmp(nm, "fstat") || !strcmp(nm, "statfs")) { r[0] = (uint64_t)(int64_t)-1; return r[0]; }
+    if (!strcmp(nm, "mmap")) { r[0] = (uint64_t)(int64_t)-1; return r[0]; }
+    if (!strcmp(nm, "munmap")) { r[0] = 0; return 0; }
+    if (!strcmp(nm, "pipe")) { r[0] = (uint64_t)(int64_t)-1; return r[0]; }
 
     /* ---- errno / tiempo / azar / hilos ---- */
     if (!strcmp(nm, "__errno")) { r[0] = g_errnoAddr; return r[0]; }

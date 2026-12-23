@@ -179,5 +179,37 @@ int main(int argc, char **argv) {
     memset(r, 0, sizeof(r)); r[0] = env; r[1] = jid; r[2] = 0;
     ext_dispatch(HOSTENV + 169 * 8, r, vl, vh);
     printf("jni_thunk: rate=%d gamepad=%d androidId=\"%s\"\n", rate, pad, r[0] ? (char *)(g_mem + r[0]) : "(null)");
+
+    /* AAsset + POSIX open/read/close sobre UE4CommandLine.txt */
+    const uint64_t AP = 0x7a33800, ABUF = 0x7a33900;
+    putstr(AP, "UE4CommandLine.txt");
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x777;
+    ext_dispatch(0x1000001c8ULL, r, vl, vh); /* AAssetManager_fromJava */
+    uint64_t mgr = r[0];
+    memset(r, 0, sizeof(r)); r[0] = mgr; r[1] = AP; r[2] = 0;
+    ext_dispatch(0x100000228ULL, r, vl, vh); /* AAssetManager_open */
+    uint64_t a = r[0];
+    memset(r, 0, sizeof(r)); r[0] = a;
+    ext_dispatch(0x100000238ULL, r, vl, vh); /* AAsset_getLength */
+    uint64_t aslen = r[0];
+    memset(r, 0, sizeof(r)); r[0] = a;
+    ext_dispatch(0x100000230ULL, r, vl, vh); /* AAsset_getBuffer */
+    uint64_t abuf = r[0];
+    printf("asset: mgr=0x%llx a=0x%llx len=%llu buf=\"%s\"\n", (unsigned long long)mgr, (unsigned long long)a,
+        (unsigned long long)aslen, abuf ? (char *)(g_mem + abuf) : "(null)");
+    memset(r, 0, sizeof(r)); r[0] = a;
+    ext_dispatch(0x100000248ULL, r, vl, vh); /* AAsset_close */
+    memset(r, 0, sizeof(r)); r[0] = AP; r[1] = 0;
+    ext_dispatch(0x1000004b0ULL, r, vl, vh); /* open */
+    int fd = (int)(int64_t)r[0];
+    memset(r, 0, sizeof(r)); r[0] = (uint64_t)fd; r[1] = ABUF; r[2] = 64;
+    ext_dispatch(0x100000378ULL, r, vl, vh); /* read */
+    uint64_t nread = r[0];
+    g_mem[ABUF + nread] = 0;
+    printf("posix: fd=%d nread=%llu data=\"%s\"\n", fd, (unsigned long long)nread, (char *)(g_mem + ABUF));
+    memset(r, 0, sizeof(r)); r[0] = (uint64_t)fd; r[1] = 0; r[2] = 0;
+    ext_dispatch(0x1000004b8ULL, r, vl, vh); /* lseek */
+    memset(r, 0, sizeof(r)); r[0] = (uint64_t)fd;
+    ext_dispatch(0x1000003e0ULL, r, vl, vh); /* close */
     return 0;
 }

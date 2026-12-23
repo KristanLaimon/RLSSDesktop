@@ -153,8 +153,79 @@ static int64_t parse_int(uint64_t s, int base, uint64_t endp, int uns, int is64)
     return (int64_t)val;
 }
 
+/* ---- JNI falso (JavaVM/JNIEnv) ---- */
+#define HOST_BASE 0x200000000ULL
+static uint64_t g_jniObjBase, g_jniNextHandle = 0x100;
+
+static uint64_t jni_init(void) {
+    if (g_jniObjBase) return g_jniObjBase;
+    uint64_t base = emu_malloc(0x2000);
+    if (!base) return 0;
+    g_jniObjBase = base;
+    wr64(base + 0x000, base + 0x100);                 /* JavaVM.vtable */
+    for (int i = 0; i < 8; i++) wr64(base + 0x100 + (uint64_t)i * 8, HOST_BASE + 0x1000 + (uint64_t)i * 8);
+    wr64(base + 0x200, base + 0x300);                 /* JNIEnv.vtable */
+    for (int i = 0; i < 240; i++) wr64(base + 0x300 + (uint64_t)i * 8, HOST_BASE + 0x2000 + (uint64_t)i * 8);
+    return base;
+}
+uint64_t rt_jni_vm(void) { return jni_init(); }
+
+static uint64_t jni_handle(void) { return g_jniNextHandle++; }
+
+static uint64_t jni_host_dispatch(uint64_t off, uint64_t *r, uint64_t *vl, uint64_t *vh) {
+    uint64_t a0 = r[0], a1 = r[1], a2 = r[2], a3 = r[3];
+    uint64_t ivl0 = vl[0];
+    for (int i = 0; i < 9; i++) r[i] = 0;
+    for (int i = 0; i < 4; i++) { vl[i] = 0; vh[i] = 0; }
+    (void)ivl0;
+    uint64_t base = jni_init();
+    uint64_t vm = base, env = base + 0x200;
+    if ((off & 7) == 0 && off >= 0x1000 && off < 0x1000 + 8 * 8) {
+        int slot = (int)((off - 0x1000) / 8);
+        if (slot == 4) { if (mem_ok(a1, 8)) wr64(a1, env); return 0; }      /* AttachCurrentThread */
+        if (slot == 5) return 0;                                            /* DetachCurrentThread */
+        if (slot == 6) { if (mem_ok(a1, 8)) wr64(a1, env); r[0] = 0; return 0; } /* GetEnv */
+        return 0;
+    }
+    if ((off & 7) == 0 && off >= 0x2000 && off < 0x2000 + 240 * 8) {
+        int slot = (int)((off - 0x2000) / 8);
+        switch (slot) {
+            case 4: r[0] = 0x00010006; return r[0];                 /* GetVersion */
+            case 6: r[0] = jni_handle(); return r[0];               /* FindClass */
+            case 13: case 14: case 16: case 17: return 0;           /* Throw/Exception* */
+            case 15: r[0] = 0; return 0;                            /* ExceptionOccurred */
+            case 18: return 0;                                      /* FatalError */
+            case 21: r[0] = a1 ? a1 : jni_handle(); return r[0];    /* NewGlobalRef */
+            case 22: case 23: return 0;                             /* Delete*Ref */
+            case 24: r[0] = (a1 == a2) ? 1 : 0; return r[0];        /* IsSameObject */
+            case 26: r[0] = 0; return 0;                            /* EnsureLocalCapacity */
+            case 27: case 28: case 29: case 30: r[0] = jni_handle(); return r[0]; /* Alloc/NewObject */
+            case 31: r[0] = jni_handle(); return r[0];              /* GetObjectClass */
+            case 32: r[0] = 1; return 1;                            /* IsInstanceOf */
+            case 33: case 94: case 113: case 144: r[0] = jni_handle(); return r[0]; /* Get*ID */
+            case 163: case 167: r[0] = jni_handle(); return r[0];   /* NewString(UTF) */
+            case 164: case 168: case 171: r[0] = 0; return 0;       /* lengths */
+            case 169: r[0] = base + 0x1F00; return r[0];            /* GetStringUTFChars */
+            case 170: return 0;                                     /* ReleaseStringUTFChars */
+            case 215: case 216: return 0;                           /* RegisterNatives / Unregister */
+            case 217: case 218: return 0;                           /* MonitorEnter/Exit */
+            case 219: if (mem_ok(a1, 8)) wr64(a1, vm); return 0;    /* GetJavaVM */
+            case 228: r[0] = 0; return 0;                           /* ExceptionCheck */
+            case 229: case 230: case 231: return 0;                 /* DirectByteBuffer */
+            default:
+                if (slot >= 34 && slot <= 93) { r[0] = (slot % 3 == 0) ? jni_handle() : 0; return r[0]; } /* Call*Method */
+                if (slot >= 114 && slot <= 143) { r[0] = 0; return 0; } /* CallStatic*Method */
+                if (slot >= 145 && slot <= 162) { r[0] = 0; return 0; } /* fields */
+                if (slot >= 172 && slot <= 214) { r[0] = 0; return 0; } /* arrays */
+                return 0;
+        }
+    }
+    return 0;
+}
+
 uint64_t ext_dispatch(uint64_t addr, uint64_t *r, uint64_t *vl, uint64_t *vh) {
     for (int pi = 0; pi < g_pltCount; pi++) if (g_pltAddr[pi] == addr) { addr = g_pltTarget[pi]; break; }
+    if (addr >= HOST_BASE && addr - HOST_BASE < 0x10000) return jni_host_dispatch(addr - HOST_BASE, r, vl, vh);
     if (addr < EXT_BASE) return 0;
     uint64_t off = addr - EXT_BASE;
     if (off & 7) return 0;

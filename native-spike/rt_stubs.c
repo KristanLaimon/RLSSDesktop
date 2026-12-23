@@ -880,6 +880,18 @@ uint64_t ext_dispatch(uint64_t addr, uint64_t *r, uint64_t *vl, uint64_t *vh) {
         r[0] = RemoveDirectoryA(hp) ? 0 : (uint64_t)(int64_t)-1; return r[0];
     }
     if (!strcmp(nm, "readlink")) { r[0] = (uint64_t)(int64_t)-1; return r[0]; }
+    if (!strcmp(nm, "dlopen")) { r[0] = a0 ? 0x9001 : 0; return r[0]; }
+    if (!strcmp(nm, "dlsym")) { r[0] = HOST_BASE + 0x3000 + ((a1 & 0x3f) << 3); return r[0]; }
+    if (!strcmp(nm, "dlclose") || !strcmp(nm, "dlerror")) { r[0] = 0; return 0; }
+    if (!strcmp(nm, "ALooper_prepare")) { r[0] = 0x9001; return r[0]; }
+    if (!strcmp(nm, "ALooper_addFd")) { r[0] = 1; return r[0]; }
+    if (!strcmp(nm, "ALooper_acquire") || !strcmp(nm, "ALooper_release") || !strcmp(nm, "ALooper_wake")) { r[0] = 0; return 0; }
+    if (!strcmp(nm, "ALooper_pollAll")) {
+        int32_t t = (int32_t)a0; DWORD ms = t < 0 ? 1 : (t > 16 ? 16 : (DWORD)t);
+        if (ms) Sleep(ms);
+        r[0] = (uint64_t)(int64_t)-3; /* ALOOPER_POLL_TIMEOUT */
+        return r[0];
+    }
 
     /* ---- errno / tiempo / azar / hilos ---- */
     if (!strcmp(nm, "__errno")) { r[0] = g_errnoAddr; return r[0]; }

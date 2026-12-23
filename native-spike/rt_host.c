@@ -68,6 +68,9 @@ uint64_t call_arm(uint64_t addr,
     for (int i = 0; i < 8; i++) { g_val[i] = va_l[i]; g_vah[i] = va_h[i]; }
     g_r1 = g_r2 = g_r3 = g_r4 = g_r5 = g_r6 = g_r7 = 0;
     g_v0l = g_v0h = g_v1l = g_v1h = g_v2l = g_v2h = g_v3l = g_v3h = 0;
+    static int trace_calls = -1;
+    if (trace_calls < 0) trace_calls = getenv("RT_CALL_TRACE") ? 1 : 0;
+    if (trace_calls) fprintf(stderr, "CALL 0x%llx sp=0x%llx\n", (unsigned long long)addr, (unsigned long long)g_sp);
     int ai = arm_lookup(addr);
     if (ai >= 0) return g_regs[ai].fn(a0, a1, a2, a3, a4, a5, a6, a7, a8);
     uint64_t rr[9] = {a0, a1, a2, a3, a4, a5, a6, a7, a8};

@@ -39,6 +39,8 @@ Synthetic import addresses are `0x100000000 + index * 8` (687 distinct names in 
 - `rt_stubs.c`: `ext_dispatch(addr, r[9], vl[8], vh[8])` import dispatcher with emulated libc/alloc/stdio/math/C++ runtime and safe fallbacks.
 - `rt_host.h` / `rt_host.c`: shared ABI globals, global address->function registry, binary-search `call_arm`, `rt_invoke` callback bridge, and test driver `main` for chunked builds (compile with `-DRT_NO_MAIN` to reuse as library).
 - `stub_test.c`: standalone test harness for import stubs and callbacks (qsort/bsearch via `rt_invoke`).
+- `build-batches.ps1`: batch manager (`-So`, `-Start`, `-Count`, `-ChunkSize`, `-OutDir`, `-Link`) that generates chunks with `OUTDIR` and optionally links `split.exe` with host + runtime.
+- `ExportFind.cs`: lists defined/exported FUNC symbols from `.dynsym` (used to find `JNI_OnLoad` and Java entry points).
 - `rt_loader.c`: standalone early loader reference.
 - `LoaderRef.cs`: independent C# loader/hash reference.
 - `RelaDump.cs`, `RelaSyms.cs`, `FdeDump.cs`: ELF relocation/FDE inspection tools.
@@ -101,6 +103,12 @@ zig cc -target x86_64-windows-gnu -O0 -w -I $d $d\chunks\chunk_*.c $d\rt_host.c 
 - Stubs: `memset(0x7a30000,0x5a,32)` -> `0x5a5a5a5a5a5a5a5a`; `sincosf(0.0, ...)` writes `cos = 0x3f800000` (`1.0f`).
 - Callback bridge: `stub_test.c` runs `qsort` with `strcmp` comparator through `rt_invoke` -> `apple banana cherry pear`; `bsearch("cherry", ...)` -> slot 2; direct callback `strcmp("apple","banana")` = `-1`.
 - Multi-chunk output: `OUTDIR` with `SPLIT=250 SKIP=0 COUNT=1000` generated 4 chunks (chunk_0000.c..chunk_0003.c, 6.85 MB total) in 13.6 s; compiling all chunks + host with `-O0` took 8.9 s; binary reports `registered=1000` and `0x2d90e88` returns `1`. Extrapolated full 358,580 functions: ~2.4 GB of generated C, so compile in batches.
+
+## Entry points found
+
+- `JNI_OnLoad` at `0x2d97a6c`: reads `(*vm)->GetEnv(vm, &env, JNI_VERSION_1_6)` via vtable offset 48 and then calls JNI functions (`FindClass`, `GetMethodID`, `RegisterNatives`, ...). Needs a simulated `JavaVM`/`JNIEnv` table.
+- `Java_com_epicgames_ue4_GameActivity_nativeResumeMainInit` at `0x2d9a3e8` and other `Java_com_epicgames_ue4_*` exports.
+- Batch test: `build-batches.ps1 -So <so> -Start 0 -Count 500 -ChunkSize 250 -Link` generated 2 chunks (3.44 MB), linked in 21.4 s total, binary reported `registered=500`, `0x2d90e88` -> `ret=0x1`.
 
 ## Known limitations
 

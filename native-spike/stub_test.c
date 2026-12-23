@@ -239,5 +239,26 @@ int main(int argc, char **argv) {
     int dst_rc = (int)(int64_t)r[0]; uint32_t dst_mode = 0;
     memcpy(&dst_mode, g_mem + STBUF + 16, 4);
     printf("dstat: rc=%d mode=0%o\n", dst_rc, dst_mode);
+
+    /* opendir/readdir/closedir sobre assets */
+    memset(r, 0, sizeof(r)); r[0] = AP; /* AP = "assets" */
+    ext_dispatch(0x100000700ULL, r, vl, vh); /* opendir */
+    uint64_t dir = r[0]; int nent = 0, has_obb = 0, has_cmd = 0;
+    char firstNames[256] = {0};
+    if (dir) {
+        for (int k = 0; k < 64; k++) {
+            memset(r, 0, sizeof(r)); r[0] = dir;
+            ext_dispatch(0x100000708ULL, r, vl, vh); /* readdir */
+            if (!r[0]) break;
+            const char *nm = (const char *)(g_mem + r[0] + 19);
+            if (strstr(nm, "main.obb.png")) has_obb = 1;
+            if (strstr(nm, "UE4CommandLine.txt")) has_cmd = 1;
+            if (k < 3) { if (firstNames[0]) strcat(firstNames, ","); strcat(firstNames, nm); }
+            nent++;
+        }
+        memset(r, 0, sizeof(r)); r[0] = dir;
+        ext_dispatch(0x100000710ULL, r, vl, vh); /* closedir */
+    }
+    printf("dir: tok=0x%llx n=%d obb=%d cmd=%d sample=[%s]\n", (unsigned long long)dir, nent, has_obb, has_cmd, firstNames);
     return 0;
 }

@@ -162,6 +162,45 @@ static uint64_t emu_open_path(uint64_t pathaddr, uint64_t flags) {
     return (uint64_t)fd;
 }
 
+typedef struct { uint64_t tok, dbuf; HANDLE h; WIN32_FIND_DATAA fd; int first; } DirE;
+static DirE g_dirs[32];
+static int g_dirs_n;
+static uint64_t g_dir_next = 0x8001;
+static DirE *dir_find(uint64_t tok) { for (int i = 0; i < g_dirs_n; i++) if (g_dirs[i].tok == tok) return &g_dirs[i]; return NULL; }
+static uint64_t dir_open(uint64_t pathaddr) {
+    char hp[1024]; host_path_of(pathaddr, 1, hp, sizeof(hp));
+    char pat[1200]; snprintf(pat, sizeof(pat), "%s\\*", hp);
+    for (char *p = pat; *p; p++) if (*p == '/') *p = '\\';
+    WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    if (g_dirs_n >= 32) { FindClose(h); return 0; }
+    uint64_t dbuf = emu_malloc(512);
+    DirE *e = &g_dirs[g_dirs_n++];
+    e->tok = g_dir_next++; e->h = h; e->fd = fd; e->first = 1; e->dbuf = dbuf;
+    return e->tok;
+}
+static uint64_t dir_read(uint64_t tok) {
+    DirE *e = dir_find(tok); if (!e) return 0;
+    if (e->first) e->first = 0;
+    else if (!FindNextFileA(e->h, &e->fd)) return 0;
+    if (!e->dbuf || !mem_ok(e->dbuf, 280)) return 0;
+    memset(g_mem + e->dbuf, 0, 280);
+    uint64_t ino = 0x1000; for (const char *p = e->fd.cFileName; *p; p++) ino = ino * 31 + (uint8_t)*p;
+    wr64(e->dbuf + 0, ino);
+    wr64(e->dbuf + 8, 0);
+    uint16_t reclen = 280; memcpy(g_mem + e->dbuf + 16, &reclen, 2);
+    g_mem[e->dbuf + 18] = (e->fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? 4 : 8;
+    size_t nl = strlen(e->fd.cFileName); if (nl > 255) nl = 255;
+    memcpy(g_mem + e->dbuf + 19, e->fd.cFileName, nl);
+    return e->dbuf;
+}
+static uint64_t dir_close(uint64_t tok) {
+    DirE *e = dir_find(tok); if (!e) return 0;
+    if (e->h) FindClose(e->h);
+    e->tok = 0; e->h = NULL;
+    return 0;
+}
+
 static void put32g(uint64_t a, int64_t off, uint32_t v) { if (mem_ok(a + off, 4)) memcpy(g_mem + a + off, &v, 4); }
 static void fill_android_stat(uint64_t dst, uint64_t size, uint32_t mode, uint64_t ino) {
     if (!mem_ok(dst, 128)) return;
@@ -827,6 +866,20 @@ uint64_t ext_dispatch(uint64_t addr, uint64_t *r, uint64_t *vl, uint64_t *vh) {
     if (!strcmp(nm, "mmap")) { r[0] = (uint64_t)(int64_t)-1; return r[0]; }
     if (!strcmp(nm, "munmap")) { r[0] = 0; return 0; }
     if (!strcmp(nm, "pipe")) { r[0] = (uint64_t)(int64_t)-1; return r[0]; }
+    if (!strcmp(nm, "opendir")) { r[0] = dir_open(a0); return r[0]; }
+    if (!strcmp(nm, "readdir")) { r[0] = dir_read(a0); return r[0]; }
+    if (!strcmp(nm, "closedir")) { r[0] = dir_close(a0); return r[0]; }
+    if (!strcmp(nm, "mkdir")) {
+        char hp[1024]; host_path_of(a0, 1, hp, sizeof(hp));
+        for (char *p = hp; *p; p++) if (*p == '/') *p = '\\';
+        r[0] = CreateDirectoryA(hp, NULL) ? 0 : (uint64_t)(int64_t)-1; return r[0];
+    }
+    if (!strcmp(nm, "rmdir")) {
+        char hp[1024]; host_path_of(a0, 1, hp, sizeof(hp));
+        for (char *p = hp; *p; p++) if (*p == '/') *p = '\\';
+        r[0] = RemoveDirectoryA(hp) ? 0 : (uint64_t)(int64_t)-1; return r[0];
+    }
+    if (!strcmp(nm, "readlink")) { r[0] = (uint64_t)(int64_t)-1; return r[0]; }
 
     /* ---- errno / tiempo / azar / hilos ---- */
     if (!strcmp(nm, "__errno")) { r[0] = g_errnoAddr; return r[0]; }

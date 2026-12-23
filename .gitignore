@@ -2,6 +2,7 @@ RL_Sideswipe.apk
 PROMPT.md
 report-chat.md
 lunaria-source/target/
+temp/
 
 # Local packages, tools, and runtime data
 *.apk

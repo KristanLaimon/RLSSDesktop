@@ -59,15 +59,308 @@ function Write-StatusLine {
     Write-Host $Value -ForegroundColor $ValueColor
 }
 
+function Write-Check {
+    param(
+        [string]$Name,
+        [bool]$Passed,
+        [string]$Detail
+    )
+    Write-Host ("  {0,-20}" -f $Name) -ForegroundColor White -NoNewline
+    if ($Passed) {
+        Write-Host ' OK   ' -ForegroundColor Green -NoNewline
+        Write-Host $Detail -ForegroundColor DarkGray
+    } else {
+        Write-Host ' FAIL ' -ForegroundColor Red -NoNewline
+        Write-Host $Detail -ForegroundColor Red
+    }
+}
+
+function Get-MissingRelativePaths {
+    param(
+        [string]$Base,
+        [string[]]$RelativePaths,
+        [switch]$Directory
+    )
+    $missing = @()
+    foreach ($relative in $RelativePaths) {
+        $full = Join-Path $Base $relative
+        if ($Directory) {
+            if (-not (Test-Path -LiteralPath $full -PathType Container)) { $missing += $relative }
+        } elseif (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
+            $missing += $relative
+        }
+    }
+    return $missing
+}
+
 $totalTimer = [Diagnostics.Stopwatch]::StartNew()
 
 Push-Location -LiteralPath $PSScriptRoot
 try {
+    $prereqTimer = [Diagnostics.Stopwatch]::StartNew()
+    Write-Host ''
+    Write-Host '  RLSSDesk build' -ForegroundColor White
+    Write-Section -Step 1 -Total 5 -Title 'Prerequisites'
+    $prereqProblems = New-Object System.Collections.Generic.List[string]
+
     $msys2Root = if ($env:MSYS2_ROOT) { $env:MSYS2_ROOT } else { 'C:\msys64' }
-    if (-not (Test-Path -LiteralPath (Join-Path $msys2Root 'usr/bin/bash.exe') -PathType Leaf)) {
-        throw "No se encontró MSYS2 en '$msys2Root'. Instálalo o define la variable MSYS2_ROOT."
+    $msys2Ready = Test-Path -LiteralPath (Join-Path $msys2Root 'usr/bin/bash.exe') -PathType Leaf
+    if ($msys2Ready) {
+        $msys2Root = (Resolve-Path -LiteralPath $msys2Root).Path
+        Write-Check -Name 'msys2' -Passed $true -Detail $msys2Root
+    } else {
+        Write-Check -Name 'msys2' -Passed $false -Detail ("not found at {0} (set MSYS2_ROOT)" -f $msys2Root)
+        $prereqProblems.Add("MSYS2: usr/bin/bash.exe not found under '$msys2Root'")
     }
-    $msys2Root = (Resolve-Path -LiteralPath $msys2Root).Path
+
+    $toolchain = Join-Path $msys2Root 'ucrt64'
+    $toolchainBin = Join-Path $toolchain 'bin'
+    $sdlRoot = Join-Path $PSScriptRoot 'src/dependencies/sdl3'
+    $sdlPrefix = Join-Path $PSScriptRoot '.cache/sdl3/prefix'
+    $sdlDLL = Join-Path $sdlPrefix 'bin/SDL3.dll'
+    $lunariaOut = Join-Path $PSScriptRoot '.cache/lunaria'
+    $lunariaExe = Join-Path $lunariaOut 'lunaria.exe'
+    $lunariaEpicReturnExe = Join-Path $lunariaOut 'lunaria-epic-return.exe'
+    $astcBuild = Join-Path $PSScriptRoot '.cache/astc-encoder/build-runtime'
+    $astcSharedDLL = Join-Path $astcBuild 'Source/libastcdec-sse4.1-shared.dll'
+
+    $gitCommand = Get-Command git -ErrorAction SilentlyContinue
+    if (-not $gitCommand) {
+        Write-Check -Name 'git' -Passed $false -Detail 'not found on PATH'
+        $prereqProblems.Add('Git: not found on PATH')
+    } else {
+        $gitVersionLine = & $gitCommand.Source --version
+        if ($LASTEXITCODE -ne 0 -or -not $gitVersionLine) {
+            Write-Check -Name 'git' -Passed $false -Detail 'git --version failed'
+            $prereqProblems.Add('Git: could not run git --version')
+        } else {
+            Write-Check -Name 'git' -Passed $true -Detail ([string]$gitVersionLine)
+        }
+    }
+
+    $goModRaw = Get-Content -LiteralPath 'go.mod' -Raw -Encoding UTF8
+    $goRequirementMatch = [regex]::Match($goModRaw, '(?m)^go\s+([0-9]+\.[0-9]+(?:\.[0-9]+)?)\s*$')
+    if (-not $goRequirementMatch.Success) {
+        Write-Check -Name 'go' -Passed $false -Detail 'no go directive found in go.mod'
+        $prereqProblems.Add('Go: go.mod has no valid go version directive')
+    } else {
+        $requiredGoVersion = [version]$goRequirementMatch.Groups[1].Value
+        $goCommand = Get-Command go -ErrorAction SilentlyContinue
+        if (-not $goCommand) {
+            Write-Check -Name 'go' -Passed $false -Detail ("not found on PATH (requires >= {0})" -f $requiredGoVersion)
+            $prereqProblems.Add("Go: not found on PATH (requires >= $requiredGoVersion)")
+        } else {
+            $goVersionLine = & $goCommand.Source version
+            $goVersionMatch = [regex]::Match([string]$goVersionLine, 'go(\d+)\.(\d+)(?:\.(\d+))?')
+            if ($LASTEXITCODE -ne 0 -or -not $goVersionMatch.Success) {
+                Write-Check -Name 'go' -Passed $false -Detail 'could not determine version'
+                $prereqProblems.Add('Go: could not parse "go version" output')
+            } else {
+                $goBuild = if ($goVersionMatch.Groups[3].Success) { [int]$goVersionMatch.Groups[3].Value } else { 0 }
+                $goVersion = [version]::new(
+                    [int]$goVersionMatch.Groups[1].Value,
+                    [int]$goVersionMatch.Groups[2].Value,
+                    $goBuild)
+                if ($goVersion -lt $requiredGoVersion) {
+                    Write-Check -Name 'go' -Passed $false -Detail ("{0} found, requires >= {1}" -f $goVersion, $requiredGoVersion)
+                    $prereqProblems.Add("Go: $goVersion found, requires >= $requiredGoVersion")
+                } else {
+                    Write-Check -Name 'go' -Passed $true -Detail ("{0} (requires >= {1})" -f $goVersion, $requiredGoVersion)
+                }
+            }
+        }
+    }
+
+    $minGccMajor = 13
+    $maxGccMajor = 16
+    $gccPath = Join-Path $toolchainBin 'gcc.exe'
+    if (-not (Test-Path -LiteralPath $gccPath -PathType Leaf)) {
+        Write-Check -Name 'gcc' -Passed $false -Detail ("missing {0}" -f $gccPath)
+        $prereqProblems.Add("GCC: gcc.exe not found under '$toolchainBin'")
+    } else {
+        $gccVersionLine = & $gccPath -dumpfullversion
+        if (-not $gccVersionLine) { $gccVersionLine = & $gccPath -dumpversion }
+        $gccVersionMatch = [regex]::Match([string]$gccVersionLine, '(\d+)\.(\d+)(?:\.(\d+))?')
+        if ($LASTEXITCODE -ne 0 -or -not $gccVersionMatch.Success) {
+            Write-Check -Name 'gcc' -Passed $false -Detail 'could not determine version'
+            $prereqProblems.Add('GCC: could not parse gcc version output')
+        } else {
+            $gccBuild = if ($gccVersionMatch.Groups[3].Success) { [int]$gccVersionMatch.Groups[3].Value } else { 0 }
+            $gccVersion = [version]::new(
+                [int]$gccVersionMatch.Groups[1].Value,
+                [int]$gccVersionMatch.Groups[2].Value,
+                $gccBuild)
+            $gccMajor = [int]$gccVersionMatch.Groups[1].Value
+            if ($gccMajor -lt $minGccMajor -or $gccMajor -gt $maxGccMajor) {
+                Write-Check -Name 'gcc' -Passed $false -Detail ("{0} (supported {1}.0 - {2}.x)" -f $gccVersion, $minGccMajor, $maxGccMajor)
+                $prereqProblems.Add("GCC: $gccVersion outside supported range $minGccMajor.0 - $maxGccMajor.x")
+            } else {
+                Write-Check -Name 'gcc' -Passed $true -Detail ("{0} (supported {1}.0 - {2}.x)" -f $gccVersion, $minGccMajor, $maxGccMajor)
+            }
+        }
+    }
+
+    $msys2Tools = @(
+        'usr/bin/bash.exe',
+        'usr/bin/make.exe',
+        'ucrt64/bin/gcc.exe',
+        'ucrt64/bin/g++.exe',
+        'ucrt64/bin/ar.exe',
+        'ucrt64/bin/cmake.exe',
+        'ucrt64/bin/ninja.exe',
+        'ucrt64/bin/pkgconf.exe',
+        'ucrt64/bin/python.exe',
+        'ucrt64/bin/windres.exe',
+        'ucrt64/bin/objdump.exe'
+    )
+    $missingTools = @(Get-MissingRelativePaths -Base $msys2Root -RelativePaths $msys2Tools)
+    if ($missingTools.Count -gt 0) {
+        $missingToolList = $missingTools -join ', '
+        Write-Check -Name 'msys2 tools' -Passed $false -Detail ("missing: {0}" -f $missingToolList)
+        $prereqProblems.Add("MSYS2 tools missing: $missingToolList")
+    } else {
+        Write-Check -Name 'msys2 tools' -Passed $true -Detail ("{0} tools found" -f $msys2Tools.Count)
+    }
+
+    $msys2Libraries = @(
+        'ucrt64/include/GLFW/glfw3.h',
+        'ucrt64/lib/libglfw3.dll.a',
+        'ucrt64/include/EGL/egl.h',
+        'ucrt64/include/GLES3/gl3.h',
+        'ucrt64/lib/libEGL.dll.a',
+        'ucrt64/lib/libGLESv2.dll.a',
+        'ucrt64/include/openssl/ssl.h',
+        'ucrt64/lib/libssl.dll.a',
+        'ucrt64/lib/libcrypto.dll.a',
+        'ucrt64/include/zlib.h',
+        'ucrt64/lib/libz.dll.a',
+        'ucrt64/include/regex.h',
+        'ucrt64/lib/libsystre.dll.a',
+        'ucrt64/include/tre/tre.h',
+        'ucrt64/lib/libtre.dll.a',
+        'ucrt64/include/boost/version.hpp',
+        'ucrt64/include/vulkan/vulkan.h'
+    )
+    $missingLibraries = @(Get-MissingRelativePaths -Base $msys2Root -RelativePaths $msys2Libraries)
+    if ($missingLibraries.Count -gt 0) {
+        $missingLibraryList = $missingLibraries -join ', '
+        Write-Check -Name 'msys2 libs' -Passed $false -Detail ("missing: {0}" -f $missingLibraryList)
+        $prereqProblems.Add("MSYS2 libraries/headers missing: $missingLibraryList")
+    } else {
+        Write-Check -Name 'msys2 libs' -Passed $true -Detail ("{0} headers/libs found" -f $msys2Libraries.Count)
+    }
+
+    $toolchainRuntimeFiles = @(
+        'ucrt64/etc/ssl/cert.pem',
+        'ucrt64/bin/libwinpthread-1.dll',
+        'ucrt64/bin/libgcc_s_seh-1.dll',
+        'ucrt64/bin/libstdc++-6.dll',
+        'ucrt64/bin/libsystre-0.dll',
+        'ucrt64/bin/libtre-5.dll',
+        'ucrt64/bin/libintl-8.dll',
+        'ucrt64/bin/libiconv-2.dll'
+    )
+    $missingToolchainRuntime = @(Get-MissingRelativePaths -Base $msys2Root -RelativePaths $toolchainRuntimeFiles)
+    if ($missingToolchainRuntime.Count -gt 0) {
+        $missingToolchainRuntimeList = $missingToolchainRuntime -join ', '
+        Write-Check -Name 'ucrt64 runtime' -Passed $false -Detail ("missing: {0}" -f $missingToolchainRuntimeList)
+        $prereqProblems.Add("UCRT64 runtime files missing: $missingToolchainRuntimeList")
+    } else {
+        Write-Check -Name 'ucrt64 runtime' -Passed $true -Detail ("{0} files found" -f $toolchainRuntimeFiles.Count)
+    }
+
+    $submoduleChecks = @(
+        @{ Name = 'astc-encoder'; Path = 'src/dependencies/astc-encoder/Source'; Directory = $true },
+        @{ Name = 'sdl3'; Path = 'src/dependencies/sdl3/CMakeLists.txt'; Directory = $false }
+    )
+    $missingSubmodules = @()
+    foreach ($submodule in $submoduleChecks) {
+        $present = if ($submodule.Directory) {
+            Test-Path -LiteralPath $submodule.Path -PathType Container
+        } else {
+            Test-Path -LiteralPath $submodule.Path -PathType Leaf
+        }
+        if (-not $present) { $missingSubmodules += $submodule.Name }
+    }
+    if ($missingSubmodules.Count -gt 0) {
+        $missingSubmoduleList = $missingSubmodules -join ', '
+        Write-Check -Name 'submodules' -Passed $false -Detail ("missing: {0} (run git submodule update --init --recursive)" -f $missingSubmoduleList)
+        $prereqProblems.Add("Submodules not initialized: $missingSubmoduleList")
+    } else {
+        Write-Check -Name 'submodules' -Passed $true -Detail 'astc-encoder, sdl3 initialized'
+    }
+
+    $projectFiles = @(
+        'src/version.json',
+        'src/Makefile',
+        'src/src/luna_epic_return.c',
+        'src/toolchain-include/elf.h',
+        'src/LICENSE',
+        'src/LICENSE.simplewebp',
+        'src/dependencies/astc-encoder/LICENSE.txt',
+        'src/dependencies/sdl3/LICENSE.txt',
+        'assets/app-icon.ico',
+        'assets/desktop-logo.png',
+        'assets/loading-car.png',
+        'assets/loading-track.png',
+        'mods/stats.lua'
+    )
+    $missingProjectFiles = @(Get-MissingRelativePaths -Base $PSScriptRoot -RelativePaths $projectFiles)
+    if ($missingProjectFiles.Count -gt 0) {
+        $missingProjectList = $missingProjectFiles -join ', '
+        Write-Check -Name 'project files' -Passed $false -Detail ("missing: {0}" -f $missingProjectList)
+        $prereqProblems.Add("Project files missing: $missingProjectList")
+    } else {
+        Write-Check -Name 'project files' -Passed $true -Detail ("{0} files found" -f $projectFiles.Count)
+    }
+
+    $runtimePathOk = Test-Path -LiteralPath $Runtime -PathType Container
+    $runtimeRoot = if ($runtimePathOk) { (Resolve-Path -LiteralPath $Runtime).Path } else { $Runtime }
+    $runtimeFiles = @(
+        'runtime/openh264.dll',
+        'glfw3.dll',
+        'libcrypto-4-x64.dll',
+        'libEGL.dll',
+        'libGLESv2.dll',
+        'libssl-4-x64.dll',
+        'libz-1.dll',
+        'zlib1.dll',
+        'syslib-arm64/libc-pure.so',
+        'syslib-arm64/liblunaria_guest.so',
+        'syslib-arm64/libm.so',
+        'syslib-arm64/libz.so'
+    )
+    $runtimeDirectories = @(
+        'runtime/framework-res',
+        'licenses'
+    )
+    if (-not $runtimePathOk) {
+        Write-Check -Name 'lunaria runtime' -Passed $false -Detail ("directory not found: {0}" -f $Runtime)
+        $prereqProblems.Add("Lunaria runtime: directory not found at $Runtime")
+    } else {
+        $missingRuntimeFiles = @(Get-MissingRelativePaths -Base $runtimeRoot -RelativePaths $runtimeFiles)
+        $missingRuntimeDirectories = @(Get-MissingRelativePaths -Base $runtimeRoot -RelativePaths $runtimeDirectories -Directory)
+        $missingRuntime = @($missingRuntimeFiles) + @($missingRuntimeDirectories)
+        if ($missingRuntime.Count -gt 0) {
+            $missingRuntimeList = $missingRuntime -join ', '
+            Write-Check -Name 'lunaria runtime' -Passed $false -Detail ("missing: {0}" -f $missingRuntimeList)
+            $prereqProblems.Add("Lunaria runtime missing entries: $missingRuntimeList")
+        } else {
+            Write-Check -Name 'lunaria runtime' -Passed $true -Detail ("{0} entries found at {1}" -f ($runtimeFiles.Count + $runtimeDirectories.Count), $runtimeRoot)
+        }
+    }
+
+    if ($prereqProblems.Count -gt 0) {
+        Write-Host ''
+        foreach ($problem in $prereqProblems) {
+            Write-Host ("  - {0}" -f $problem) -ForegroundColor Red
+        }
+        throw ("Prerequisites are not satisfied ({0} problem(s))." -f $prereqProblems.Count)
+    }
+    $prereqTimer.Stop()
+    Write-Host ("  Prerequisites passed in {0}" -f (Format-Elapsed $prereqTimer.Elapsed)) -ForegroundColor Green
+
+    [void](New-Item -ItemType Directory -Path '.cache' -Force)
     $metadata = Get-Content -LiteralPath 'src/version.json' -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($metadata.version -isnot [string] -or $metadata.version -notmatch '\A[A-Za-z0-9][A-Za-z0-9.+-]*\z') {
         throw 'src/version.json debe contener una version valida.'
@@ -80,9 +373,7 @@ try {
     $launcherVersion = "$($metadata.version)-$branchName-$commitID"
 
     Write-Host ''
-    Write-Host '  RLSSDesk build' -ForegroundColor White
     Write-StatusLine -Label 'Version' -Value $launcherVersion -ValueColor White
-    Write-StatusLine -Label 'Toolchain' -Value $msys2Root -ValueColor Gray
     $forcedRebuilds = @()
     if ($BuildAstcEncoder) { $forcedRebuilds += 'astc-encoder' }
     if ($BuildSdl3) { $forcedRebuilds += 'sdl3' }
@@ -91,30 +382,12 @@ try {
         Write-StatusLine -Label 'Forced rebuilds' -Value ($forcedRebuilds -join ', ') -ValueColor Magenta
     }
 
-    $runtimeRoot = (Resolve-Path -LiteralPath $Runtime).Path
-    $toolchain = Join-Path $msys2Root 'ucrt64'
-    $toolchainBin = Join-Path $toolchain 'bin'
-    $sdlRoot = Join-Path $PSScriptRoot 'src/dependencies/sdl3'
-    $sdlPrefix = Join-Path $PSScriptRoot '.cache/sdl3/prefix'
-    $sdlDLL = Join-Path $sdlPrefix 'bin/SDL3.dll'
-    $lunariaOut = Join-Path $PSScriptRoot '.cache/lunaria'
-    $lunariaExe = Join-Path $lunariaOut 'lunaria.exe'
-    $lunariaEpicReturnExe = Join-Path $lunariaOut 'lunaria-epic-return.exe'
-    $astcBuild = Join-Path $PSScriptRoot '.cache/astc-encoder/build-runtime'
-    $astcSharedDLL = Join-Path $astcBuild 'Source/libastcdec-sse4.1-shared.dll'
-    [void](New-Item -ItemType Directory -Path '.cache' -Force)
-    if (-not (Test-Path -LiteralPath 'src/dependencies/astc-encoder/Source' -PathType Container)) {
-        throw 'Falta la dependencia astc-encoder. Ejecuta: git submodule update --init --recursive'
-    }
-    if (-not (Test-Path -LiteralPath 'src/dependencies/sdl3/CMakeLists.txt' -PathType Leaf)) {
-        throw 'Falta la dependencia sdl3. Ejecuta: git submodule update --init --recursive'
-    }
     $buildArgs = @()
     if ($BuildLunaria) { $buildArgs += '--build-lunaria' }
     if ($BuildSdl3) { $buildArgs += '--build-sdl3' }
     if ($BuildAstcEncoder) { $buildArgs += '--build-astc-encoder' }
 
-    Write-Section -Step 1 -Total 4 -Title 'Dependencies'
+    Write-Section -Step 2 -Total 5 -Title 'Dependencies'
     $dependencies = @(
         [pscustomobject]@{
             Name = 'astc-encoder'
@@ -249,7 +522,7 @@ try {
         throw 'Lunaria debe estar compilado con SDL3 para crear el portable.'
     }
 
-    Write-Section -Step 2 -Total 4 -Title 'Packaging payload'
+    Write-Section -Step 3 -Total 5 -Title 'Packaging payload'
     $payloadTimer = [Diagnostics.Stopwatch]::StartNew()
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     $payload = Join-Path $PSScriptRoot 'cmd/sideswipe/payload/runtime.zip'
@@ -326,7 +599,7 @@ try {
     $payloadInfo = Get-Item -LiteralPath $payload
     Write-Host ("  runtime.zip ready ({0}) in {1}" -f (Format-Size $payloadInfo.Length), (Format-Elapsed $payloadTimer.Elapsed)) -ForegroundColor Green
 
-    Write-Section -Step 3 -Total 4 -Title 'Compiling launcher'
+    Write-Section -Step 4 -Total 5 -Title 'Compiling launcher'
     $launcherTimer = [Diagnostics.Stopwatch]::StartNew()
     $env:CGO_ENABLED = '1'
     $env:GOOS = 'windows'
@@ -357,7 +630,7 @@ try {
     $launcherInfo = Get-Item -LiteralPath dist/RLSSDesk.exe
     Write-Host ("  RLSSDesk.exe built ({0}) in {1}" -f (Format-Size $launcherInfo.Length), (Format-Elapsed $launcherTimer.Elapsed)) -ForegroundColor Green
 
-    Write-Section -Step 4 -Total 4 -Title 'Preparing mods'
+    Write-Section -Step 5 -Total 5 -Title 'Preparing mods'
     [void](New-Item -ItemType Directory -Path dist/mods -Force)
     $modActions = 0
     if (-not (Test-Path -LiteralPath 'dist/mods/stats.lua')) {
@@ -395,6 +668,7 @@ try {
     Write-Host '  Build completed successfully' -ForegroundColor Green
     Write-StatusLine -Label 'Total time' -Value (Format-Elapsed $totalTimer.Elapsed) -ValueColor White
     $breakdown = @(
+        ('prerequisites ' + (Format-Elapsed $prereqTimer.Elapsed)),
         ('dependencies ' + (Format-Elapsed $depsTimer.Elapsed)),
         ('payload ' + (Format-Elapsed $payloadTimer.Elapsed)),
         ('launcher ' + (Format-Elapsed $launcherTimer.Elapsed))

@@ -27,7 +27,7 @@ try {
     $toolchainBin = Join-Path $toolchain 'bin'
     $sdlRoot = Join-Path $PSScriptRoot 'src/dependencies/sdl3'
     $sdlDLL = Join-Path $sdlRoot 'bin/SDL3.dll'
-    [void](New-Item -ItemType Directory -Path '.deps' -Force)
+    [void](New-Item -ItemType Directory -Path '.cache' -Force)
     if (-not (Test-Path -LiteralPath 'src/dependencies/astc-encoder/Source' -PathType Container)) {
         throw 'Falta la dependencia astc-encoder. Ejecuta: git submodule update --init --recursive'
     }
@@ -118,8 +118,8 @@ try {
     $env:GOAMD64 = 'v1'
     $env:CC = Join-Path $toolchainBin 'gcc.exe'
     $env:PATH = "$toolchainBin;$env:PATH"
-    $env:GOCACHE = Join-Path $PSScriptRoot '.deps/go-cache'
-    $env:GOMODCACHE = Join-Path $PSScriptRoot '.deps/go-mod'
+    $env:GOCACHE = Join-Path $PSScriptRoot '.cache/go-cache'
+    $env:GOMODCACHE = Join-Path $PSScriptRoot '.cache/go-mod'
     [void](New-Item -ItemType Directory -Path dist -Force)
     $iconScript = [IO.Path]::GetTempFileName()
     $iconObject = Join-Path $PSScriptRoot "cmd/sideswipe/rlssdeskicon$([guid]::NewGuid().ToString('N'))_windows_amd64.syso"

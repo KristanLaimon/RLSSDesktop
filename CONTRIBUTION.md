@@ -83,7 +83,7 @@ when those outputs are already up to date. The package embeds a version from
 local game data are not included; select an ARM64 Sideswipe APK when running
 the launcher.
 
-`.deps/` holds Go build and module caches. These can be recreated, though the
+`.cache/` holds Go build and module caches. These can be recreated, though the
 next build may need downloads. `cache/` is for local saved tools and archives;
 the build does not use it automatically.
 

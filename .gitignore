@@ -6,7 +6,7 @@ temp/
 
 # Local packages, tools, and runtime data
 *.apk
-/.deps/
+/.cache/
 /.foxnvim/
 /gnurx-compat/
 /requirements/lunaria/

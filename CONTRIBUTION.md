@@ -84,8 +84,7 @@ local game data are not included; select an ARM64 Sideswipe APK when running
 the launcher.
 
 `.cache/` holds Go build and module caches. These can be recreated, though the
-next build may need downloads. `cache/` is for local saved tools and archives;
-the build does not use it automatically.
+next build may need downloads.
 
 ## Local runtime and checks
 

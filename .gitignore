@@ -33,6 +33,3 @@ RLSSDesk-data/
 
 # luna-ui is included directly, without the upstream submodule declaration.
 /src/.gitmodules
-
-# Local cached tools
-/cache/

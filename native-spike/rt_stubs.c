@@ -428,9 +428,23 @@ static uint64_t jni_host_dispatch(uint64_t off, uint64_t *r, uint64_t *vl, uint6
                                 if (p && mem_ok(p, 32)) strcpy((char *)(g_mem + p), "/system/fonts");
                                 r[0] = jstr_new_from_gmem(p, 13); return r[0];
                             }
+                            if (!strcmp(mn, "AndroidThunkJava_GetAndroidId")) {
+                                uint64_t p = emu_malloc(32);
+                                if (p && mem_ok(p, 32)) strcpy((char *)(g_mem + p), "0123456789abcdef");
+                                r[0] = jstr_new_from_gmem(p, 16); return r[0];
+                            }
+                            if (!strcmp(mn, "AndroidThunkJava_GetMetaDataString") || !strcmp(mn, "AndroidThunkJava_ClipboardPaste")) { r[0] = 0; return 0; }
                             r[0] = jni_handle(); return r[0];
                         }
-                        if (ck == 5 && !strcmp(mn, "AndroidThunkJava_GetNetworkConnectionType")) { r[0] = 1; return 1; }
+                        if (ck == 5) {
+                            if (!strcmp(mn, "AndroidThunkJava_GetNetworkConnectionType")) { r[0] = 1; return 1; }
+                            if (!strcmp(mn, "AndroidThunkJava_GetNativeDisplayRefreshRate")) { r[0] = 60; return 60; }
+                            r[0] = 0; return 0;
+                        }
+                        if (ck == 1) {
+                            if (!strcmp(mn, "AndroidThunkJava_SetNativeDisplayRefreshRate")) { r[0] = 1; return 1; }
+                            r[0] = 0; return 0;
+                        }
                         if (ck == 7 || ck == 8) { vl[0] = 0; vh[0] = 0; return 0; } /* float/double 0.0 */
                         r[0] = 0; return 0;
                     }

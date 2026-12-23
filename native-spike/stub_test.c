@@ -159,5 +159,25 @@ int main(int argc, char **argv) {
     memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x777; r[2] = midNet;
     ext_dispatch(HOSTENV + 49 * 8, r, vl, vh); /* CallIntMethod */
     printf("jni_call: netType=%lld\n", (long long)r[0]);
+
+    /* mas thunks: refresh rate (int 60), gamepad (bool 0), AndroidId (jstring) */
+    putstr(JN + 0x180, "AndroidThunkJava_GetNativeDisplayRefreshRate"); putstr(JS + 0xd0, "()I");
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x555; r[2] = JN + 0x180; r[3] = JS + 0xd0;
+    ext_dispatch(HOSTENV + 33 * 8, r, vl, vh); uint64_t midRate = r[0];
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x777; r[2] = midRate;
+    ext_dispatch(HOSTENV + 49 * 8, r, vl, vh); int rate = (int)(int64_t)r[0];
+    putstr(JN + 0x1c0, "AndroidThunkJava_IsGamepadAttached"); putstr(JS + 0xe0, "()Z");
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x555; r[2] = JN + 0x1c0; r[3] = JS + 0xe0;
+    ext_dispatch(HOSTENV + 33 * 8, r, vl, vh); uint64_t midPad = r[0];
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x777; r[2] = midPad;
+    ext_dispatch(HOSTENV + 37 * 8, r, vl, vh); int pad = (int)(int64_t)r[0];
+    putstr(JN + 0x200, "AndroidThunkJava_GetAndroidId"); putstr(JS + 0xf0, "()Ljava/lang/String;");
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x555; r[2] = JN + 0x200; r[3] = JS + 0xf0;
+    ext_dispatch(HOSTENV + 33 * 8, r, vl, vh); uint64_t midId = r[0];
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x777; r[2] = midId;
+    ext_dispatch(HOSTENV + 34 * 8, r, vl, vh); uint64_t jid = r[0];
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = jid; r[2] = 0;
+    ext_dispatch(HOSTENV + 169 * 8, r, vl, vh);
+    printf("jni_thunk: rate=%d gamepad=%d androidId=\"%s\"\n", rate, pad, r[0] ? (char *)(g_mem + r[0]) : "(null)");
     return 0;
 }

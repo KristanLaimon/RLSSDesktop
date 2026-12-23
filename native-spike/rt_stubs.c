@@ -1,0 +1,359 @@
+/* Stubs de imports externos para el runtime ARM64 emulado (spike) */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+
+#define EXT_BASE 0x100000000ULL
+#define MAXALLOC 65536
+
+extern uint8_t *g_mem;
+extern uint64_t g_memSize, g_imageSize, g_tlsBase, g_errnoAddr;
+extern uint64_t g_heapBase, g_heapSize, g_heapCur;
+extern char *g_extName[2048];
+extern int g_extCount;
+extern uint64_t g_pltAddr[1024], g_pltTarget[1024];
+extern int g_pltCount;
+
+static uint64_t alloc_ptr[MAXALLOC], alloc_sz[MAXALLOC];
+static int alloc_n;
+static uint64_t rng_state = 1, time_ctr = 1000000;
+static FILE *ftab[256];
+static int fn_tab;
+
+static float b2f(uint64_t v) { uint32_t u = (uint32_t)v; float f; memcpy(&f, &u, 4); return f; }
+static uint64_t f2b(float f) { uint32_t u; memcpy(&u, &f, 4); return (uint64_t)u; }
+static double b2d(uint64_t v) { double d; memcpy(&d, &v, 8); return d; }
+static uint64_t d2b(double d) { uint64_t u; memcpy(&u, &d, 8); return u; }
+
+static int mem_ok(uint64_t a, uint64_t n) { return a <= g_memSize && n <= g_memSize - a; }
+static uint64_t rd64(uint64_t a) { uint64_t v = 0; if (mem_ok(a, 8)) memcpy(&v, g_mem + a, 8); return v; }
+static void wr64(uint64_t a, uint64_t v) { if (mem_ok(a, 8)) memcpy(g_mem + a, &v, 8); }
+static void wr32(uint64_t a, uint32_t v) { if (mem_ok(a, 4)) memcpy(g_mem + a, &v, 4); }
+
+static uint64_t c_len(uint64_t a) {
+    uint64_t n = 0;
+    if (a >= g_memSize) return 0;
+    while (a + n < g_memSize && g_mem[a + n]) n++;
+    return n;
+}
+static int c_get(uint64_t a, uint64_t i) { return (a + i < g_memSize) ? g_mem[a + i] : 0; }
+static int c_cmp(uint64_t a, uint64_t b) {
+    for (uint64_t i = 0;; i++) { int x = c_get(a, i), y = c_get(b, i); if (x != y) return x - y; if (!x) return 0; }
+}
+static int c_ncmp(uint64_t a, uint64_t b, uint64_t n) {
+    for (uint64_t i = 0; i < n; i++) { int x = c_get(a, i), y = c_get(b, i); if (x != y) return x - y; if (!x) return 0; }
+    return 0;
+}
+static uint64_t emu_memcpy(uint64_t d, uint64_t s, uint64_t n) {
+    if (mem_ok(d, n) && mem_ok(s, n) && n) memmove(g_mem + d, g_mem + s, (size_t)n);
+    return d;
+}
+static uint64_t emu_memset(uint64_t d, int c, uint64_t n) {
+    if (mem_ok(d, n) && n) memset(g_mem + d, c, (size_t)n);
+    return d;
+}
+static uint64_t emu_memalign(uint64_t align, uint64_t n) {
+    if (align < 16) align = 16;
+    uint64_t a = (g_heapCur + align - 1) & ~(align - 1);
+    uint64_t sz = (n + 15) & ~15ULL;
+    if (a < g_heapCur || a + sz > g_heapBase + g_heapSize) return 0;
+    g_heapCur = a + sz;
+    if (alloc_n < MAXALLOC) { alloc_ptr[alloc_n] = a; alloc_sz[alloc_n] = n; alloc_n++; }
+    return a;
+}
+static uint64_t emu_malloc(uint64_t n) {
+    if (n == 0) n = 1;
+    uint64_t sz = (n + 15) & ~15ULL;
+    if (g_heapCur + sz < g_heapCur || g_heapCur + sz > g_heapBase + g_heapSize) return 0;
+    uint64_t p = g_heapCur; g_heapCur += sz;
+    if (alloc_n < MAXALLOC) { alloc_ptr[alloc_n] = p; alloc_sz[alloc_n] = n; alloc_n++; }
+    return p;
+}
+static uint64_t emu_calloc(uint64_t cnt, uint64_t sz) {
+    if (cnt && sz > (~0ULL) / cnt) return 0;
+    uint64_t total = cnt * sz;
+    uint64_t p = emu_malloc(total);
+    if (p && total && mem_ok(p, total)) memset(g_mem + p, 0, (size_t)total);
+    return p;
+}
+static uint64_t emu_realloc(uint64_t p, uint64_t n) {
+    if (!p) return emu_malloc(n);
+    uint64_t old = 0;
+    for (int i = alloc_n - 1; i >= 0; i--) if (alloc_ptr[i] == p) { old = alloc_sz[i]; break; }
+    uint64_t q = emu_malloc(n);
+    if (!q) return 0;
+    uint64_t c = old < n ? old : n;
+    if (c && mem_ok(p, c) && mem_ok(q, c)) memcpy(g_mem + q, g_mem + p, (size_t)c);
+    return q;
+}
+static FILE *get_fp(uint64_t a) {
+    for (int i = 0; i < fn_tab; i++) if ((uint64_t)(uintptr_t)ftab[i] == a) return ftab[i];
+    return NULL;
+}
+static uint64_t put_fp(FILE *f) {
+    if (!f) return 0;
+    if (fn_tab < 256) ftab[fn_tab++] = f;
+    return (uint64_t)(uintptr_t)f;
+}
+static int64_t parse_int(uint64_t s, int base, uint64_t endp, int uns, int is64) {
+    uint64_t i = 0; int neg = 0;
+    while (c_get(s, i) == ' ' || c_get(s, i) == '\t' || c_get(s, i) == '\n') i++;
+    char ch = (char)c_get(s, i);
+    if (ch == '+' || ch == '-') { neg = ch == '-'; i++; }
+    if (base == 0) {
+        if (c_get(s, i) == '0' && (c_get(s, i + 1) == 'x' || c_get(s, i + 1) == 'X')) { base = 16; i += 2; }
+        else if (c_get(s, i) == '0') { base = 8; }
+        else base = 10;
+    } else if (base == 16 && c_get(s, i) == '0' && (c_get(s, i + 1) == 'x' || c_get(s, i + 1) == 'X')) i += 2;
+    uint64_t val = 0; int any = 0;
+    for (;; i++) {
+        int c = c_get(s, i), d = -1;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (c >= 'a' && c <= 'z') d = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'Z') d = c - 'A' + 10;
+        if (d < 0 || d >= base) break;
+        val = val * (uint64_t)base + (uint64_t)d; any = 1;
+    }
+    if (!any) { if (endp) wr64(endp, s); return 0; }
+    if (neg) val = (uint64_t)(-(int64_t)val);
+    if (!uns && !is64) val = (uint64_t)(int64_t)(int32_t)val;
+    if (endp) wr64(endp, s + i);
+    return (int64_t)val;
+}
+
+uint64_t ext_dispatch(uint64_t addr, uint64_t *r, uint64_t *vl, uint64_t *vh) {
+    for (int pi = 0; pi < g_pltCount; pi++) if (g_pltAddr[pi] == addr) { addr = g_pltTarget[pi]; break; }
+    if (addr < EXT_BASE) return 0;
+    uint64_t off = addr - EXT_BASE;
+    if (off & 7) return 0;
+    uint64_t idx = off >> 3;
+    if (idx >= (uint64_t)g_extCount) return 0;
+    const char *nm = g_extName[idx];
+    uint64_t a0 = r[0], a1 = r[1], a2 = r[2], a3 = r[3], a4 = r[4], a5 = r[5], a6 = r[6], a7 = r[7], a8 = r[8];
+    uint64_t ivl[8], ivh[8];
+    for (int i = 0; i < 8; i++) { ivl[i] = vl[i]; ivh[i] = vh[i]; }
+    for (int i = 0; i < 9; i++) r[i] = 0;
+    for (int i = 0; i < 4; i++) { vl[i] = 0; vh[i] = 0; }
+    (void)a3; (void)a4; (void)a5; (void)a6; (void)a7; (void)a8; (void)ivh;
+
+    /* ---- memoria / strings ---- */
+    if (!strcmp(nm, "memcpy") || !strcmp(nm, "__memcpy_chk")) { r[0] = emu_memcpy(a0, a1, a2); return r[0]; }
+    if (!strcmp(nm, "memmove") || !strcmp(nm, "__memmove_chk")) { r[0] = emu_memcpy(a0, a1, a2); return r[0]; }
+    if (!strcmp(nm, "memset") || !strcmp(nm, "__memset_chk")) { r[0] = emu_memset(a0, (int)(uint8_t)a1, a2); return r[0]; }
+    if (!strcmp(nm, "memcmp")) { r[0] = (uint64_t)(int64_t)(mem_ok(a0, a2) && mem_ok(a1, a2) && a2 ? memcmp(g_mem + a0, g_mem + a1, (size_t)a2) : 0); return r[0]; }
+    if (!strcmp(nm, "memchr")) {
+        uint8_t c = (uint8_t)a1;
+        for (uint64_t i = 0; i < a2; i++) if (c_get(a0, i) == c) { r[0] = a0 + i; return r[0]; }
+        return 0;
+    }
+    if (!strcmp(nm, "strlen") || !strcmp(nm, "__strlen_chk")) { r[0] = c_len(a0); return r[0]; }
+    if (!strcmp(nm, "strcmp")) { r[0] = (uint64_t)(int64_t)c_cmp(a0, a1); return r[0]; }
+    if (!strcmp(nm, "strncmp")) { r[0] = (uint64_t)(int64_t)c_ncmp(a0, a1, a2); return r[0]; }
+    if (!strcmp(nm, "strcasecmp")) {
+        for (uint64_t i = 0;; i++) {
+            int x = c_get(a0, i), y = c_get(a1, i);
+            if (x >= 'A' && x <= 'Z') x += 32; if (y >= 'A' && y <= 'Z') y += 32;
+            if (x != y) { r[0] = (uint64_t)(int64_t)(x - y); return r[0]; }
+            if (!x) return 0;
+        }
+    }
+    if (!strcmp(nm, "strcpy") || !strcmp(nm, "__strcpy_chk")) {
+        uint64_t n = c_len(a1) + 1; emu_memcpy(a0, a1, n); r[0] = a0; return a0;
+    }
+    if (!strcmp(nm, "strncpy") || !strcmp(nm, "__strncpy_chk") || !strcmp(nm, "__strncpy_chk2")) {
+        uint64_t n = c_len(a1); if (n >= a2) n = a2;
+        emu_memcpy(a0, a1, n);
+        if (n < a2) emu_memset(a0 + n, 0, a2 - n);
+        r[0] = a0; return a0;
+    }
+    if (!strcmp(nm, "strcat") || !strcmp(nm, "__strcat_chk")) {
+        uint64_t d = a0 + c_len(a0), s = a1, n = c_len(a1) + 1;
+        emu_memcpy(d, s, n); r[0] = a0; return a0;
+    }
+    if (!strcmp(nm, "strncat") || !strcmp(nm, "__strncat_chk")) {
+        uint64_t d = a0 + c_len(a0), n = c_len(a1); if (n > a2) n = a2;
+        emu_memcpy(d, a1, n); if (mem_ok(d + n, 1)) g_mem[d + n] = 0; r[0] = a0; return a0;
+    }
+    if (!strcmp(nm, "strchr") || !strcmp(nm, "__strchr_chk")) {
+        uint8_t c = (uint8_t)a1; uint64_t n = c_len(a0);
+        for (uint64_t i = 0; i <= n; i++) if (c_get(a0, i) == c) { r[0] = a0 + i; return r[0]; }
+        return 0;
+    }
+    if (!strcmp(nm, "strrchr") || !strcmp(nm, "__strrchr_chk")) {
+        uint8_t c = (uint8_t)a1; uint64_t n = c_len(a0);
+        for (uint64_t i = n + 1; i-- > 0;) if (c_get(a0, i) == c) { r[0] = a0 + i; return r[0]; }
+        return 0;
+    }
+    if (!strcmp(nm, "strstr")) {
+        uint64_t n = c_len(a1); if (!n) { r[0] = a0; return a0; }
+        uint64_t m = c_len(a0);
+        for (uint64_t i = 0; i + n <= m; i++) if (!c_ncmp(a0 + i, a1, n)) { r[0] = a0 + i; return r[0]; }
+        return 0;
+    }
+    if (!strcmp(nm, "strdup")) {
+        uint64_t n = c_len(a0) + 1; uint64_t p = emu_malloc(n);
+        if (p) emu_memcpy(p, a0, n);
+        r[0] = p; return p;
+    }
+    if (!strcmp(nm, "strtol") || !strcmp(nm, "atol")) { r[0] = (uint64_t)parse_int(a0, !strcmp(nm, "atol") ? 10 : (int)a2, !strcmp(nm, "atol") ? 0 : a1, 0, 1); return r[0]; }
+    if (!strcmp(nm, "strtoul") || !strcmp(nm, "strtoull")) { r[0] = (uint64_t)parse_int(a0, a2 ? (int)a2 : 0, a1, 1, 1); return r[0]; }
+    if (!strcmp(nm, "atoi")) { r[0] = (uint64_t)(int64_t)(int32_t)parse_int(a0, 10, 0, 0, 0); return r[0]; }
+    if (!strcmp(nm, "strerror")) { r[0] = 0; return 0; }
+    if (!strcmp(nm, "isspace")) { int c = (int)(uint8_t)a0; r[0] = (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'); return r[0]; }
+    if (!strcmp(nm, "iscntrl")) { int c = (int)(uint8_t)a0; r[0] = (c < 32 || c == 127); return r[0]; }
+    if (!strcmp(nm, "iswdigit")) { int c = (int)a0; r[0] = (c >= '0' && c <= '9'); return r[0]; }
+    if (!strcmp(nm, "iswalpha")) { int c = (int)a0; r[0] = ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')); return r[0]; }
+
+    /* ---- heap ---- */
+    if (!strcmp(nm, "malloc")) { r[0] = emu_malloc(a0); return r[0]; }
+    if (!strcmp(nm, "calloc")) { r[0] = emu_calloc(a0, a1); return r[0]; }
+    if (!strcmp(nm, "realloc")) { r[0] = emu_realloc(a0, a1); return r[0]; }
+    if (!strcmp(nm, "free")) return 0;
+    if (!strcmp(nm, "memalign")) { r[0] = emu_memalign(a0, a1); return r[0]; }
+    if (!strcmp(nm, "posix_memalign")) {
+        uint64_t p = emu_memalign(a1, a2); if (mem_ok(a0, 8)) { uint64_t z = p; memcpy(g_mem + a0, &z, 8); } r[0] = p ? 0 : 12; return r[0];
+    }
+
+    /* ---- stdio ---- */
+    if (!strcmp(nm, "fopen")) {
+        const char *path = mem_ok(a0, 1) ? (const char *)(g_mem + a0) : "";
+        const char *mode = mem_ok(a1, 1) ? (const char *)(g_mem + a1) : "rb";
+        r[0] = put_fp(fopen(path, mode)); return r[0];
+    }
+    if (!strcmp(nm, "fclose")) { FILE *f = get_fp(a0); r[0] = f ? (uint64_t)fclose(f) : 0; return r[0]; }
+    if (!strcmp(nm, "fread")) {
+        FILE *f = get_fp(a3); if (!f || !mem_ok(a0, a1 * a2)) return 0;
+        r[0] = (uint64_t)fread(g_mem + a0, (size_t)a1, (size_t)a2, f); return r[0];
+    }
+    if (!strcmp(nm, "fwrite")) {
+        FILE *f = get_fp(a3); if (!f) { r[0] = a2; return a2; }
+        if (!mem_ok(a0, a1 * a2)) return 0;
+        r[0] = (uint64_t)fwrite(g_mem + a0, (size_t)a1, (size_t)a2, f); return r[0];
+    }
+    if (!strcmp(nm, "fseek")) { FILE *f = get_fp(a0); r[0] = f ? (uint64_t)fseek(f, (long)(int64_t)a1, (int)a2) : 0; return r[0]; }
+    if (!strcmp(nm, "fseeko")) { FILE *f = get_fp(a0); r[0] = f ? (uint64_t)_fseeki64(f, (long long)(int64_t)a1, (int)a2) : 0; return r[0]; }
+    if (!strcmp(nm, "ftell")) { FILE *f = get_fp(a0); r[0] = f ? (uint64_t)(int64_t)ftell(f) : 0; return r[0]; }
+    if (!strcmp(nm, "ftello")) { FILE *f = get_fp(a0); r[0] = f ? (uint64_t)(int64_t)_ftelli64(f) : 0; return r[0]; }
+    if (!strcmp(nm, "fgets")) {
+        FILE *f = get_fp(a2); if (!f || !mem_ok(a0, a1)) return 0;
+        r[0] = fgets((char *)(g_mem + a0), (int)a1, f) ? a0 : 0; return r[0];
+    }
+    if (!strcmp(nm, "fputs")) { FILE *f = get_fp(a1); r[0] = f ? (uint64_t)fputs((const char *)(g_mem + a0), f) : 0; return r[0]; }
+    if (!strcmp(nm, "fputc")) { FILE *f = get_fp(a1); r[0] = f ? (uint64_t)fputc((int)a0, f) : 0; return r[0]; }
+    if (!strcmp(nm, "puts")) { r[0] = 0; return 0; }
+    if (!strcmp(nm, "fflush")) { FILE *f = a0 ? get_fp(a0) : NULL; r[0] = a0 ? (f ? (uint64_t)fflush(f) : 0) : 0; return r[0]; }
+    if (!strcmp(nm, "setvbuf")) { r[0] = 0; return 0; }
+    if (!strcmp(nm, "snprintf") || !strcmp(nm, "sprintf") || !strcmp(nm, "vsnprintf") || !strcmp(nm, "vsprintf") ||
+        !strcmp(nm, "__vsnprintf_chk") || !strcmp(nm, "__vsprintf_chk")) {
+        if (nm[0] == 'v' || nm[2] == 'v') { if (mem_ok(a0, 1)) g_mem[a0] = 0; }
+        else { if (a1 > 0 && mem_ok(a0, 1)) g_mem[a0] = 0; }
+        r[0] = 0; return 0;
+    }
+    if (!strcmp(nm, "printf") || !strcmp(nm, "__android_log_print") || !strcmp(nm, "__android_log_write")) { r[0] = 0; return 0; }
+
+    /* ---- errno / tiempo / azar / hilos ---- */
+    if (!strcmp(nm, "__errno")) { r[0] = g_errnoAddr; return r[0]; }
+    if (!strcmp(nm, "gettid") || !strcmp(nm, "getpid")) { r[0] = 1234; return r[0]; }
+    if (!strcmp(nm, "pthread_self")) { r[0] = 1; return r[0]; }
+    if (!strcmp(nm, "clock_gettime")) {
+        time_ctr += 1000000;
+        if (mem_ok(a1, 16)) { wr64(a1, time_ctr / 1000000000ULL); wr64(a1 + 8, time_ctr % 1000000000ULL); }
+        r[0] = 0; return 0;
+    }
+    if (!strcmp(nm, "sleep")) return 0;
+    if (!strcmp(nm, "srand")) { rng_state = a0; return 0; }
+    if (!strcmp(nm, "rand")) { rng_state = rng_state * 1103515245ULL + 12345ULL; r[0] = (rng_state >> 16) & 0x7fff; return r[0]; }
+    if (!strcmp(nm, "getentropy")) { if (a1 <= 256 && mem_ok(a0, a1)) memset(g_mem + a0, 0, (size_t)a1); r[0] = 0; return 0; }
+    if (!strcmp(nm, "pthread_mutex_init") || !strcmp(nm, "pthread_mutex_lock") || !strcmp(nm, "pthread_mutex_unlock") ||
+        !strcmp(nm, "pthread_mutex_trylock") || !strcmp(nm, "pthread_mutex_destroy") ||
+        !strcmp(nm, "pthread_mutexattr_init") || !strcmp(nm, "pthread_mutexattr_settype") || !strcmp(nm, "pthread_mutexattr_destroy") ||
+        !strcmp(nm, "pthread_rwlock_init") || !strcmp(nm, "pthread_rwlock_rdlock") || !strcmp(nm, "pthread_rwlock_wrlock") ||
+        !strcmp(nm, "pthread_rwlock_unlock") || !strcmp(nm, "pthread_rwlock_destroy") ||
+        !strcmp(nm, "pthread_cond_init") || !strcmp(nm, "pthread_cond_destroy") || !strcmp(nm, "pthread_cond_broadcast") ||
+        !strcmp(nm, "pthread_cond_wait") || !strcmp(nm, "pthread_cond_signal") ||
+        !strcmp(nm, "pthread_attr_init") || !strcmp(nm, "pthread_attr_setdetachstate") || !strcmp(nm, "pthread_setname_np") ||
+        !strcmp(nm, "pthread_getspecific") || !strcmp(nm, "pthread_setspecific") || !strcmp(nm, "pthread_key_delete") ||
+        !strcmp(nm, "pthread_once")) { r[0] = 0; return 0; }
+    if (!strcmp(nm, "pthread_key_create")) { if (mem_ok(a0, 4)) { uint32_t z = 0; memcpy(g_mem + a0, &z, 4); } r[0] = 0; return 0; }
+    if (!strcmp(nm, "pthread_create")) { r[0] = 1; return 1; }
+    if (!strcmp(nm, "longjmp")) { r[0] = a1; return a1; }
+    if (!strcmp(nm, "setjmp")) { r[0] = 0; return 0; }
+
+    /* ---- C++ runtime / libc++ ---- */
+    if (!strcmp(nm, "__cxa_pure_virtual")) { r[0] = 0; return 0; }
+    if (!strcmp(nm, "__cxa_guard_acquire")) {
+        if (!mem_ok(a0, 1)) return 0;
+        if (g_mem[a0]) return 0;
+        g_mem[a0] = 1; r[0] = 1; return 1;
+    }
+    if (!strcmp(nm, "__cxa_guard_release")) return 0;
+    if (!strcmp(nm, "__cxa_guard_abort")) { if (mem_ok(a0, 1)) g_mem[a0] = 0; return 0; }
+    if (!strcmp(nm, "__cxa_atexit") || !strcmp(nm, "__cxa_finalize") || !strcmp(nm, "__register_atfork") ||
+        !strcmp(nm, "__gxx_personality_v0") || !strcmp(nm, "__dynamic_cast") || !strcmp(nm, "__cxa_bad_typeid") ||
+        !strcmp(nm, "_ZSt9terminatev") || !strcmp(nm, "_ZSt18uncaught_exceptionv") || !strcmp(nm, "__stack_chk_fail")) { r[0] = 0; return 0; }
+    if (!strcmp(nm, "__cxa_begin_catch")) { r[0] = a0; return a0; }
+    if (!strcmp(nm, "__system_property_get")) { if (mem_ok(a1, 1)) g_mem[a1] = 0; r[0] = 0; return 0; }
+    if (!strcmp(nm, "_ZNSt6__ndk112__next_primeEm")) {
+        uint64_t n = a0 < 2 ? 2 : a0;
+        if ((n & 1) == 0 && n > 2) n++;
+        for (;;) {
+            int prime = 1;
+            if (n == 2) prime = 1;
+            else for (uint64_t d = 3; d * d <= n; d += 2) if (n % d == 0) { prime = 0; break; }
+            if (prime) { r[0] = n; return n; }
+            n += 2;
+        }
+    }
+    if (!strcmp(nm, "_ZNSt6__ndk16chrono12steady_clock3nowEv") || !strcmp(nm, "_ZNSt6__ndk16chrono12system_clock3nowEv")) {
+        time_ctr += 1000000; r[0] = time_ctr; return r[0];
+    }
+    if (!strcmp(nm, "_ZNSt6__ndk119__shared_weak_count12__add_sharedEv") || !strcmp(nm, "_ZNSt6__ndk119__shared_weak_count16__release_sharedEv") ||
+        !strcmp(nm, "_ZNSt6__ndk119__shared_weak_count10__add_weakEv") || !strcmp(nm, "_ZNSt6__ndk119__shared_weak_count14__release_weakEv") ||
+        !strcmp(nm, "_ZNSt6__ndk119__shared_weak_count4lockEv") || !strcmp(nm, "_ZNKSt6__ndk119__shared_weak_count13__get_deleterERKSt9type_info") ||
+        !strcmp(nm, "_ZNSt6__ndk119__shared_weak_countD2Ev") ||
+        !strcmp(nm, "_ZNSt6__ndk15mutex4lockEv") || !strcmp(nm, "_ZNSt6__ndk15mutex6unlockEv") || !strcmp(nm, "_ZNSt6__ndk15mutex8try_lockEv") ||
+        !strcmp(nm, "_ZNSt6__ndk15mutexD1Ev") || !strcmp(nm, "_ZNSt6__ndk115recursive_mutexC1Ev") ||
+        !strcmp(nm, "_ZNSt6__ndk115recursive_mutex4lockEv") || !strcmp(nm, "_ZNSt6__ndk115recursive_mutex6unlockEv") ||
+        !strcmp(nm, "_ZNSt6__ndk118condition_variableC1Ev") || !strcmp(nm, "_ZNSt6__ndk118condition_variableD1Ev") ||
+        !strcmp(nm, "_ZNSt6__ndk118condition_variableD2Ev") || !strcmp(nm, "_ZNSt6__ndk118condition_variable4waitERNS_11unique_lockINS_5mutexEEE") ||
+        !strcmp(nm, "_ZNSt6__ndk118condition_variable10notify_oneEv") || !strcmp(nm, "_ZNSt6__ndk118condition_variable10notify_allEv") ||
+        !strcmp(nm, "_ZNSt6__ndk118condition_variable15__do_timed_waitERNS_11unique_lockINS_5mutexEEENS_6chrono10time_pointINS5_12system_clockENS5_8durationIxNS_5ratioILl1ELl1000000000EEEEEEE") ||
+        !strcmp(nm, "_ZNSt6__ndk16thread4joinEv") || !strcmp(nm, "_ZNSt6__ndk16thread6detachEv") || !strcmp(nm, "_ZNSt6__ndk16threadD1Ev") ||
+        !strcmp(nm, "_ZNSt6__ndk111this_thread9sleep_forERKNS_6chrono8durationIxNS_5ratioILl1ELl1000000000EEEEE") ||
+        !strcmp(nm, "_ZNSt6__ndk115__thread_structC1Ev") || !strcmp(nm, "_ZNSt6__ndk115__thread_structD1Ev") ||
+        !strcmp(nm, "_ZNSt6__ndk119__thread_local_dataEv") || !strcmp(nm, "_ZNSt6__ndk120__throw_system_errorEiPKc") ||
+        !strcmp(nm, "_ZNSt6__ndk16localeC1Ev") || !strcmp(nm, "_ZNSt6__ndk16localeC1ERKS0_") || !strcmp(nm, "_ZNSt6__ndk16localeD1Ev") ||
+        !strcmp(nm, "_ZNKSt6__ndk16locale9use_facetERNS0_2idE") || !strcmp(nm, "_ZNKSt6__ndk16locale9has_facetERNS0_2idE") ||
+        !strcmp(nm, "_ZNSt6__ndk18ios_base4initEPv") || !strcmp(nm, "_ZNSt6__ndk18ios_base5clearEj") ||
+        !strcmp(nm, "_ZNKSt6__ndk18ios_base6getlocEv") || !strcmp(nm, "_ZNSt6__ndk18ios_baseD2Ev") ||
+        !strcmp(nm, "_ZNSt11logic_errorC2EPKc") || !strcmp(nm, "_ZNKSt11logic_error4whatEv") ||
+        !strcmp(nm, "_ZNSt6__ndk16chrono12system_clock9to_time_tERKNS0_10time_pointIS1_NS0_8durationIxNS_5ratioILl1ELl1000000EEEEEEE")) { r[0] = 0; return 0; }
+
+    /* ---- math (args FP en v0..v7, retorno en v0) ---- */
+#define MF1(name, fn) if (!strcmp(nm, name)) { vl[0] = f2b(fn(b2f(ivl[0]))); return 0; }
+#define MF2(name, fn) if (!strcmp(nm, name)) { vl[0] = f2b(fn(b2f(ivl[0]), b2f(ivl[1]))); return 0; }
+#define MD1(name, fn) if (!strcmp(nm, name)) { vl[0] = d2b(fn(b2d(ivl[0]))); return 0; }
+#define MD2(name, fn) if (!strcmp(nm, name)) { vl[0] = d2b(fn(b2d(ivl[0]), b2d(ivl[1]))); return 0; }
+    MF1("sinf", sinf) MF1("cosf", cosf) MF1("tanf", tanf) MF1("asinf", asinf) MF1("acosf", acosf) MF1("atanf", atanf)
+    MF1("sinhf", sinhf) MF1("logf", logf) MF1("log10f", log10f) MF1("expf", expf) MF1("exp2f", exp2f)
+    MF1("cbrtf", cbrtf) MF1("sqrtf", sqrtf)
+    MF2("powf", powf) MF2("fmodf", fmodf) MF2("atan2f", atan2f)
+    MD1("sin", sin) MD1("cos", cos) MD1("tan", tan) MD1("asin", asin) MD1("acos", acos) MD1("atan", atan)
+    MD1("sinh", sinh) MD1("log", log) MD1("log10", log10) MD1("exp", exp) MD1("exp2", exp2) MD1("cbrt", cbrt) MD1("sqrt", sqrt)
+    MD2("pow", pow) MD2("fmod", fmod) MD2("atan2", atan2)
+    if (!strcmp(nm, "ldexpf")) { vl[0] = f2b(ldexpf(b2f(ivl[0]), (int)a0)); return 0; }
+    if (!strcmp(nm, "ldexp")) { vl[0] = d2b(ldexp(b2d(ivl[0]), (int)a0)); return 0; }
+    if (!strcmp(nm, "sincosf")) { float s = sinf(b2f(ivl[0])), c = cosf(b2f(ivl[0])); wr32(a0, (uint32_t)f2b(s)); wr32(a1, (uint32_t)f2b(c)); return 0; }
+    if (!strcmp(nm, "sincos")) { double s = sin(b2d(ivl[0])), c = cos(b2d(ivl[0])); wr64(a0, d2b(s)); wr64(a1, d2b(c)); return 0; }
+    if (!strcmp(nm, "__isnanf") || !strcmp(nm, "isnanf")) { r[0] = isnan(b2f(ivl[0])) ? 1 : 0; return r[0]; }
+    if (!strcmp(nm, "isnan")) { r[0] = isnan(b2d(ivl[0])) ? 1 : 0; return r[0]; }
+#undef MF1
+#undef MF2
+#undef MD1
+#undef MD2
+
+    /* ---- plataforma: no-op seguro por defecto ---- */
+    return 0;
+}

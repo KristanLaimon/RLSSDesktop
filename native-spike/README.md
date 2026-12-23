@@ -1,0 +1,82 @@
+# Native x86_64 port spike (Season 2 Port)
+
+Research spike for a native x86_64 port of Rocket League Sideswipe (`libUE4.so`, ARM64 Android ELF). It translates AArch64 functions to C, validates them against an independent interpreter, and executes the generated C against the real ELF image loaded into flat memory.
+
+This is **not** a playable build yet. It is step 2 of the port: ELF loader, real memory, stack, ABI, PLT/import stubs and a scalable dispatcher.
+
+## Status
+
+| Area | State |
+|---|---|
+| ARM64 -> C translation (`ArmScan6.cs`) | **100%** coverage: 358,580/358,580 FDE functions accepted (33,720/33,720 `.dynsym`), 0 unsupported, 0 read-before-def |
+| ELF loader + relocations (`rt_mem.c`) | **100%**: flat image at base 0, 810,244 `RELATIVE`, 10,214 external slots, 687 distinct imports; FNV image hash verified in C and C# (`LoaderRef.cs`) |
+| Real memory + stack (`g_sp`) + SP/x31 writeback | Done and validated |
+| ABI | `x0..x7`, `v0..v3` returns; `x0..x8`, `v0..v7` args; stack writeback; callee-saved preserved by C locals |
+| TLS | `TPIDR_EL0` reads through `g_tp` (inside `g_mem` TLS block) |
+| PLT resolution | 660/660 `.plt` entries mapped to synthetic import addresses |
+| Import stubs (`rt_stubs.c`) | Real semantics for ~60 libc/memory/heap/stdio/math/C++ runtime imports; safe no-op for GLES/EGL/EOS/Android/OpenSL/etc. |
+| Dispatcher | Sorted address table + binary search (`arm_lookup`) instead of a giant `switch` |
+| Pending | Batch emission of all functions, full libc++/platform stubs, threads, JNI/EGL/GLES/EOS/audio, real game loop |
+
+## Memory layout (`g_mem`)
+
+```
+0x00000000 .. 0x07e00d98   ELF image (base 0, vaddrs are direct offsets)
+0x07e01000 .. 0x07e20000   TLS block (g_tp points to its center, +0x10000)
+0x07e20000 .. 0x07e21000   errno scratch
+0x07e21000 .. 0x08e21000   emulated heap (16 MiB bump allocator)
+0x08e21000 .. 0x09221000   stack (4 MiB, g_sp starts at top, 16-byte aligned)
+```
+
+Synthetic import addresses are `0x100000000 + index * 8` (687 distinct names in `g_extName[]`).
+
+## Files
+
+- `ArmScan6.cs`: decoder, interpreter (`Interp`), liveness/acceptance analysis, C emitter (normal validation mode + `REAL=1` runtime mode). Environment switches: `FDE=1`, `REAL=1`, `ADDRF=addr1,addr2`, `OPS=...`, `MINBYTES=...`, `LEAF=1`, `TRACE_F=idx`.
+- `rt_mem.c`: ELF loader, relocation application, memory/TLS/heap/stack layout, `.plt` table (`g_pltAddr`/`g_pltTarget`). `-DRT_MAIN` prints image stats + FNV hash.
+- `rt_stubs.c`: `ext_dispatch(addr, r[9], vl[8], vh[8])` import dispatcher with emulated libc/alloc/stdio/math/C++ runtime and safe fallbacks.
+- `rt_loader.c`: standalone early loader reference.
+- `LoaderRef.cs`: independent C# loader/hash reference.
+- `RelaDump.cs`, `RelaSyms.cs`, `FdeDump.cs`: ELF relocation/FDE inspection tools.
+- `ScanCalls.cs`, `FindCallers.cs`, `FindX1.cs`, `FindChain.cs`, `ElfSec.cs`, `impdump.c`, `pltdump.c`, `findobj.c`: small analysis helpers used during validation.
+- `results/`: coverage logs for the 100% translation pass.
+
+## Build and validation
+
+```powershell
+$d = ".\native-spike"
+# translator
+C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /optimize+ /out:$d\ArmScan6.exe $d\ArmScan6.cs
+
+# normal validation mode (10 dynsym functions, interpreter vs generated C)
+$so = "<path>\libUE4.so"
+$d\ArmScan6.exe $so $d\out.c 10
+zig cc -target x86_64-windows-gnu -O0 -w $d\out.c -o $d\out.exe
+$d\out.exe   # ArmScan6: N funciones traducidas | OK=... FAIL=0
+
+# REAL mode: emit selected functions and run against the loaded image
+$env:FDE="1"; $env:REAL="1"; $env:ADDRF="3a6cd54,4ea091c"
+$d\ArmScan6.exe $so $d\real.c 10
+Remove-Item Env:REAL,Env:ADDRF,Env:FDE
+zig cc -target x86_64-windows-gnu -O0 -w $d\real.c $d\rt_mem.c $d\rt_stubs.c -o $d\real.exe
+$d\real.exe $so 3a6cd54 0 0 0 0 0 0 0 0 7e22000
+```
+
+`zig` is the portable Zig toolchain (`zig-x86_64-windows-0.17.1\zig.exe` used during development).
+
+## Verified checkpoints
+
+- Translation: 250 normal functions OK=898 FAIL=0; 1,000 FDE functions OK=3,612 FAIL=0; 10-function regression OK=32 FAIL=0.
+- Loader hash: `memSize=0x7e00d98 relative=810244 extRel=10214 extDistinct=687 fnv=0x740965f7b1f69c7b` in C and C#.
+- Stack + call: `0x2d9a388` (`stp/ldp [sp]!` + `bl`) returns with restored `g_sp`.
+- ABI: `0x4ea091c` (`ldp x0,x1,[x8]; ret`) returns `x0=0x6d1123e9d105c3ff`, `x1=0xa9135ff8f90093fc`; caller `0x4f3c0b4` stores both returned qwords on its stack.
+- TLS: emitted code uses `xN = g_tp` for `mrs xN, TPIDR_EL0`.
+- End-to-end PLT/stub: translated `0x3a6cd54` calls `malloc(16416)` and `memset` through `.plt`, returns `0x7e22000` from the emulated heap, buffer zeroed, SP restored.
+- Stubs: `memset(0x7a30000,0x5a,32)` -> `0x5a5a5a5a5a5a5a5a`; `sincosf(0.0, ...)` writes `cos = 0x3f800000` (`1.0f`).
+
+## Known limitations
+
+- Generated C from all 358k functions in one file is impractical on a weak PC; batch emission is the next step.
+- Many libc++/platform imports are no-ops for now (GLES/EGL/OpenSLES/EOS/Android/stdio formatting with varargs).
+- Single-threaded emulation; `pthread_create` returns an error.
+- This spike does not build the game; it is the foundation for the native runtime.

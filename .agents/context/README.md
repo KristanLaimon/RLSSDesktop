@@ -1,7 +1,4 @@
 # RL Sideswipe on Windows
-
-From the project root run `./Run-Sideswipe.ps1`. The local build reaches the Spanish (Mexico) menu and shows the FPS counter in the top-left corner. `./Run-Sideswipe.ps1 -HideFps` hides the counter.
-
 ## Documentation
 
 - [Performance on Windows](rendimiento-windows.md)

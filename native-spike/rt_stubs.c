@@ -209,6 +209,31 @@ static void jarr_out(JArr *ja, uint64_t start, uint64_t len, uint64_t dst) {
 typedef struct { uint64_t clazz, namep, sigp, fnp; } JNat;
 static JNat jnat[2048];
 static int jnat_n;
+typedef struct { uint64_t h, val; char kind; } JFld;
+static JFld jfld[2048];
+static int jfld_n;
+static uint64_t jfld_add(uint64_t h, char kind) {
+    if (jfld_n < 2048) { jfld[jfld_n].h = h; jfld[jfld_n].val = 0; jfld[jfld_n].kind = kind; jfld_n++; }
+    return h;
+}
+static JFld *jfld_find(uint64_t h) {
+    for (int i = 0; i < jfld_n; i++) if (jfld[i].h == h) return &jfld[i];
+    return NULL;
+}
+typedef struct { uint64_t h, namep, sigp; } JMeth;
+static JMeth jmeth[2048];
+static int jmeth_n;
+static uint64_t jmeth_add(uint64_t h, uint64_t namep, uint64_t sigp) {
+    if (jmeth_n < 2048) { jmeth[jmeth_n].h = h; jmeth[jmeth_n].namep = namep; jmeth[jmeth_n].sigp = sigp; jmeth_n++; }
+    return h;
+}
+int rt_jni_field_count(void) { return jfld_n; }
+uint64_t rt_jni_field_value(int i) { return (i >= 0 && i < jfld_n) ? jfld[i].val : 0; }
+int rt_jni_method_count(void) { return jmeth_n; }
+uint64_t rt_jni_method_field(int i, int which) {
+    if (i < 0 || i >= jmeth_n) return 0;
+    return which == 0 ? jmeth[i].h : (which == 1 ? jmeth[i].namep : jmeth[i].sigp);
+}
 int rt_jni_native_count(void) { return jnat_n; }
 uint64_t rt_jni_native_field(int i, int which) {
     if (i < 0 || i >= jnat_n) return 0;
@@ -265,7 +290,24 @@ static uint64_t jni_host_dispatch(uint64_t off, uint64_t *r, uint64_t *vl, uint6
             case 27: case 28: case 29: case 30: r[0] = jni_handle(); return r[0]; /* Alloc/NewObject */
             case 31: r[0] = jni_handle(); return r[0];              /* GetObjectClass */
             case 32: r[0] = 1; return 1;                            /* IsInstanceOf */
-            case 33: case 94: case 113: case 144: r[0] = jni_handle(); return r[0]; /* Get*ID */
+            case 33: case 113:                                       /* Get(Static)MethodID: guardar nombre/firma */
+                { uint64_t mh = jni_handle(); jmeth_add(mh, a2, a3); r[0] = mh; return mh; }
+            case 94: case 144:                                       /* Get(Static)FieldID: tipo segun firma */
+                { uint64_t fh = jni_handle(); jfld_add(fh, (char)c_get(a3, 0)); r[0] = fh; return fh; }
+            case 95: case 145: { JFld *f = jfld_find(a2); r[0] = f ? f->val : 0; return r[0]; }                    /* GetObjectField */
+            case 96: case 146: { JFld *f = jfld_find(a2); r[0] = f ? (f->val ? 1 : 0) : 0; return r[0]; }          /* GetBooleanField */
+            case 97: case 147: { JFld *f = jfld_find(a2); r[0] = f ? (uint64_t)(int64_t)(int8_t)f->val : 0; return r[0]; }  /* GetByteField */
+            case 98: case 148: { JFld *f = jfld_find(a2); r[0] = f ? (uint64_t)(uint16_t)f->val : 0; return r[0]; } /* GetCharField */
+            case 99: case 149: { JFld *f = jfld_find(a2); r[0] = f ? (uint64_t)(int64_t)(int16_t)f->val : 0; return r[0]; } /* GetShortField */
+            case 100: case 150: { JFld *f = jfld_find(a2); r[0] = f ? (uint64_t)(int64_t)(int32_t)f->val : 0; return r[0]; } /* GetIntField */
+            case 101: case 151: { JFld *f = jfld_find(a2); r[0] = f ? f->val : 0; return r[0]; }                    /* GetLongField */
+            case 102: case 152:                                    /* GetFloatField -> s0 (v0 low 32) */
+                { JFld *f = jfld_find(a2); uint32_t bits = f ? (uint32_t)f->val : 0; float fv; memcpy(&fv, &bits, 4); vl[0] = f2b(fv); return 0; }
+            case 103: case 153:                                    /* GetDoubleField -> d0 (v0 64) */
+                { JFld *f = jfld_find(a2); uint64_t bits = f ? f->val : 0; double dv; memcpy(&dv, &bits, 8); vl[0] = d2b(dv); return 0; }
+            case 104: case 105: case 106: case 107: case 108: case 109: case 110: case 111: case 112:
+            case 154: case 155: case 156: case 157: case 158: case 159: case 160: case 161: case 162:
+                { JFld *f = jfld_find(a2); if (f) f->val = a3; return 0; } /* Set*Field */
             case 163:                                               /* NewString(env, jchar* chars, jsize len) */
                 {
                     uint64_t len = a2, p = emu_malloc(len + 1);

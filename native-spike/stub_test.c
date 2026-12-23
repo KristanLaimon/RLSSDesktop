@@ -11,6 +11,10 @@ extern uint64_t rt_invoke(uint64_t addr, uint64_t a0, uint64_t a1, uint64_t a2, 
 extern uint64_t rt_jni_vm(void);
 extern int rt_jni_native_count(void);
 extern uint64_t rt_jni_native_field(int i, int which);
+extern int rt_jni_field_count(void);
+extern uint64_t rt_jni_field_value(int i);
+extern int rt_jni_method_count(void);
+extern uint64_t rt_jni_method_field(int i, int which);
 
 static void putstr(uint64_t a, const char *s) { memcpy(g_mem + a, s, strlen(s) + 1); }
 
@@ -99,5 +103,42 @@ int main(int argc, char **argv) {
     printf("jni_nat: count=%d m0=%s fn0=0x%llx m1=%s fn1=0x%llx\n", nc,
         (char *)(g_mem + rt_jni_native_field(nc - 2, 1)), (unsigned long long)rt_jni_native_field(nc - 2, 3),
         (char *)(g_mem + rt_jni_native_field(nc - 1, 1)), (unsigned long long)rt_jni_native_field(nc - 1, 3));
+
+    /* campos JNI: instancia int, estatico int, float en v0; metadatos de metodo */
+    putstr(JS + 0x80, "I");
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x555; r[2] = JN; r[3] = JS + 0x80;
+    ext_dispatch(HOSTENV + 94 * 8, r, vl, vh);
+    uint64_t fid = r[0];
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x777; r[2] = fid; r[3] = 0x12345678;
+    ext_dispatch(HOSTENV + 109 * 8, r, vl, vh); /* SetIntField */
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x777; r[2] = fid;
+    ext_dispatch(HOSTENV + 100 * 8, r, vl, vh); /* GetIntField */
+    int gi = (int)(int64_t)r[0];
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x555; r[2] = JN + 0x40; r[3] = JS + 0x80;
+    ext_dispatch(HOSTENV + 144 * 8, r, vl, vh); /* GetStaticFieldID */
+    uint64_t sfid = r[0];
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x555; r[2] = sfid; r[3] = 42;
+    ext_dispatch(HOSTENV + 159 * 8, r, vl, vh); /* SetStaticIntField */
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x555; r[2] = sfid;
+    ext_dispatch(HOSTENV + 150 * 8, r, vl, vh); /* GetStaticIntField */
+    int sgi = (int)(int64_t)r[0];
+    putstr(JS + 0x90, "F");
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x555; r[2] = JN + 0x60; r[3] = JS + 0x90;
+    ext_dispatch(HOSTENV + 94 * 8, r, vl, vh);
+    uint64_t ffid = r[0];
+    memset(r, 0, sizeof(r)); vl[0] = 0; vh[0] = 0;
+    r[0] = env; r[1] = 0x777; r[2] = ffid; r[3] = 0x3fc00000; /* 1.5f bits */
+    ext_dispatch(HOSTENV + 111 * 8, r, vl, vh); /* SetFloatField */
+    memset(r, 0, sizeof(r)); vl[0] = 0; vh[0] = 0;
+    r[0] = env; r[1] = 0x777; r[2] = ffid;
+    ext_dispatch(HOSTENV + 102 * 8, r, vl, vh); /* GetFloatField */
+    printf("jni_fld: count=%d int=%x static=%d fbits=%llx\n", rt_jni_field_count(), gi, sgi, (unsigned long long)vl[0]);
+    putstr(JN + 0x80, "someMethod"); putstr(JS + 0xa0, "(II)I");
+    memset(r, 0, sizeof(r)); r[0] = env; r[1] = 0x555; r[2] = JN + 0x80; r[3] = JS + 0xa0;
+    ext_dispatch(HOSTENV + 33 * 8, r, vl, vh); /* GetMethodID */
+    uint64_t mh = r[0]; int mc = rt_jni_method_count();
+    printf("jni_mth: count=%d h=0x%llx name=%s sig=%s\n", mc, (unsigned long long)rt_jni_method_field(mc - 1, 0),
+        (char *)(g_mem + rt_jni_method_field(mc - 1, 1)), (char *)(g_mem + rt_jni_method_field(mc - 1, 2)));
+    (void)mh;
     return 0;
 }

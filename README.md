@@ -27,7 +27,7 @@
 
 > Disclaimer 2: This proyect doesn't host ANY of the original game code/assets. You need to provide a legitimate .APK extracted from your original installation.
 
-RLSS-Desktop is a translator with an embbeded runtime that allows you to run the game directly in your PC a better alternative to android-emulators. Run natively the game in your PC!
+RLSS-Desktop is a translator with an embbeded runtime that allows you to run the game directly in your PC. A better alternative to android-emulators. 
 
 <div align="center">
   <img width="631" alt="divider" src="https://github.com/user-attachments/assets/137c9da4-57e9-4cc2-bf90-4508a22ca6c4" />
@@ -86,7 +86,7 @@ RLSS-Desktop is a translator with an embbeded runtime that allows you to run the
   <img width="812" alt="Keyboard mappings" src="https://github.com/user-attachments/assets/5f408c08-3e23-44c8-b9bf-8945abc01db3" />
 </div>
 
-What bout hybrid users? I thought of them. You can use controller and keyboard (configurable as well) at the same time. All native input, not "on-top" mapping. Or play only with keyboard.
+What about hybrid users? You can use controller and keyboard (configurable as well) at the same time. All native input, not "on-top" mapping. Or play only with keyboard.
 
 <br>
 
@@ -111,7 +111,7 @@ What bout hybrid users? I thought of them. You can use controller and keyboard (
 1. Go to latest releases and download the latest build.
 2. Run the build and select your .APK game  
    (Optional): Configure your controller & graphic settings
-3. Play!
+3. Play
 
 You can watch this tutorial:
 
@@ -133,7 +133,7 @@ If you received the file through a messaging platform (Messages, Discord, etc.),
 
 ## Contributing
 
-Feel free to open a PR!. I'm not an expert in low-level, so probably you could find optimizations, good features and more beyond my perspective. Feel free to contribute, I'll review it eventually. 
+If you find optimizations, better features opportunities beyond my perspective with this project. Feel free to contribute with PR's, I'll review them eventually. 
 
 ## Building
 
@@ -148,7 +148,7 @@ See [CONTRIBUTION.md](CONTRIBUTION.md) for setup and run `./build.ps1` from Powe
 
 ## Why?
 
-I'm a day 1 loyal RLSS player which happens that I'm also a developer.
+I'm a day 1 RLSS player which happens that I'm also a developer.
 
 - This game is dying slowly in popularity and playerbase.
 - Hasn't recieved updates for the past 3 years besides basic cosmetics at the end of each season.
@@ -156,28 +156,6 @@ I'm a day 1 loyal RLSS player which happens that I'm also a developer.
 - There are bugs and essential features that should be in base game that for some reason or another aren't.
 
 This project is a (fan) love letter to the game and a gift to RLSS community. I hope players could enjoy this game better this way, or make Psionyx react in some way, if the latter never happens....
-
-### The near future
-
-As long as Epic Games keeps alive the official servers, the only non-disruptive mods planned to add are:
-
-- Replay (Save matches)
-- Client-Side Only Mods  in Lua (Without altering hit-box, cosmetics related)
-- Tournaments  (Though launcher and automatic connection in-game across privates matches, leaderboards (In launcher))
-- Create tournaments and join through launcher!
-- Offline Training mode (Non authenticated) so you can train with specific maps or bots with imported, exported training maps (I'd need to create another GUI app to help creating them) like a RLSS-Desktop-Studio (roblox dev tools inspired?)
-
-### The future
-
-In case this game finally dies or servers are shut down, the following features will be added:
-
-#### Custom Servers Support
-
-- Modding (Cars, hit-boxes, maps, game-modes)
-- Competitive/Ranked Servers (Vanilla): So each clan could have it's  own rankeds! and, in case for new global servers. You'll be able to contact me through krislimondev@gmail.com to help with the global servers, so all players could still be able to play
-- Modded Servers: With custom mods, goofy, just for fun and play around or anything.
-
-Why not adding them now? Because, this project neither aims to damage EpicGames/Psionyx work by players stop playing in their servers (and their metrics) nor affect vanilla gameplay, I do not endorse it. This project tries to revive it, not kill it even further.
 
 ## Special Thanks & Credits
 

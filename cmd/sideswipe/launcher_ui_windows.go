@@ -28,10 +28,12 @@ var launcherVersion = "dev"
 const aboutWarningColor fyne.ThemeColorName = "aboutWarning"
 
 var (
-	menuBlue   = color.NRGBA{R: 42, G: 53, B: 88, A: 255}
-	panelBlack = color.NRGBA{R: 10, G: 10, B: 10, A: 255}
-	linkBlue   = color.NRGBA{R: 26, G: 168, B: 255, A: 255}
-	rajdhani   = launcherAsset("Rajdhani-Bold.ttf")
+	menuBlue    = color.NRGBA{R: 42, G: 53, B: 88, A: 255}
+	panelBlack  = color.NRGBA{R: 10, G: 10, B: 10, A: 255}
+	linkBlue    = color.NRGBA{R: 26, G: 168, B: 255, A: 255}
+	creditsBlue = color.NRGBA{R: 0, G: 109, B: 239, A: 237}
+	creditsGold = color.NRGBA{R: 212, G: 181, B: 0, A: 237}
+	rajdhani    = launcherAsset("Rajdhani-Bold.ttf")
 )
 
 type launcherTheme struct{ fyne.Theme }
@@ -149,7 +151,7 @@ func loadingScreen() (*fyne.Container, *fyne.Animation) {
 	return scene, animation
 }
 
-func mainMenu(setup, options, play, about fyne.CanvasObject) fyne.CanvasObject {
+func mainMenu(setup, options, play, credits, about fyne.CanvasObject) fyne.CanvasObject {
 	background := launcherImage("arena.png")
 	background.FillMode = canvas.ImageFillStretch
 	version := launcherParagraph(launcherVersion)
@@ -159,8 +161,9 @@ func mainMenu(setup, options, play, about fyne.CanvasObject) fyne.CanvasObject {
 		launcherPlacement{launcherImage("desktop-logo.png"), .023, .075, .382, .326},
 		launcherPlacement{setup, .45, .035, .53, .15},
 		launcherPlacement{container.NewVScroll(options), .45, .19, .53, .61},
-		launcherPlacement{launcherTextSize(play, 23), .438, .814, .137, .072},
-		launcherPlacement{about, .882, .83, .098, .064},
+		launcherPlacement{launcherTextSize(play, 23), .438, .893, .137, .072},
+		launcherPlacement{credits, .77, .901, .098, .064},
+		launcherPlacement{about, .882, .901, .098, .064},
 		launcherPlacement{version, .018, .91, .40, .085},
 	)
 }
@@ -261,6 +264,52 @@ func showAbout(window fyne.Window, language launcherLanguage) {
 		Theme: fyne.CurrentApp().Settings().Theme(), textSize: 15.5, innerPadding: 2,
 	})
 	modal = widget.NewModalPopUp(container.NewPadded(container.NewBorder(heading, footer, nil, nil, compactBody)), window.Canvas())
+	size := window.Canvas().Size()
+	modal.Resize(fyne.NewSize(.85*size.Width, .93*size.Height))
+	modal.Show()
+}
+
+func showCredits(window fyne.Window, language launcherLanguage) {
+	text := language.text
+	var modal *widget.PopUp
+	closeButton := widget.NewButton(text("Close", "Cerrar"), func() { modal.Hide() })
+	closeAction := container.NewGridWrap(fyne.NewSize(132, 43), launcherTextSize(closeButton, 24))
+	heading := container.New(layout.NewCustomPaddedLayout(8, 0, 24, 14),
+		container.NewBorder(nil, nil, nil, closeAction, launcherHeading(text("Credits", "Créditos"), 27)))
+
+	logo := container.NewCenter(container.NewGridWrap(fyne.NewSize(238, 127), launcherImage("desktop-logo.png")))
+	thanks := container.NewCenter(launcherHeading(text(
+		"Thanks to all the following people for helping me in the creation of this port:",
+		"Gracias a todas las siguientes personas por ayudarme en la creación de este port:"), 16))
+	creditName := func(value string, fill color.Color) fyne.CanvasObject {
+		name := canvas.NewText(value, fill)
+		name.TextStyle.Bold = true
+		name.TextSize = 24
+		return container.New(layout.NewCustomPaddedLayout(8, 0, 0, 0), name)
+	}
+	betaTesters := container.NewVBox(
+		launcherHeading(text("(Beta Testers)", "(Probadores Beta)"), 21),
+		container.New(layout.NewCustomPaddedLayout(0, 0, 14, 0), creditName("ZER0NINE", creditsBlue)),
+		container.New(layout.NewCustomPaddedLayout(0, 0, 36, 0), creditName("Zeda", creditsBlue)),
+	)
+	donations := container.NewVBox(
+		launcherHeading(text("Donations/Support", "Donaciones/Apoyo"), 21),
+		container.New(layout.NewCustomPaddedLayout(0, 0, 43, 0), creditName("KL Zao", creditsGold)),
+	)
+	columns := container.NewHBox(
+		container.New(layout.NewCustomPaddedLayout(0, 0, 60, 0), container.NewGridWrap(fyne.NewSize(240, 120), betaTesters)),
+		donations,
+	)
+	footer := container.New(layout.NewCustomPaddedLayout(0, 8, 15, 15),
+		container.NewCenter(launcherHeading(text(
+			"And the rest of the RLSS community that found potential in this project.",
+			"Y al resto de la comunidad de RLSS que vio potencial en este proyecto."), 16)))
+	body := container.NewVBox(
+		logo,
+		container.New(layout.NewCustomPaddedLayout(10, 0, 15, 15), thanks),
+		container.New(layout.NewCustomPaddedLayout(8, 0, 15, 15), columns),
+	)
+	modal = widget.NewModalPopUp(container.NewPadded(container.NewBorder(heading, footer, nil, nil, body)), window.Canvas())
 	size := window.Canvas().Size()
 	modal.Resize(fyne.NewSize(.85*size.Width, .93*size.Height))
 	modal.Show()

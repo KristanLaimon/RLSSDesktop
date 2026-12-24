@@ -204,7 +204,7 @@ You can share this project with your RLSS community or other players, spread the
 
 ## License
 
-The RLSS-Desktop code in this repository (the launcher, build tooling, and project scripts) is licensed under the [GNU General Public License v3.0](LICENSE) (GPLv3).
+The RLSS-Desktop code in this repository (the launcher, build tooling, and project scripts) is licensed under the [GNU General Public License v3.0](LICENSE) (GPLv3). 
 
 - The modified Lunaria runtime in [`src/`](src/) remains licensed under [MPL 2.0](src/LICENSE), as required by its upstream license.
 - Bundled dependencies and assets keep their own licenses and notices.

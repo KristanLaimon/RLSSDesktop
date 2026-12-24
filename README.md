@@ -171,7 +171,7 @@ Why not adding them now? Because, this project neither aims to damage EpicGames/
 | Libraries | Beta Testers |
 | :---: | :---: |
 | This proyect was made on top of these open-source libraries/technologies: | The very few people who believed in the proyect and helped at least once with early-beta testing. |
-| Lunaria<br>dynarmic<br>astc-encoder | ZERONINE &nbsp;&nbsp; Zeda |
+| [Lunaria](https://github.com/yui0/lunaria) — Yuichiro Nakada (`yui0`), forked from `master` @ `44d9a86`<br>[dynarmic](https://github.com/yuzu-mirror/dynarmic) — merryhime, taken from `master` @ `9d45823`<br>[astc-encoder](https://github.com/ARM-software/astc-encoder) — Arm (Pete Harris), pinned on `main` @ `506714d` | ZERONINE &nbsp;&nbsp; Zeda |
 
 ## Sponsors
 

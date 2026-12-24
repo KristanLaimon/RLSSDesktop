@@ -3,7 +3,7 @@ param([switch]$HideFps)
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 $msys2Root = if ($env:MSYS2_ROOT) { $env:MSYS2_ROOT } else { 'C:\msys64' }
-$runtimeDir = Join-Path $projectRoot 'requirements/lunaria-optional-build'
+$runtimeDir = Join-Path $projectRoot '.cache/dev-runtime'
 $runtimeExe = Join-Path $runtimeDir 'lunaria-sideswipe.exe'
 $epicReturn = Join-Path $runtimeDir 'lunaria-epic-return.exe'
 $gameApk = Join-Path $projectRoot 'RL_Sideswipe.apk'
@@ -12,6 +12,9 @@ $certificateBundle = Join-Path $msys2Root 'ucrt64/etc/ssl/cert.pem'
 
 foreach ($requiredPath in @($runtimeExe, $epicReturn, $gameApk, $toolchainBin, $certificateBundle)) {
     if (-not (Test-Path -LiteralPath $requiredPath)) {
+        if ($requiredPath -eq $runtimeExe -or $requiredPath -eq $epicReturn) {
+            throw "No se encontró el runtime de desarrollo ($requiredPath). Ejecuta ./build.ps1 primero."
+        }
         throw "No se encontró un archivo o directorio necesario: $requiredPath"
     }
 }

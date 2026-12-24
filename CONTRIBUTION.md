@@ -19,12 +19,14 @@ at the repository root in PowerShell; the paths below are relative to it.
   source. The ASTC source is the pinned submodule at
   `src/dependencies/astc-encoder/` (commit
   `506714d329c53eeb0904fa1cfb41910e184f4a99`).
-- A Windows x86-64 Lunaria runtime at
-  `requirements/lunaria-optional-build/`, or another runtime passed to the
-  build with `-Runtime`. This directory is local and ignored by Git; obtain
-  the official Lunaria release or build it with Lunaria's own distribution
-  pipeline. See `requirements/README.md`.
-- Internet access for Go modules, unless they are already cached.
+- An Android NDK under `requirements/android-ndk/` (the extracted
+  `android-ndk-rXX/` folder or an `android-ndk-*.zip`; `build.ps1` extracts the
+  zip and removes it afterwards), or another location passed with `-Ndk` or the
+  `LUNARIA_ANDROID_NDK` environment variable. Only the NDK is needed — not an
+  Android SDK. See `requirements/README.md`.
+- Internet access for Go modules and the runtime downloads (OpenH264, Android
+  framework resources, build-tools guest libs), unless they are already cached
+  under `.cache/` or `src/runtime/` / `src/syslib-arm64/`.
 
 ### Set up MSYS2
 
@@ -34,7 +36,7 @@ instructions. In the MSYS2 UCRT64 shell, install the build tools and libraries
 used by the project (also documented in `requirements/README.md`):
 
 ```sh
-pacman -S --needed make ca-certificates \
+pacman -S --needed make ca-certificates curl unzip bzip2 \
   mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
   mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf \
   mingw-w64-ucrt-x86_64-glfw mingw-w64-ucrt-x86_64-angleproject \
@@ -50,16 +52,21 @@ installation. The local `Run-Sideswipe.ps1` also requires that directory and
 its certificate bundle. `gnurx-compat/` is an extracted local package; the
 current build script does not reference it.
 
-### Why do I need both `src/` and `requirements/lunaria-optional-build/`?
+### Why is an Android NDK needed?
 
-`src/` contains the modified source. The build writes `lunaria.exe` and
-`lunaria-epic-return.exe` to `.cache/lunaria/`. The build does not create every file needed to run
-the game: `build.ps1` also copies graphics and crypto DLLs,
-`runtime/openh264.dll`, `runtime/framework-res/`, `syslib-arm64/` libraries and
-licenses from the separate Lunaria runtime in `requirements/lunaria-optional-build/` (or the
-path passed with `-Runtime`). Keep a compatible Windows runtime there with its
-original directory layout. The script reports missing files while assembling
-the package. A source tree alone is not enough for the current portable build.
+`src/` contains the modified source. The build compiles `lunaria.exe` and
+`lunaria-epic-return.exe` into `.cache/lunaria/`, and fetches/compiles the
+runtime assets it ships with the game:
+
+- `runtime/openh264.dll` (Cisco OpenH264 binary)
+- `runtime/framework-res/` (Android SDK Platform 31 resources)
+- `syslib-arm64/libm.so` and `libc-pure.so` (Google build-tools guest libs)
+- `syslib-arm64/libz.so` and `liblunaria_guest.so` (compiled from `src/lib/guest.c`
+  and the NDK sysroot `libz.a`)
+
+The last two need an AArch64 Android compiler, which is what the NDK provides.
+Everything else is downloaded automatically or copied from the MSYS2 UCRT64
+installation (GLFW, ANGLE, OpenSSL and zlib DLLs). No Android SDK is required.
 
 ## Build the portable launcher
 
@@ -70,35 +77,36 @@ the package. A source tree alone is not enough for the current portable build.
 The script builds SDL3 from the `src/dependencies/sdl3/` submodule into
 `.cache/sdl3/` (no download), builds ASTC from the
 `src/dependencies/astc-encoder/` submodule into `.cache/astc-encoder/`, and
-builds Lunaria via `scripts/build-lunaria.sh` into `.cache/lunaria/`, then
-builds the Go launcher with CGO. It checks that Lunaria imports SDL3 before
-packaging. The result is `dist/RLSSDesk.exe`, with the example mod in
-`dist/mods/`.
+builds Lunaria via `scripts/build-lunaria.sh` into `.cache/lunaria/`. The same
+script fetches/compiles the runtime assets into `src/runtime/` and
+`src/syslib-arm64/` when they are missing, then `build.ps1` builds the Go
+launcher with CGO. It checks that Lunaria imports SDL3 before packaging. The
+result is `dist/RLSSDesk.exe`, with the example mod in `dist/mods/`, and a
+fresh local runtime staged under `.cache/dev-runtime/`.
 
-To use a runtime in another location:
+To use an NDK in another location:
 
 ```powershell
-./build.ps1 -Runtime 'C:\path\to\lunaria-runtime'
+./build.ps1 -Ndk 'C:\path\to\android-ndk-r30'
 ```
 
-By default `build.ps1` reuses the cached Lunaria, SDL3 and ASTC outputs in
-`.cache/` and only builds missing dependencies. Pass `--build-lunaria`,
-`--build-sdl3` or `--build-astc-encoder` to force rebuilding a dependency. The
-package embeds a version from `src/version.json`, the Git branch and the
-current commit. The game APK and local game data are not included; select an
-ARM64 Sideswipe APK when running the launcher.
+By default `build.ps1` reuses the cached Lunaria, SDL3, ASTC and runtime
+asset outputs in `.cache/`, `src/runtime/` and `src/syslib-arm64/` and only
+builds missing dependencies. Pass `--build-lunaria`, `--build-sdl3` or
+`--build-astc-encoder` to force rebuilding a dependency. The package embeds a
+version from `src/version.json`, the Git branch and the current commit. The
+game APK and local game data are not included; select an ARM64 Sideswipe APK
+when running the launcher.
 
-`.cache/` holds the Lunaria, SDL3 and ASTC build outputs plus the Go build
-and module caches. These can be recreated, though the next build may need
-downloads.
+`.cache/` holds the Lunaria, SDL3, ASTC and runtime download caches, the
+staged dev runtime, and the Go build and module caches. These can be recreated,
+though the next build may need downloads.
 
 ## Local runtime and checks
 
-`./Run-Sideswipe.ps1` runs the local runtime under `requirements/lunaria-optional-build/` and
-expects `RL_Sideswipe.apk` at the repository root; it is separate from the
-portable launcher workflow. Put the newly built `lunaria.exe`,
-`lunaria-epic-return.exe` from `.cache/lunaria/` and required support files into that runtime
-directory yourself when updating it.
+`./Run-Sideswipe.ps1` runs the local runtime staged at `.cache/dev-runtime/`
+(updated by `build.ps1`) and expects `RL_Sideswipe.apk` at the repository root;
+it is separate from the portable launcher workflow.
 
 Run the local checks from PowerShell:
 

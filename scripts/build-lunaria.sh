@@ -13,7 +13,7 @@ else
   emit() { :; }
 fi
 root="$(cd "$(dirname "$0")/.." && pwd)"
-export PATH="/ucrt64/bin:/usr/bin:$PATH"
+export PATH="/usr/bin:/ucrt64/bin:$PATH"
 astc_root="$root/src/dependencies/astc-encoder"
 astc_build="$root/.cache/astc-encoder/build-runtime"
 sdl_root="$root/src/dependencies/sdl3"
@@ -22,6 +22,10 @@ sdl_prefix="$root/.cache/sdl3/prefix"
 lunaria_out="$root/.cache/lunaria"
 lunaria_build="$lunaria_out/build"
 dynarmic_build="$lunaria_out/dynarmic"
+msys_build="$root/.cache/msys-build"
+framework_cache="$root/.cache/lunaria/platform-31_r01.zip"
+runtime_dir="$root/src/runtime"
+syslib_dir="$root/src/syslib-arm64"
 
 build_astc=0
 force_astc=0
@@ -107,4 +111,37 @@ if [ "$build_lunaria" = 1 ]; then
     ASTC_INCLUDE="$astc_root/Source" ASTC_LIB="$astc_build/Source/libastcdec-none-static.a" \
     CPPFLAGS="-D_FORTIFY_SOURCE=2 -Isrc -I$root/src/toolchain-include -UANDROID_X86_LINKER -DANDROID_X86_64_LINKER -mcrtdll=ucrt -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00"
   emit dep lunaria done
+fi
+
+need_runtime=0
+for asset in "$runtime_dir/openh264.dll" \
+             "$runtime_dir/framework-res/resources.arsc" \
+             "$syslib_dir/libm.so" \
+             "$syslib_dir/libc-pure.so" \
+             "$syslib_dir/libz.so" \
+             "$syslib_dir/liblunaria_guest.so"; do
+  [ -f "$asset" ] || need_runtime=1
+done
+if [ -f "$root/src/src/lib/guest.c" ] && [ -f "$syslib_dir/liblunaria_guest.so" ] &&
+   [ "$root/src/src/lib/guest.c" -nt "$syslib_dir/liblunaria_guest.so" ]; then
+  need_runtime=1
+fi
+if [ "$need_runtime" = 1 ]; then
+  emit dep runtime-assets fetch
+  if [ -n "${LUNARIA_ANDROID_NDK:-}" ]; then
+    ndk_root="$(cygpath -u "$LUNARIA_ANDROID_NDK" 2>/dev/null || printf '%s' "$LUNARIA_ANDROID_NDK")"
+    export LUNARIA_ANDROID_NDK="$ndk_root"
+    ndk_clang="$(find "$ndk_root" -path '*/toolchains/llvm/prebuilt/*/bin/clang.exe' -print -quit 2>/dev/null || true)"
+    if [ -n "$ndk_clang" ]; then
+      PATH="$PATH:$(dirname "$ndk_clang")"
+      export PATH
+    fi
+  fi
+  mkdir -p "$msys_build" "$(dirname "$framework_cache")"
+  (
+    cd "$root/src"
+    make -j3 fetch-openh264 fetch-framework syslib guestlib \
+      BUILD_DIR="$msys_build" FRAMEWORK_ZIP="$framework_cache"
+  )
+  emit dep runtime-assets done
 fi

@@ -11,7 +11,7 @@ system installation, not a `msys64/` directory inside the repository.
 Run inside the MSYS2 UCRT64 shell:
 
 ```sh
-pacman -S --needed make ca-certificates \
+pacman -S --needed make ca-certificates curl unzip bzip2 \
   mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
   mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf \
   mingw-w64-ucrt-x86_64-glfw mingw-w64-ucrt-x86_64-angleproject \
@@ -22,23 +22,38 @@ pacman -S --needed make ca-certificates \
   mingw-w64-ucrt-x86_64-ca-certificates
 ```
 
-## Lunaria runtime
+`build.ps1` checks for the fetch tools (`curl`, `unzip`, `bunzip2`, `python3`)
+and runs `pacman -S --needed --noconfirm` for any missing package when
+`pacman` is available.
 
-`build.ps1` and `Run-Sideswipe.ps1` consume a Lunaria Windows x86_64 runtime
-from `requirements/lunaria-optional-build/` (the runtime files sit directly
-inside that directory).
+## Android NDK
 
-Obtain it from the official Lunaria project:
+The build fetches and compiles the Lunaria runtime assets from `src/`: it
+downloads `runtime/openh264.dll` (Cisco OpenH264), `runtime/framework-res/`
+(Android SDK Platform 31) and the guest AArch64 `libm`/`libc` (Google build-tools).
+The remaining guest libraries (`syslib-arm64/libz.so` and
+`syslib-arm64/liblunaria_guest.so`) are compiled with an Android NDK; no full
+Android SDK installation is needed.
 
-- Download a Windows x86_64 release from https://github.com/yui0/lunaria and
-  extract it under `requirements/lunaria-optional-build/`.
-- Or build the distribution from the Lunaria source tree using its own
-  `make dist` pipeline.
+Place the NDK under `requirements/android-ndk/` in either form:
 
-The runtime must include the host graphics/crypto DLLs, `runtime/openh264.dll`,
-`runtime/framework-res/`, `syslib-arm64/`, and the accompanying licenses used
-by `build.ps1` when assembling `cmd/sideswipe/payload/runtime.zip`.
+- the extracted `android-ndk-rXX/` directory (or its `toolchains/` tree), or
+- the `android-ndk-rXX-windows.zip` archive. `build.ps1` extracts it with the
+  Windows `tar` tool, verifies `clang.exe` and the sysroot `libz.a`, and then
+  deletes the zip to save space.
 
-The build script does not generate this directory; it packages `lunaria.exe`
-and `lunaria-epic-return.exe` built into `.cache/lunaria/` in that packaging
-step. You can pass another location with `build.ps1 -Runtime <path>`.
+The current NDK LTS is r30:
+
+- Downloads: https://developer.android.com/ndk/downloads
+- Windows x86_64: https://dl.google.com/android/repository/android-ndk-r30-windows.zip
+
+The NDK must include `toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe`,
+`ld.lld.exe` and `sysroot/usr/lib/aarch64-linux-android/libz.a`.
+
+To use an NDK from another location, pass `-Ndk <path>` to `build.ps1` or set
+the `LUNARIA_ANDROID_NDK` environment variable.
+
+The downloaded pieces are cached under `.cache/` (`msys-build/` and
+`lunaria/platform-31_r01.zip`) and the generated runtime assets live in
+`src/runtime/` and `src/syslib-arm64/`. Host DLLs (GLFW, ANGLE, OpenSSL, zlib)
+are copied from the MSYS2 UCRT64 installation.

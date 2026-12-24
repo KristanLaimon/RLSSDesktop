@@ -1,6 +1,6 @@
 [CmdletBinding(PositionalBinding = $false)]
 param(
-    [string]$Runtime = 'requirements/lunaria-optional-build',
+    [string]$Ndk = '',
     [Alias('build-lunaria')]
     [switch]$BuildLunaria,
     [Alias('build-sdl3')]
@@ -93,6 +93,35 @@ function Get-MissingRelativePaths {
     return $missing
 }
 
+function Find-NdkToolchain {
+    param([string]$Root)
+    if (-not (Test-Path -LiteralPath $Root -PathType Container)) { return $null }
+    $bases = New-Object System.Collections.Generic.List[string]
+    if (Test-Path -LiteralPath (Join-Path $Root 'toolchains/llvm/prebuilt') -PathType Container) {
+        $bases.Add($Root)
+    }
+    $children = @(Get-ChildItem -LiteralPath $Root -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
+    foreach ($child in $children) {
+        if (Test-Path -LiteralPath (Join-Path $child.FullName 'toolchains/llvm/prebuilt') -PathType Container) {
+            $bases.Add($child.FullName)
+        }
+    }
+    foreach ($base in $bases) {
+        $prebuiltRoot = Join-Path $base 'toolchains/llvm/prebuilt'
+        foreach ($prebuilt in @(Get-ChildItem -LiteralPath $prebuiltRoot -Directory -ErrorAction SilentlyContinue)) {
+            $binDir = Join-Path $prebuilt.FullName 'bin'
+            if (Test-Path -LiteralPath (Join-Path $binDir 'clang.exe') -PathType Leaf) {
+                return [pscustomobject]@{
+                    Root    = $base
+                    BinDir  = $binDir
+                    Sysroot = (Join-Path $prebuilt.FullName 'sysroot')
+                }
+            }
+        }
+    }
+    return $null
+}
+
 $totalTimer = [Diagnostics.Stopwatch]::StartNew()
 
 Push-Location -LiteralPath $PSScriptRoot
@@ -123,6 +152,57 @@ try {
     $lunariaEpicReturnExe = Join-Path $lunariaOut 'lunaria-epic-return.exe'
     $astcBuild = Join-Path $PSScriptRoot '.cache/astc-encoder/build-runtime'
     $astcSharedDLL = Join-Path $astcBuild 'Source/libastcdec-sse4.1-shared.dll'
+    $srcRuntimeDir = Join-Path $PSScriptRoot 'src/runtime'
+    $srcSyslibDir = Join-Path $PSScriptRoot 'src/syslib-arm64'
+
+    $ndkExplicit = if ($Ndk) { $Ndk } elseif ($env:LUNARIA_ANDROID_NDK) { $env:LUNARIA_ANDROID_NDK } else { 'requirements/android-ndk' }
+    $ndkRoot = if ([IO.Path]::IsPathRooted($ndkExplicit)) { $ndkExplicit } else { Join-Path $PSScriptRoot $ndkExplicit }
+    $ndkRoot = [IO.Path]::GetFullPath($ndkRoot)
+    $ndkInfo = $null
+    if (Test-Path -LiteralPath $ndkRoot -PathType Container) {
+        $ndkZips = @(Get-ChildItem -LiteralPath $ndkRoot -Filter '*.zip' -File -ErrorAction SilentlyContinue | Sort-Object Name)
+        $extractFailed = $false
+        $tarExe = Join-Path $env:SystemRoot 'System32/tar.exe'
+        foreach ($zip in $ndkZips) {
+            Write-Host ("  Extracting {0} ..." -f $zip.Name) -ForegroundColor DarkGray
+            if (Test-Path -LiteralPath $tarExe -PathType Leaf) {
+                & $tarExe -xf $zip.FullName -C $ndkRoot
+                $extractExit = $LASTEXITCODE
+            } else {
+                Expand-Archive -LiteralPath $zip.FullName -DestinationPath $ndkRoot -Force
+                $extractExit = 0
+            }
+            if ($extractExit -ne 0) {
+                $extractFailed = $true
+                Write-Check -Name 'android ndk zip' -Passed $false -Detail ("failed to extract {0}" -f $zip.Name)
+                $prereqProblems.Add("Android NDK: could not extract $($zip.FullName)")
+            }
+        }
+        $ndkInfo = Find-NdkToolchain -Root $ndkRoot
+        if ($null -ne $ndkInfo -and -not $extractFailed) {
+            foreach ($zip in $ndkZips) {
+                if (Test-Path -LiteralPath $zip.FullName) { Remove-Item -LiteralPath $zip.FullName -Force }
+            }
+        }
+    }
+    if ($null -eq $ndkInfo) {
+        Write-Check -Name 'android ndk' -Passed $false -Detail ("not found under {0}" -f $ndkRoot)
+        $prereqProblems.Add("Android NDK: place android-ndk-r30-windows.zip (or an extracted NDK) in '$ndkRoot' or pass -Ndk <path> - https://developer.android.com/ndk/downloads")
+    } else {
+        Write-Check -Name 'android ndk' -Passed $true -Detail $ndkInfo.BinDir
+        $ndkLibz = Join-Path $ndkInfo.Sysroot 'usr/lib/aarch64-linux-android/libz.a'
+        if (Test-Path -LiteralPath $ndkLibz -PathType Leaf) {
+            Write-Check -Name 'ndk sysroot' -Passed $true -Detail 'libz.a found'
+        } else {
+            Write-Check -Name 'ndk sysroot' -Passed $false -Detail ("missing {0}" -f $ndkLibz)
+            $prereqProblems.Add("Android NDK: sysroot is missing usr/lib/aarch64-linux-android/libz.a under $($ndkInfo.Sysroot)")
+        }
+        $ndkLld = Join-Path $ndkInfo.BinDir 'ld.lld.exe'
+        if (-not (Test-Path -LiteralPath $ndkLld -PathType Leaf)) {
+            Write-Check -Name 'ndk linker' -Passed $false -Detail ("missing {0}" -f $ndkLld)
+            $prereqProblems.Add("Android NDK: ld.lld.exe not found in $($ndkInfo.BinDir)")
+        }
+    }
 
     $gitCommand = Get-Command git -ErrorAction SilentlyContinue
     if (-not $gitCommand) {
@@ -197,6 +277,55 @@ try {
             } else {
                 Write-Check -Name 'gcc' -Passed $true -Detail ("{0} (supported {1}.0 - {2}.x)" -f $gccVersion, $minGccMajor, $maxGccMajor)
             }
+        }
+    }
+
+    if ($msys2Ready) {
+        $fetchToolChecks = @(
+            @{ Name = 'curl'; Paths = @('usr/bin/curl.exe', 'ucrt64/bin/curl.exe'); Package = 'curl' },
+            @{ Name = 'unzip'; Paths = @('usr/bin/unzip.exe'); Package = 'unzip' },
+            @{ Name = 'bunzip2'; Paths = @('usr/bin/bunzip2.exe'); Package = 'bzip2' },
+            @{ Name = 'python3'; Paths = @('ucrt64/bin/python3.exe', 'usr/bin/python3.exe'); Package = 'mingw-w64-ucrt-x86_64-python' }
+        )
+        function Get-MissingFetchTools {
+            $missing = @()
+            foreach ($check in $fetchToolChecks) {
+                $found = $false
+                foreach ($rel in $check.Paths) {
+                    if (Test-Path -LiteralPath (Join-Path $msys2Root $rel) -PathType Leaf) { $found = $true; break }
+                }
+                if (-not $found) { $missing += $check }
+            }
+            return $missing
+        }
+        $missingFetchTools = @(Get-MissingFetchTools)
+        if ($missingFetchTools.Count -gt 0) {
+            $packageNames = @($missingFetchTools | ForEach-Object { $_.Package } | Select-Object -Unique)
+            $pacman = Join-Path $msys2Root 'usr/bin/pacman.exe'
+            if (Test-Path -LiteralPath $pacman -PathType Leaf) {
+                Write-Host ("  Installing missing MSYS2 fetch tools: {0}" -f ($packageNames -join ', ')) -ForegroundColor Yellow
+                $previousMsystem = $env:MSYSTEM
+                $env:MSYSTEM = 'UCRT64'
+                try {
+                    $pacmanOutput = & $pacman -S --needed --noconfirm @packageNames 2>&1
+                    $pacmanExit = $LASTEXITCODE
+                } finally {
+                    if ($null -eq $previousMsystem) { Remove-Item Env:\MSYSTEM -ErrorAction SilentlyContinue } else { $env:MSYSTEM = $previousMsystem }
+                }
+                if ($pacmanExit -ne 0) {
+                    Write-Host ("  pacman failed ({0})" -f $pacmanExit) -ForegroundColor Red
+                    $pacmanOutput | Select-Object -Last 5 | ForEach-Object { Write-Host ("  " + [string]$_) -ForegroundColor DarkGray }
+                }
+                $missingFetchTools = @(Get-MissingFetchTools)
+            }
+        }
+        if ($missingFetchTools.Count -eq 0) {
+            Write-Check -Name 'msys2 fetch tools' -Passed $true -Detail 'curl, unzip, bunzip2, python3'
+        } else {
+            $missingNames = @($missingFetchTools | ForEach-Object { $_.Name }) -join ', '
+            $manualPackages = @($missingFetchTools | ForEach-Object { $_.Package } | Select-Object -Unique) -join ' '
+            Write-Check -Name 'msys2 fetch tools' -Passed $false -Detail ("missing: {0}" -f $missingNames)
+            $prereqProblems.Add("MSYS2 fetch tools missing: $missingNames (run in MSYS2: pacman -S --needed $manualPackages)")
         }
     }
 
@@ -297,6 +426,8 @@ try {
         'src/toolchain-include/elf.h',
         'src/LICENSE',
         'src/LICENSE.simplewebp',
+        'src/LICENSE.unicode',
+        'src/src/lib/musl/COPYRIGHT',
         'src/dependencies/astc-encoder/LICENSE.txt',
         'src/dependencies/sdl3/LICENSE.txt',
         'assets/app-icon.ico',
@@ -312,42 +443,6 @@ try {
         $prereqProblems.Add("Project files missing: $missingProjectList")
     } else {
         Write-Check -Name 'project files' -Passed $true -Detail ("{0} files found" -f $projectFiles.Count)
-    }
-
-    $runtimePathOk = Test-Path -LiteralPath $Runtime -PathType Container
-    $runtimeRoot = if ($runtimePathOk) { (Resolve-Path -LiteralPath $Runtime).Path } else { $Runtime }
-    $runtimeFiles = @(
-        'runtime/openh264.dll',
-        'glfw3.dll',
-        'libcrypto-4-x64.dll',
-        'libEGL.dll',
-        'libGLESv2.dll',
-        'libssl-4-x64.dll',
-        'libz-1.dll',
-        'zlib1.dll',
-        'syslib-arm64/libc-pure.so',
-        'syslib-arm64/liblunaria_guest.so',
-        'syslib-arm64/libm.so',
-        'syslib-arm64/libz.so'
-    )
-    $runtimeDirectories = @(
-        'runtime/framework-res',
-        'licenses'
-    )
-    if (-not $runtimePathOk) {
-        Write-Check -Name 'lunaria runtime' -Passed $false -Detail ("directory not found: {0}" -f $Runtime)
-        $prereqProblems.Add("Lunaria runtime: directory not found at $Runtime")
-    } else {
-        $missingRuntimeFiles = @(Get-MissingRelativePaths -Base $runtimeRoot -RelativePaths $runtimeFiles)
-        $missingRuntimeDirectories = @(Get-MissingRelativePaths -Base $runtimeRoot -RelativePaths $runtimeDirectories -Directory)
-        $missingRuntime = @($missingRuntimeFiles) + @($missingRuntimeDirectories)
-        if ($missingRuntime.Count -gt 0) {
-            $missingRuntimeList = $missingRuntime -join ', '
-            Write-Check -Name 'lunaria runtime' -Passed $false -Detail ("missing: {0}" -f $missingRuntimeList)
-            $prereqProblems.Add("Lunaria runtime missing entries: $missingRuntimeList")
-        } else {
-            Write-Check -Name 'lunaria runtime' -Passed $true -Detail ("{0} entries found at {1}" -f ($runtimeFiles.Count + $runtimeDirectories.Count), $runtimeRoot)
-        }
     }
 
     if ($prereqProblems.Count -gt 0) {
@@ -412,6 +507,19 @@ try {
             Force = $BuildLunaria
             Artifacts = @($lunariaExe, $lunariaEpicReturnExe)
             Status = ''
+        },
+        [pscustomobject]@{
+            Name = 'runtime-assets'
+            Force = $false
+            Artifacts = @(
+                (Join-Path $srcRuntimeDir 'openh264.dll'),
+                (Join-Path $srcRuntimeDir 'framework-res/resources.arsc'),
+                (Join-Path $srcSyslibDir 'libm.so'),
+                (Join-Path $srcSyslibDir 'libc-pure.so'),
+                (Join-Path $srcSyslibDir 'libz.so'),
+                (Join-Path $srcSyslibDir 'liblunaria_guest.so')
+            )
+            Status = ''
         }
     )
     foreach ($dep in $dependencies) {
@@ -443,7 +551,11 @@ try {
     $env:MSYSTEM = 'UCRT64'
     $bashPath = Join-Path $msys2Root 'usr/bin/bash.exe'
     $previousSwipeEvents = $env:SWIPE_EVENTS
+    $previousNdk = $env:LUNARIA_ANDROID_NDK
     $env:SWIPE_EVENTS = '1'
+    if ($null -ne $ndkInfo) {
+        $env:LUNARIA_ANDROID_NDK = $ndkInfo.Root
+    }
     $depsTimer = [Diagnostics.Stopwatch]::StartNew()
     $depStarts = @{}
     $depsExitCode = 0
@@ -501,6 +613,11 @@ try {
         } else {
             $env:SWIPE_EVENTS = $previousSwipeEvents
         }
+        if ($null -eq $previousNdk) {
+            Remove-Item Env:\LUNARIA_ANDROID_NDK -ErrorAction SilentlyContinue
+        } else {
+            $env:LUNARIA_ANDROID_NDK = $previousNdk
+        }
     }
     if ($depsExitCode -ne 0) { throw "No se pudo compilar dependencias ($depsExitCode)." }
     Write-Host ("  Dependencies phase finished in {0}" -f (Format-Elapsed $depsTimer.Elapsed)) -ForegroundColor Green
@@ -514,6 +631,17 @@ try {
     }
     if (-not (Test-Path -LiteralPath $astcSharedDLL -PathType Leaf)) {
         throw 'Falta ASTC compilado. Ejecuta ./build.ps1 --build-astc-encoder.'
+    }
+    foreach ($asset in @(
+            (Join-Path $srcRuntimeDir 'openh264.dll'),
+            (Join-Path $srcRuntimeDir 'framework-res/resources.arsc'),
+            (Join-Path $srcSyslibDir 'libm.so'),
+            (Join-Path $srcSyslibDir 'libc-pure.so'),
+            (Join-Path $srcSyslibDir 'libz.so'),
+            (Join-Path $srcSyslibDir 'liblunaria_guest.so'))) {
+        if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) {
+            throw "Falta runtime asset: $asset"
+        }
     }
     Write-Host '  Verifying Lunaria SDL3 linkage...' -ForegroundColor DarkGray
     $imports = & (Join-Path $toolchainBin 'objdump.exe') -p $lunariaExe |
@@ -535,7 +663,9 @@ try {
         'libastcdec-sse4.1-shared.dll' = $astcSharedDLL
         'licenses/simplewebp.txt' = 'src/LICENSE.simplewebp'
         'SDL3.dll' = $sdlDLL
-        'runtime/openh264.dll' = (Join-Path $runtimeRoot 'runtime/openh264.dll')
+        'runtime/openh264.dll' = (Join-Path $srcRuntimeDir 'openh264.dll')
+        'licenses/musl.txt' = 'src/src/lib/musl/COPYRIGHT'
+        'licenses/unicode.txt' = 'src/LICENSE.unicode'
         'runtime/desktop-logo.png' = 'assets/desktop-logo.png'
         'runtime/loading-car.png' = 'assets/loading-car.png'
         'runtime/loading-track.png' = 'assets/loading-track.png'
@@ -545,7 +675,7 @@ try {
         'libssl-4-x64.dll', 'libz-1.dll', 'zlib1.dll'
     )
     foreach ($dll in $runtimeDLLs) {
-        $portableFiles[$dll] = Join-Path $runtimeRoot $dll
+        $portableFiles[$dll] = Join-Path $toolchainBin $dll
     }
     $ucrtDLLs = @(
         'libwinpthread-1.dll', 'libgcc_s_seh-1.dll', 'libstdc++-6.dll',
@@ -556,17 +686,15 @@ try {
     }
     foreach ($name in @('libc-pure.so', 'liblunaria_guest.so', 'libm.so', 'libz.so')) {
         $relative = "syslib-arm64/$name"
-        $portableFiles[$relative] = Join-Path $runtimeRoot $relative
+        $portableFiles[$relative] = Join-Path $srcSyslibDir $name
     }
-    foreach ($folder in @('runtime/framework-res', 'licenses')) {
-        $sourceDir = Join-Path $runtimeRoot $folder
-        foreach ($file in Get-ChildItem -LiteralPath $sourceDir -File -Recurse) {
-            if ($file.Extension -in @('.apk', '.apks', '.apkm', '.xapk', '.aab', '.obb')) {
-                throw "El runtime contiene un archivo de aplicación Android: $($file.FullName)"
-            }
-            $relative = $file.FullName.Substring($runtimeRoot.Length + 1).Replace('\', '/')
-            $portableFiles[$relative] = $file.FullName
+    $frameworkDir = Join-Path $srcRuntimeDir 'framework-res'
+    foreach ($file in Get-ChildItem -LiteralPath $frameworkDir -File -Recurse) {
+        if ($file.Extension -in @('.apk', '.apks', '.apkm', '.xapk', '.aab', '.obb')) {
+            throw "El runtime contiene un archivo de aplicación Android: $($file.FullName)"
         }
+        $relative = 'runtime/framework-res/' + $file.FullName.Substring($frameworkDir.Length + 1).Replace('\', '/')
+        $portableFiles[$relative] = $file.FullName
     }
     $portableFiles['licenses/SDL3.txt'] = Join-Path $sdlRoot 'LICENSE.txt'
 
@@ -598,6 +726,32 @@ try {
     $payloadTimer.Stop()
     $payloadInfo = Get-Item -LiteralPath $payload
     Write-Host ("  runtime.zip ready ({0}) in {1}" -f (Format-Size $payloadInfo.Length), (Format-Elapsed $payloadTimer.Elapsed)) -ForegroundColor Green
+
+    $devRuntime = Join-Path $PSScriptRoot '.cache/dev-runtime'
+    [void](New-Item -ItemType Directory -Path $devRuntime -Force)
+    $stagedCount = 0
+    foreach ($relative in $portableFiles.Keys) {
+        $source = (Resolve-Path -LiteralPath $portableFiles[$relative]).Path
+        $destination = Join-Path $devRuntime $relative
+        $destinationDir = Split-Path -Parent $destination
+        if (-not (Test-Path -LiteralPath $destinationDir -PathType Container)) {
+            [void](New-Item -ItemType Directory -Path $destinationDir -Force)
+        }
+        $sourceInfo = Get-Item -LiteralPath $source
+        $needsCopy = $true
+        if (Test-Path -LiteralPath $destination -PathType Leaf) {
+            $destinationInfo = Get-Item -LiteralPath $destination
+            if ($destinationInfo.Length -eq $sourceInfo.Length -and
+                $destinationInfo.LastWriteTimeUtc -eq $sourceInfo.LastWriteTimeUtc) {
+                $needsCopy = $false
+            }
+        }
+        if ($needsCopy) {
+            Copy-Item -LiteralPath $source -Destination $destination -Force
+            $stagedCount++
+        }
+    }
+    Write-Host ("  Dev runtime staged at .cache/dev-runtime ({0} files updated)" -f $stagedCount) -ForegroundColor DarkGray
 
     Write-Section -Step 4 -Total 5 -Title 'Compiling launcher'
     $launcherTimer = [Diagnostics.Stopwatch]::StartNew()

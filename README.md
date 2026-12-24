@@ -8,13 +8,13 @@
   No emulator, Raw Performance, Customizable + QOL Patches.
 
   <p>
-    <a href="https://github.com/KristanLaimon/DESK-RLSS-TOP"><img alt="Stars" src="https://img.shields.io/github/stars/KristanLaimon/DESK-RLSS-TOP?label=Stars&amp;style=flat-square&amp;labelColor=D9D9D9&amp;color=D9D9D9"></a>&nbsp;&nbsp;
-    <a href="https://github.com/KristanLaimon/DESK-RLSS-TOP/releases"><img alt="Version" src="https://img.shields.io/github/v/tag/KristanLaimon/DESK-RLSS-TOP?label=Version&amp;style=flat-square&amp;labelColor=D9D9D9&amp;color=D9D9D9"></a>&nbsp;&nbsp;
-    <a href="https://github.com/KristanLaimon/DESK-RLSS-TOP/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/KristanLaimon/DESK-RLSS-TOP/total?label=Downloads&amp;style=flat-square&amp;labelColor=D9D9D9&amp;color=D9D9D9"></a>&nbsp;&nbsp;
-    <a href="#license"><img alt="License: GPLv3" src="https://img.shields.io/badge/License-GPLv3-D9D9D9?style=flat-square&amp;labelColor=D9D9D9&amp;color=D9D9D9"></a>
+    <a href="https://github.com/KristanLaimon/DESK-RLSS-TOP"><img alt="Stars" src="https://img.shields.io/github/stars/KristanLaimon/DESK-RLSS-TOP?style=flat-square&amp;logo=fontawesome&amp;logoColor=FFC233&amp;label=GITHUB%20STARS&amp;labelColor=ffffff&amp;color=333333&amp;cacheSeconds=300"></a>&nbsp;&nbsp;
+    <a href="https://github.com/KristanLaimon/DESK-RLSS-TOP/releases"><img alt="Version" src="https://img.shields.io/github/v/tag/KristanLaimon/DESK-RLSS-TOP?style=flat-square&amp;logo=kitsu&amp;logoColor=EE6123&amp;label=LATEST%20RELEASE&amp;labelColor=ffffff&amp;color=333333"></a>&nbsp;&nbsp;
+    <a href="https://github.com/KristanLaimon/DESK-RLSS-TOP/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/KristanLaimon/DESK-RLSS-TOP/total?style=flat-square&amp;logo=fireship&amp;logoColor=EB844E&amp;label=TOTAL%20DOWNLOADS&amp;labelColor=ffffff&amp;color=333333"></a>&nbsp;&nbsp;
+    <a href="LICENSE"><img alt="License: GPLv3" src="https://img.shields.io/badge/LICENSE-GPLv3-333333?style=flat-square&amp;logo=opensourcehardware&amp;logoColor=black&amp;labelColor=ffffff"></a>
   </p>
 
-  | <img width="323" alt="Launcher + Configuration" src="https://github.com/user-attachments/assets/45c6777a-65e0-44d1-838d-8b983369d9f0" /> | <video width="375" src="https://github.com/user-attachments/assets/63c29f3f-2837-45a2-b498-25e223421498" controls></video> |
+  | <img width="323" alt="Launcher + Configuration" src="https://github.com/user-attachments/assets/45c6777a-65e0-44d1-838d-8b983369d9f0" /> | <video width="323" src="https://github.com/user-attachments/assets/63c29f3f-2837-45a2-b498-25e223421498" controls></video> |
   | :---: | :---: |
   | Launcher + Configuration | Gameplay \| Showcase |
 

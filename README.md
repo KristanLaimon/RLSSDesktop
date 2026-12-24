@@ -131,6 +131,10 @@ The executable is not signed with a code signing certificate (Authenticode). Tho
 **The launcher doesn't recognize my `.apk`**
 If you received the file through a messaging platform (Messages, Discord, etc.), it may have arrived packaged as a `.zip` instead of a raw `.apk`. Extract it yourself first (search: "how to extract .apk from an android app?") and select the extracted `.apk`.
 
+## Contributing
+
+Feel free to open a PR!. I'm not an expert in low-level, so probably you could find optimizations, good features and more beyond my perspective. Feel free to contribute, I'll review it eventually. 
+
 ## Building
 
 You need:
@@ -193,6 +197,10 @@ THANK YOU to:
 <img width="99%" alt="Sponsors" src="https://github.com/user-attachments/assets/72b5c4cd-3081-4707-8647-27f69e07f86e" />
 
 <p align="center">Thanks for all the sponsors. This helps me a lot to continue with this project, and motivates me to release faster releases.</p>
+
+### Other ways to "sponsor"?
+
+You can share this project with your RLSS community or other players, spread the word. That will help to make this project bigger.
 
 ## License
 

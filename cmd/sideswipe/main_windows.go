@@ -370,6 +370,36 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		window.SetCloseIntercept(nil)
 		window.Close()
 	})
+	signOut := widget.NewButton("", func() {
+		if job != nil {
+			showError(errors.New(text("Close the game before signing out", "Cierra el juego antes de cerrar sesión")))
+			return
+		}
+		confirm := dialog.NewConfirm(
+			text("Sign out", "Cerrar sesión"),
+			text("This signs out of Epic Games on this PC and clears its cache. Game progress is kept.",
+				"Esto cierra la sesión de Epic Games en este PC y borra su caché. Tu progreso se conserva."),
+			func(confirmed bool) {
+				if !confirmed {
+					return
+				}
+				removed, err := clearEpicSession(l.data)
+				if err != nil {
+					showError(fmt.Errorf(text("Could not sign out of Epic Games: %w", "No se pudo cerrar la sesión de Epic Games: %w"), err))
+					return
+				}
+				if removed {
+					status.SetText(text("Epic Games session closed", "Sesión de Epic Games cerrada"))
+				} else {
+					status.SetText(text("There is no Epic Games session to close", "No hay una sesión de Epic Games que cerrar"))
+				}
+			},
+			window,
+		)
+		confirm.SetConfirmText(text("Sign out", "Cerrar sesión"))
+		confirm.SetDismissText(text("Cancel", "Cancelar"))
+		confirm.Show()
+	})
 	play = widget.NewButton("", func() {
 		if err := fps.Validate(); err != nil {
 			showError(err)
@@ -387,6 +417,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		play.Disable()
 		browse.Disable()
 		languageSelect.Disable()
+		signOut.Disable()
 		failureLog = ""
 		status.SetText(text("Checking APK…", "Comprobando APK…"))
 		appliedPath, appliedFPS, appliedOverlay := apk, fps.Text, overlay.Checked
@@ -442,6 +473,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 					status.SetText("")
 					browse.Enable()
 					languageSelect.Enable()
+					signOut.Enable()
 					updateAPK()
 					showError(fmt.Errorf(text("Could not open the Sideswipe APK.\n%s", "No se pudo abrir el APK de Sideswipe.\n%s"), strings.TrimSpace(string(output))))
 					return
@@ -488,6 +520,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 					status.SetText("")
 					browse.Enable()
 					languageSelect.Enable()
+					signOut.Enable()
 					updateAPK()
 					showError(fmt.Errorf(text("Could not start Lunaria: %w", "No se pudo iniciar Lunaria: %w"), err))
 					return
@@ -533,6 +566,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 						stopDiscord = nil
 						browse.Enable()
 						languageSelect.Enable()
+						signOut.Enable()
 						updateAPK()
 						crashDetected := sessionLogIndicatesCrash(gameLogPath)
 						if err == nil && !crashDetected {
@@ -585,7 +619,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		items[index] = widget.NewFormItem(text(field.en, field.es), field.input)
 	}
 	form := widget.NewForm(items...)
-	config := container.NewVBox(configHeading, form, overlay, region)
+	config := container.NewVBox(configHeading, form, overlay, region, signOut)
 	options := container.NewVBox(container.NewGridWithColumns(2, controller, config), status)
 	window.SetContent(mainMenu(setup, options, play, creditsButton, about))
 	applyLanguage := func() {
@@ -627,6 +661,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		region.SetText(text("Change region in-game", "Cambia la región en el juego"))
 		about.SetText(text("About", "Acerca de"))
 		creditsButton.SetText(text("Credits", "Créditos"))
+		signOut.SetText(text("Sign out", "Cerrar sesión"))
 		form.Refresh()
 		refreshPads()
 		updateAPK()

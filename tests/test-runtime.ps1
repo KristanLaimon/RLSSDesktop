@@ -23,8 +23,10 @@ try {
     New-Item -ItemType Directory -Path $output | Out-Null
     $hostObject = Join-Path $output 'lunaria_windows.o'
     Invoke-RuntimeTestCommand gcc.exe ($flags + @('-c', 'src/src/lunaria_windows.c', '-o', $hostObject))
+    $epicObject = Join-Path $output 'luna_epic_windows.o'
+    Invoke-RuntimeTestCommand gcc.exe ($flags + @('-c', 'src/src/luna_epic_windows.c', '-o', $epicObject))
     foreach ($name in @('file_identity', 'random_fd', 'socket_options', 'poll', 'timezone',
-                         'rlimit', 'audio_clock', 'browser', 'resident', 'gamepad', 'window_fit', 'angle_cache')) {
+                         'rlimit', 'audio_clock', 'browser', 'epic_return', 'resident', 'gamepad', 'window_fit', 'angle_cache')) {
         $source = "src/test/sideswipe_${name}_test"
         $exe = Join-Path $output "$name.exe"
         if (Test-Path -LiteralPath "$source.cpp") {
@@ -35,7 +37,8 @@ try {
             }
             Invoke-RuntimeTestCommand g++.exe ($flags + @('-std=c++20', "$source.cpp", '-o', $exe, '-lws2_32') + $testFlags)
         } else {
-            Invoke-RuntimeTestCommand gcc.exe ($flags + @("$source.c", $hostObject, '-o', $exe) + $libraries)
+            $objects = if ($name -eq 'epic_return') { @($epicObject) } else { @($hostObject) }
+            Invoke-RuntimeTestCommand gcc.exe ($flags + @("$source.c") + $objects + @('-o', $exe) + $libraries)
         }
         Push-Location -LiteralPath $output
         try { Invoke-RuntimeTestCommand $exe } finally { Pop-Location }

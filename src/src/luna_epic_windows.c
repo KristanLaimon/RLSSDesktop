@@ -14,6 +14,34 @@ static HKEY keys[4];
 static const wchar_t *const parts[] = {key_path, L"shell", L"open", L"command"};
 static bool published, cleanup_hook;
 
+static const wchar_t association_title[] = L"URL:RL Sideswipe (Lunaria)";
+static const wchar_t association_helper[] = L"lunaria-epic-return.exe";
+
+/* A process killed before its atexit cleanup leaves a volatile association in
+ * HKCU for the rest of the session. Reclaim it only when it still carries our
+ * description and helper; anything else belongs to another program. */
+static bool clear_stale_association(const wchar_t *name)
+{
+  wchar_t path[96], title[128], existing[MAX_PATH + 64];
+  if (swprintf(path, 96, L"Software\\Classes\\%ls", name) < 0) return false;
+  HKEY root;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, path, 0, KEY_READ, &root) != ERROR_SUCCESS) return false;
+  DWORD bytes = sizeof title;
+  bool ours = RegGetValueW(root, NULL, NULL, RRF_RT_REG_SZ, NULL, title, &bytes) == ERROR_SUCCESS &&
+              !wcscmp(title, association_title);
+  if (ours) {
+    bytes = sizeof existing;
+    ours = RegGetValueW(root, L"shell\\open\\command", NULL, RRF_RT_REG_SZ, NULL, existing, &bytes) == ERROR_SUCCESS &&
+           wcsstr(existing, association_helper) != NULL;
+  }
+  RegCloseKey(root);
+  if (!ours) return false;
+  if (RegDeleteTreeW(HKEY_CURRENT_USER, path) != ERROR_SUCCESS) return false;
+  SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
+  fprintf(stderr, "[browser] stale Epic association removed\n");
+  return true;
+}
+
 static bool set_string(HKEY key, const wchar_t *name, const wchar_t *value)
 {
   return RegSetValueExW(key, name, 0, REG_SZ, (const BYTE *)value,
@@ -65,7 +93,12 @@ bool luna_epic_return_begin(const char *scheme)
   if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, scheme, -1, name, 37)) return false;
   HKEY other;
   LSTATUS status = RegOpenKeyExW(HKEY_CLASSES_ROOT, name, 0, KEY_READ, &other);
-  if (status == ERROR_SUCCESS) RegCloseKey(other);
+  if (status == ERROR_SUCCESS) {
+    RegCloseKey(other);
+    if (!clear_stale_association(name)) return false;
+    status = RegOpenKeyExW(HKEY_CLASSES_ROOT, name, 0, KEY_READ, &other);
+    if (status == ERROR_SUCCESS) RegCloseKey(other);
+  }
   if (status != ERROR_FILE_NOT_FOUND) return false;
   if (!cleanup_hook) {
     if (atexit(luna_epic_return_end) != 0) return false;
@@ -93,7 +126,7 @@ bool luna_epic_return_begin(const char *scheme)
     keys[i] = key;
   }
   if (!set_string(keys[3], NULL, command) ||
-      !set_string(keys[0], NULL, L"URL:RL Sideswipe (Lunaria)") ||
+      !set_string(keys[0], NULL, association_title) ||
       !set_string(keys[0], L"URL Protocol", L"")) goto fail;
   memcpy(protocol, scheme, sizeof protocol);
   published = true;

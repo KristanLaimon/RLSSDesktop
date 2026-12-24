@@ -10824,22 +10824,25 @@ static bool browser_show(struct dvm *vm, dvm_ref caller, dvm_ref intent)
   const char *external = getenv("LUNARIA_EPIC_BROWSER");
   if (external && !strcmp(external, "1") &&
       luna_epic_browser_allowed(getenv("ANDROID_PACKAGE_NAME"), url)) {
+    bool system_browser = true;
     const char *enable_return = getenv("LUNARIA_EPIC_RETURN");
     if (enable_return && !strcmp(enable_return, "1")) {
       int32_t value = 0;
       const char *scheme = NULL;
       uint32_t id = arm_exec_apk_resource_id("string", "eos_login_protocol_scheme");
       if (!id || res_value_resolved(id, &value, &scheme) != 'L' || !luna_epic_return_begin(scheme)) {
-        fprintf(stderr, "[browser] Epic return unavailable, leaving Windows associations unchanged\n");
-        return false;
+        fprintf(stderr, "[browser] Epic return unavailable, using Android browser\n");
+        system_browser = false;
       }
     }
-    if (luna_os_open_https(url)) {
-      fprintf(stderr, "[browser] Epic link opened in Windows default browser\n");
-      return true;
+    if (system_browser) {
+      if (luna_os_open_https(url)) {
+        fprintf(stderr, "[browser] Epic link opened in Windows default browser\n");
+        return true;
+      }
+      luna_epic_return_end();
+      fprintf(stderr, "[browser] Windows could not open the Epic link, using Android browser\n");
     }
-    luna_epic_return_end();
-    fprintf(stderr, "[browser] Windows could not open the Epic link, using Android browser\n");
   }
 #endif
   browser_close(vm);

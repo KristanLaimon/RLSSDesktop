@@ -20,11 +20,11 @@
 
 </div>
 
-Rocket League Sideswipe and related trademarks are the property of Psyonix LLC. RLSS-Desktop is an unofficial fan project, not affiliated with or endorsed by Psyonix or Epic Games.
+> Rocket League Sideswipe and related trademarks are the property of Psyonix LLC. RLSS-Desktop is an unofficial fan project, not affiliated with or endorsed by Psyonix or Epic Games.
 
-Disclaimer: This is an UNOFFICIAL port/translation layer. Not affilated to psionyx nor endorsed by them in any way. Just a hobby proyect as a RLSS player of myself. This doesn't contain advantages against other players and never will! , only Quality of Life patches improvements.
+> Disclaimer: This is an UNOFFICIAL port/translation layer. Not affilated to psionyx nor endorsed by them in any way. Just a hobby proyect as a RLSS player of myself. This doesn't contain advantages against other players and never will! , only Quality of Life patches improvements.
 
-Disclaimer 2: This proyect doesn't host ANY of the original game code/assets. You need to provide a legitimate .APK extracted from your original installation.
+> Disclaimer 2: This proyect doesn't host ANY of the original game code/assets. You need to provide a legitimate .APK extracted from your original installation.
 
 RLSS-Desktop is a translator with an embbeded runtime that allows you to run the game directly in your PC a better alternative to android-emulators. Run natively the game in your PC!
 

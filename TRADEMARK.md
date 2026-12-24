@@ -37,5 +37,3 @@ affiliated with or endorsed by Psyonix or Epic Games; those names are used only
 as a reference. This policy grants no rights to those marks or to any marks of
 third-party dependencies.
 
-To request permission to use the RLSS-Desktop branding, contact the maintainer
-through the repository or at krislimondev@gmail.com.

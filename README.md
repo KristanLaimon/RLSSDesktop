@@ -123,6 +123,14 @@ You can watch this tutorial:
   <img width="852" alt="divider" src="https://github.com/user-attachments/assets/137c9da4-57e9-4cc2-bf90-4508a22ca6c4" />
 </div>
 
+## FAQ
+
+**Why does Windows Defender / SmartScreen flag this program as unsafe?**
+The executable is not signed with a code signing certificate (Authenticode). Those certificates cost money, and this is an unfunded hobby project, so Windows automatically flags unsigned executables from unknown publishers. The full source code is in this repository — you can inspect it or build it yourself.
+
+**The launcher doesn't recognize my `.apk`**
+If you received the file through a messaging platform (Messages, Discord, etc.), it may have arrived packaged as a `.zip` instead of a raw `.apk`. Extract it yourself first (search: "how to extract .apk from an android app?") and select the extracted `.apk`.
+
 ## Building
 
 You need:

@@ -1,5 +1,7 @@
 # Building RLSSDesk on Windows
 
+> This is the minimum instructions, but I need to improve the developer docs of this project. Soon I'll rewrite this. - Atte: KL
+
 RLSSDesk has a Go launcher, a modified Lunaria runtime in `src/`, and an ASTC
 decoder. The portable build brings all three together for Windows x64. Start
 at the repository root in PowerShell; the paths below are relative to it.

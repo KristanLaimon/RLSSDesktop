@@ -11,7 +11,7 @@ No emulator, Raw Performance, Customizable + QOL Patches.
 <a href="https://github.com/KristanLaimon/DESK-RLSS-TOP"><img alt="Stars" src="https://img.shields.io/github/stars/KristanLaimon/DESK-RLSS-TOP?label=Stars&amp;style=flat-square&amp;labelColor=D9D9D9&amp;color=D9D9D9"></a>&nbsp;&nbsp;
 <a href="https://github.com/KristanLaimon/DESK-RLSS-TOP/releases"><img alt="Version" src="https://img.shields.io/github/v/tag/KristanLaimon/DESK-RLSS-TOP?label=Version&amp;style=flat-square&amp;labelColor=D9D9D9&amp;color=D9D9D9"></a>&nbsp;&nbsp;
 <a href="https://github.com/KristanLaimon/DESK-RLSS-TOP/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/KristanLaimon/DESK-RLSS-TOP/total?label=Downloads&amp;style=flat-square&amp;labelColor=D9D9D9&amp;color=D9D9D9"></a>&nbsp;&nbsp;
-<a href="#mit-license--custom-license"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-D9D9D9?style=flat-square&amp;labelColor=D9D9D9&amp;color=D9D9D9"></a>
+<a href="#license"><img alt="License: GPLv3" src="https://img.shields.io/badge/License-GPLv3-D9D9D9?style=flat-square&amp;labelColor=D9D9D9&amp;color=D9D9D9"></a>
 </p>
 
 | <img width="323" alt="Launcher + Configuration" src="https://github.com/user-attachments/assets/45c6777a-65e0-44d1-838d-8b983369d9f0" /> | <video width="375" src="https://github.com/user-attachments/assets/63c29f3f-2837-45a2-b498-25e223421498" controls></video> |
@@ -185,4 +185,10 @@ THANK YOU to:
 
 <p align="center">Thanks for all the sponsors. This helps me a lot to continue with this project, and motivates me to release faster releases.</p>
 
-## MIT License + Custom License
+## License
+
+The RLSS-Desktop code in this repository (the launcher, build tooling, and project scripts) is licensed under the [GNU General Public License v3.0](LICENSE) (GPLv3).
+
+- The modified Lunaria runtime in [`src/`](src/) remains licensed under [MPL 2.0](src/LICENSE), as required by its upstream license.
+- Bundled dependencies and assets keep their own licenses and notices.
+- The project name, logo, and branding are not licensed by the GPLv3. See [TRADEMARK.md](TRADEMARK.md) for the rules on forks and official releases.

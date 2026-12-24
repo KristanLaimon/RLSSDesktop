@@ -108,7 +108,16 @@ though the next build may need downloads.
 (updated by `build.ps1`) and expects `RL_Sideswipe.apk` at the repository root;
 it is separate from the portable launcher workflow.
 
-Run the local checks from PowerShell:
+Run the full test suite from PowerShell:
+
+```powershell
+./test.ps1
+```
+
+It runs the Go unit tests, the launcher and runtime tests, and the ASTC tests
+(through MSYS2 UCRT64) in one pass and prints a per-phase summary. Pass
+`-NoAstc` (or `--no-astc`) to skip the slower ASTC phase. The launcher and
+runtime tests can still be run individually:
 
 ```powershell
 ./tests/test-launcher.ps1
@@ -116,7 +125,7 @@ Run the local checks from PowerShell:
 ```
 
 Both use the system MSYS2 UCRT64 tools. The runtime tests use the SDL3 build
-in `.cache/sdl3/`. The ASTC tests can be run with
+in `.cache/sdl3/`. The ASTC tests can be run standalone with
 `scripts/test-astc.sh` inside MSYS2 UCRT64. See [README.md](README.md) for
 launcher usage and [docs/README.md](docs/README.md) for current runtime
 limitations.

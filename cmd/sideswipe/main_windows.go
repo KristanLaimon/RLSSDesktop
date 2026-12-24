@@ -586,8 +586,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	form := widget.NewForm(items...)
 	config := container.NewVBox(configHeading, form, overlay, region)
 	options := container.NewVBox(container.NewGridWithColumns(2, controller, config), status)
-	credits := container.NewStack(launcherCredits(prefs.Language))
-	window.SetContent(mainMenu(setup, options, play, about, credits))
+	window.SetContent(mainMenu(setup, options, play, about))
 	applyLanguage := func() {
 		for index, field := range fields {
 			items[index].Text = text(field.en, field.es)
@@ -626,7 +625,6 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		configHeading.Refresh()
 		region.SetText(text("Change region in-game", "Cambia la región en el juego"))
 		about.SetText(text("About", "Acerca de"))
-		credits.Objects[0] = launcherCredits(prefs.Language)
 		form.Refresh()
 		refreshPads()
 		updateAPK()

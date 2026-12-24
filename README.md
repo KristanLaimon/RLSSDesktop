@@ -20,7 +20,7 @@ No emulator, Raw Performance, Customizable + QOL Patches.
 
 </div>
 
-@2022 Rocket League Sideswipe and related trademarks belongs to Psyonix respectively. Just used as a reference. Copyright
+Rocket League Sideswipe and related trademarks are the property of Psyonix LLC. RLSS-Desktop is an unofficial fan project, not affiliated with or endorsed by Psyonix or Epic Games.
 
 Disclaimer: This is an UNOFFICIAL port/translation layer. Not affilated to psionyx nor endorsed by them in any way. Just a hobby proyect as a RLSS player of myself. This doesn't contain advantages against other players and never will! , only Quality of Life patches improvements.
 

@@ -1,22 +1,22 @@
 <div align="center">
 
-<img width="728" alt="RLSS-Desktop banner" src="https://github.com/user-attachments/assets/3d747d39-e6d3-4535-8bdd-df9f27c9ecf6" />
+  <img width="728" alt="RLSS-Desktop banner" src="https://github.com/user-attachments/assets/3d747d39-e6d3-4535-8bdd-df9f27c9ecf6" />
 
-<h1 align="center">RLSS-Desktop</h1>
+  <h1 align="center">RLSS-Desktop</h1>
 
-Play Rocket League Sideswipe natively in your PC.<br>
-No emulator, Raw Performance, Customizable + QOL Patches.
+  Play Rocket League Sideswipe natively in your PC.<br>
+  No emulator, Raw Performance, Customizable + QOL Patches.
 
-<p>
-<a href="https://github.com/KristanLaimon/DESK-RLSS-TOP"><img alt="Stars" src="https://img.shields.io/github/stars/KristanLaimon/DESK-RLSS-TOP?label=Stars&amp;style=flat-square&amp;labelColor=D9D9D9&amp;color=D9D9D9"></a>&nbsp;&nbsp;
-<a href="https://github.com/KristanLaimon/DESK-RLSS-TOP/releases"><img alt="Version" src="https://img.shields.io/github/v/tag/KristanLaimon/DESK-RLSS-TOP?label=Version&amp;style=flat-square&amp;labelColor=D9D9D9&amp;color=D9D9D9"></a>&nbsp;&nbsp;
-<a href="https://github.com/KristanLaimon/DESK-RLSS-TOP/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/KristanLaimon/DESK-RLSS-TOP/total?label=Downloads&amp;style=flat-square&amp;labelColor=D9D9D9&amp;color=D9D9D9"></a>&nbsp;&nbsp;
-<a href="#license"><img alt="License: GPLv3" src="https://img.shields.io/badge/License-GPLv3-D9D9D9?style=flat-square&amp;labelColor=D9D9D9&amp;color=D9D9D9"></a>
-</p>
+  <p>
+    <a href="https://github.com/KristanLaimon/DESK-RLSS-TOP"><img alt="Stars" src="https://img.shields.io/github/stars/KristanLaimon/DESK-RLSS-TOP?label=Stars&amp;style=flat-square&amp;labelColor=D9D9D9&amp;color=D9D9D9"></a>&nbsp;&nbsp;
+    <a href="https://github.com/KristanLaimon/DESK-RLSS-TOP/releases"><img alt="Version" src="https://img.shields.io/github/v/tag/KristanLaimon/DESK-RLSS-TOP?label=Version&amp;style=flat-square&amp;labelColor=D9D9D9&amp;color=D9D9D9"></a>&nbsp;&nbsp;
+    <a href="https://github.com/KristanLaimon/DESK-RLSS-TOP/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/KristanLaimon/DESK-RLSS-TOP/total?label=Downloads&amp;style=flat-square&amp;labelColor=D9D9D9&amp;color=D9D9D9"></a>&nbsp;&nbsp;
+    <a href="#license"><img alt="License: GPLv3" src="https://img.shields.io/badge/License-GPLv3-D9D9D9?style=flat-square&amp;labelColor=D9D9D9&amp;color=D9D9D9"></a>
+  </p>
 
-| <img width="323" alt="Launcher + Configuration" src="https://github.com/user-attachments/assets/45c6777a-65e0-44d1-838d-8b983369d9f0" /> | <video width="375" src="https://github.com/user-attachments/assets/63c29f3f-2837-45a2-b498-25e223421498" controls></video> |
-| :---: | :---: |
-| Launcher + Configuration | Gameplay \| Showcase |
+  | <img width="323" alt="Launcher + Configuration" src="https://github.com/user-attachments/assets/45c6777a-65e0-44d1-838d-8b983369d9f0" /> | <video width="375" src="https://github.com/user-attachments/assets/63c29f3f-2837-45a2-b498-25e223421498" controls></video> |
+  | :---: | :---: |
+  | Launcher + Configuration | Gameplay \| Showcase |
 
 </div>
 
@@ -29,60 +29,60 @@ Disclaimer 2: This proyect doesn't host ANY of the original game code/assets. Yo
 RLSS-Desktop is a translator with an embbeded runtime that allows you to run the game directly in your PC a better alternative to android-emulators. Run natively the game in your PC!
 
 <div align="center">
-<img width="631" alt="divider" src="https://github.com/user-attachments/assets/137c9da4-57e9-4cc2-bf90-4508a22ca6c4" />
+  <img width="631" alt="divider" src="https://github.com/user-attachments/assets/137c9da4-57e9-4cc2-bf90-4508a22ca6c4" />
 </div>
 
 <div align="center">
-<img width="178" alt="Features" src="https://github.com/user-attachments/assets/37a55b60-3211-45e9-9255-516e98d2ae79" />
+  <img width="178" alt="Features" src="https://github.com/user-attachments/assets/37a55b60-3211-45e9-9255-516e98d2ae79" />
 </div>
 
 <table width="100%">
-<tr>
-<td align="left"><img width="192" alt="Controller Support:" src="https://github.com/user-attachments/assets/b49fffcf-6393-4646-b280-d99dfba79fb9" /></td>
-<td align="right"><img width="161" alt="Controller Users" src="https://github.com/user-attachments/assets/f0591537-5731-4fb4-80e6-8a9b77368db7" /></td>
-</tr>
+  <tr>
+    <td align="left"><img width="192" alt="Controller Support:" src="https://github.com/user-attachments/assets/b49fffcf-6393-4646-b280-d99dfba79fb9" /></td>
+    <td align="right"><img width="161" alt="Controller Users" src="https://github.com/user-attachments/assets/f0591537-5731-4fb4-80e6-8a9b77368db7" /></td>
+  </tr>
 </table>
 
 <div align="center">
-<img width="852" alt="Controller Support" src="https://github.com/user-attachments/assets/abe9befc-4fef-4e02-bde9-d40e6389ec03" />
+  <img width="852" alt="Controller Support" src="https://github.com/user-attachments/assets/abe9befc-4fef-4e02-bde9-d40e6389ec03" />
 </div>
 
 <div align="center">
-Bluetooth, wired, xbox, generic, playstation, whatever you want to use
+  Bluetooth, wired, xbox, generic, playstation, whatever you want to use
 </div>
 
 <br>
 
 <table width="100%">
-<tr>
-<td align="left"><img width="194" alt="Control mappings:" src="https://github.com/user-attachments/assets/12d2ee62-4e61-4b77-a4ef-f07587e9183b" /></td>
-<td align="right"><img width="161" alt="Controller Users" src="https://github.com/user-attachments/assets/f0591537-5731-4fb4-80e6-8a9b77368db7" /></td>
-</tr>
+  <tr>
+    <td align="left"><img width="194" alt="Control mappings:" src="https://github.com/user-attachments/assets/12d2ee62-4e61-4b77-a4ef-f07587e9183b" /></td>
+    <td align="right"><img width="161" alt="Controller Users" src="https://github.com/user-attachments/assets/f0591537-5731-4fb4-80e6-8a9b77368db7" /></td>
+  </tr>
 </table>
 
 <div align="center">
-<img width="855" alt="Control mappings" src="https://github.com/user-attachments/assets/3e48fde7-0412-4aa9-b61c-69dc5746f619" />
+  <img width="855" alt="Control mappings" src="https://github.com/user-attachments/assets/3e48fde7-0412-4aa9-b61c-69dc5746f619" />
 </div>
 
 <div align="center">
-Configure your buttons!, change your boost to RT or flip mid-air with A
+  Configure your buttons!, change your boost to RT or flip mid-air with A
 </div>
 
 <div align="center">
-This is native map control input to game configuration no "on-top" mapping like android emulators, no more specific software controller. Play your way.
+  This is native map control input to game configuration no "on-top" mapping like android emulators, no more specific software controller. Play your way.
 </div>
 
 <br>
 
 <table width="100%">
-<tr>
-<td align="left"><img width="218" alt="Keyboard mappings:" src="https://github.com/user-attachments/assets/752dc4a7-0e88-4c94-a738-dd249d4a1463" /></td>
-<td align="right"><img width="132" alt="Hybrid Users" src="https://github.com/user-attachments/assets/c907fb1b-4c43-47cd-bc9e-f013a834a650" /></td>
-</tr>
+  <tr>
+    <td align="left"><img width="218" alt="Keyboard mappings:" src="https://github.com/user-attachments/assets/752dc4a7-0e88-4c94-a738-dd249d4a1463" /></td>
+    <td align="right"><img width="132" alt="Hybrid Users" src="https://github.com/user-attachments/assets/c907fb1b-4c43-47cd-bc9e-f013a834a650" /></td>
+  </tr>
 </table>
 
 <div align="center">
-<img width="812" alt="Keyboard mappings" src="https://github.com/user-attachments/assets/5f408c08-3e23-44c8-b9bf-8945abc01db3" />
+  <img width="812" alt="Keyboard mappings" src="https://github.com/user-attachments/assets/5f408c08-3e23-44c8-b9bf-8945abc01db3" />
 </div>
 
 What bout hybrid users? I thought of them. You can use controller and keyboard (configurable as well) at the same time. All native input, not "on-top" mapping. Or play only with keyboard.
@@ -90,19 +90,19 @@ What bout hybrid users? I thought of them. You can use controller and keyboard (
 <br>
 
 <div align="center">
-<img width="306" alt="Configurable Graphic Settings" src="https://github.com/user-attachments/assets/1cfbfd39-8d65-4501-91c3-a79c0ad87f61" />
+  <img width="306" alt="Configurable Graphic Settings" src="https://github.com/user-attachments/assets/1cfbfd39-8d65-4501-91c3-a79c0ad87f61" />
 </div>
 
 <div align="center">
-<img width="370" alt="Graphic settings" src="https://github.com/user-attachments/assets/dd673201-eb77-4ac0-b78c-628f9235db2f" />
+  <img width="370" alt="Graphic settings" src="https://github.com/user-attachments/assets/dd673201-eb77-4ac0-b78c-628f9235db2f" />
 </div>
 
 <div align="center">
-<img width="631" alt="divider" src="https://github.com/user-attachments/assets/137c9da4-57e9-4cc2-bf90-4508a22ca6c4" />
+  <img width="631" alt="divider" src="https://github.com/user-attachments/assets/137c9da4-57e9-4cc2-bf90-4508a22ca6c4" />
 </div>
 
 <div align="center">
-<img width="230" alt="Installation" src="https://github.com/user-attachments/assets/f3f19324-4450-47fd-883f-2ff43ee8c42a" />
+  <img width="230" alt="Installation" src="https://github.com/user-attachments/assets/f3f19324-4450-47fd-883f-2ff43ee8c42a" />
 </div>
 
 > You ned to have a legitimate copy of the game in your hands as an .APK, extract it from your original installation first.
@@ -115,11 +115,11 @@ What bout hybrid users? I thought of them. You can use controller and keyboard (
 You can watch this tutorial:
 
 <div align="center">
-<video width="741" src="https://github.com/user-attachments/assets/89f27388-9377-432b-8717-8023c04a1262" controls></video>
+  <video width="741" src="https://github.com/user-attachments/assets/89f27388-9377-432b-8717-8023c04a1262" controls></video>
 </div>
 
 <div align="center">
-<img width="852" alt="divider" src="https://github.com/user-attachments/assets/137c9da4-57e9-4cc2-bf90-4508a22ca6c4" />
+  <img width="852" alt="divider" src="https://github.com/user-attachments/assets/137c9da4-57e9-4cc2-bf90-4508a22ca6c4" />
 </div>
 
 ## Building

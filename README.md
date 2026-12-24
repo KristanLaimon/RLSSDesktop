@@ -23,7 +23,7 @@
 
 > Rocket League Sideswipe and related trademarks are the property of Psyonix LLC. RLSS-Desktop is an unofficial fan project, not affiliated with or endorsed by Psyonix or Epic Games.
 
-> Disclaimer: This is an UNOFFICIAL port/translation layer. Not affilated to psionyx nor endorsed by them in any way. Just a hobby proyect as a RLSS player of myself. This doesn't contain advantages against other players and never will! , only Quality of Life patches improvements.
+> Disclaimer: This is an UNOFFICIAL port/translation layer. Just a hobby proyect as a RLSS player of myself. This doesn't contain advantages against other players and never will! , only Quality of Life patches improvements.
 
 > Disclaimer 2: This proyect doesn't host ANY of the original game code/assets. You need to provide a legitimate .APK extracted from your original installation.
 
@@ -143,7 +143,7 @@ I'm a day 1 loyal RLSS player which happens that I'm also a developer.
 - Psionyx ignores suggestions in their official RLSS Discord Server.
 - There are bugs and essential features that should be in base game that for some reason or another aren't.
 
-This project is a (fan) love letter to the game. I hope players could enjoy this game better this way, or make Psionyx react in some way, if the latter never happens.
+This project is a (fan) love letter to the game and a gift to RLSS community. I hope players could enjoy this game better this way, or make Psionyx react in some way, if the latter never happens....
 
 ### The near future
 

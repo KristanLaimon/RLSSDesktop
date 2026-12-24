@@ -1,4 +1,5 @@
 <div align="center">
+<img width="2910" height="944" alt="image" src="https://github.com/user-attachments/assets/3d747d39-e6d3-4535-8bdd-df9f27c9ecf6" />
 
 <image_banner>
 
@@ -13,15 +14,20 @@ No emulator, Raw Performance, Customizable + QOL Patches.
 
 </div>
 
-<div align="center">
+<div align="center"> 
 
 <image_badge_stars> <image_badge_version> <image_badge_downloads> <image_badge_license>
 
 </div>
 
+
+
+
+
+
 <div align="center">
 
-| <image_launcher_configuration> | <image_gameplay_showcase> |
+| <img width="1293" height="1068" alt="image" src="https://github.com/user-attachments/assets/45c6777a-65e0-44d1-838d-8b983369d9f0" /> | <video src="https://github.com/user-attachments/assets/63c29f3f-2837-45a2-b498-25e223421498" controls></video> |
 | :---: | :---: |
 | Launcher + Configuration | Gameplay \| Showcase |
 
@@ -38,20 +44,25 @@ RLSS-Desktop is a translator with an embbeded runtime that allows you to run the
 ---
 
 <div align="center">
-
+   
+<img width="711" height="246" alt="image" src="https://github.com/user-attachments/assets/37a55b60-3211-45e9-9255-516e98d2ae79" />
 <image_features_title>
 
 </div>
 
 <div align="center">
 
+<img width="768" height="124" alt="image" src="https://github.com/user-attachments/assets/b49fffcf-6393-4646-b280-d99dfba79fb9" />
 <image_controller_support_title> &nbsp;&nbsp;&nbsp;&nbsp; <image_controller_users_title>
+<img width="645" height="123" alt="image" src="https://github.com/user-attachments/assets/f0591537-5731-4fb4-80e6-8a9b77368db7" />
 
 </div>
 
 <div align="center">
 
 <image_controller_support>
+<img width="3410" height="1398" alt="image" src="https://github.com/user-attachments/assets/abe9befc-4fef-4e02-bde9-d40e6389ec03" />
+
 
 </div>
 
@@ -63,12 +74,15 @@ Bluetooth, wired, xbox, generic, playstation, whatever you want to use
 
 <div align="center">
 
+<img width="777" height="124" alt="image" src="https://github.com/user-attachments/assets/12d2ee62-4e61-4b77-a4ef-f07587e9183b" />
 <image_control_mappings_title> &nbsp;&nbsp;&nbsp;&nbsp; <image_controller_users_title>
+<img width="645" height="123" alt="image" src="https://github.com/user-attachments/assets/f0591537-5731-4fb4-80e6-8a9b77368db7" />
 
 </div>
 
 <div align="center">
 
+<img width="3422" height="1702" alt="image" src="https://github.com/user-attachments/assets/3e48fde7-0412-4aa9-b61c-69dc5746f619" />
 <image_control_mappings>
 
 </div>
@@ -86,13 +100,15 @@ This is native map control input to game configuration no "on-top" mapping like 
 </div>
 
 <div align="center">
-
+   
+<img width="874" height="124" alt="image" src="https://github.com/user-attachments/assets/752dc4a7-0e88-4c94-a738-dd249d4a1463" />
 <image_keyboard_mappings_title> &nbsp;&nbsp;&nbsp;&nbsp; <image_hybrid_users_title>
+<img width="530" height="123" alt="image" src="https://github.com/user-attachments/assets/c907fb1b-4c43-47cd-bc9e-f013a834a650" />
 
 </div>
 
 <div align="center">
-
+<img width="3248" height="1520" alt="image" src="https://github.com/user-attachments/assets/5f408c08-3e23-44c8-b9bf-8945abc01db3" />
 <image_keyboard_mappings>
 
 </div>
@@ -105,19 +121,26 @@ What bout hybrid users? I thought of them. You can use controller and keyboard (
 
 <div align="center">
 
+<img width="1223" height="124" alt="image" src="https://github.com/user-attachments/assets/1cfbfd39-8d65-4501-91c3-a79c0ad87f61" />
 <image_configurable_graphic_settings_title>
 
 </div>
 
 <div align="center">
-
+<img width="1479" height="1446" alt="image" src="https://github.com/user-attachments/assets/dd673201-eb77-4ac0-b78c-628f9235db2f" />
 <image_graphic_settings>
 
 </div>
 
----
+<img width="2524" height="48" alt="image" src="https://github.com/user-attachments/assets/137c9da4-57e9-4cc2-bf90-4508a22ca6c4" />
+
 
 <div align="center">
+
+<img width="920" height="246" alt="image" src="https://github.com/user-attachments/assets/f3f19324-4450-47fd-883f-2ff43ee8c42a" />
+
+
+
 
 <image_installation_title>
 
@@ -133,7 +156,7 @@ What bout hybrid users? I thought of them. You can use controller and keyboard (
 You can watch this tutorial:
 
 <div align="center">
-
+<video src="https://github.com/user-attachments/assets/89f27388-9377-432b-8717-8023c04a1262" controls></video>
 <image_installation_tutorial>
 
 </div>

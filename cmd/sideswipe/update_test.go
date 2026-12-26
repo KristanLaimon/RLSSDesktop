@@ -27,6 +27,7 @@ func TestLauncherReleases(t *testing.T) {
 			{Tag: "v0.17.0", Assets: []updateAsset{asset("v0.17.0", updaterAssetLabel)}},
 			{Tag: "v0.18.0", Draft: true, Assets: []updateAsset{asset("v0.18.0", updaterAssetLabel)}},
 		}
+		releases[0].Assets[0].URL = "https://github.com/KristanLaimon/RLSSDesktop/releases/download/v0.15.0-beta/RLSSDesk.exe"
 		releases[4].Assets[0].Digest = ""
 		if err := json.NewEncoder(w).Encode(releases); err != nil {
 			t.Error(err)

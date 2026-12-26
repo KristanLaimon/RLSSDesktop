@@ -116,7 +116,7 @@ What about hybrid users? You can use controller and keyboard (configurable as we
 Use **Update** in the launcher to see what's new and install a newer release.
 Use **Versions manager** to view release notes and switch to an older build.
 If you install a build marked **No updater**, get a newer `RLSSDesk.exe` from
-[GitHub Releases](https://github.com/KristanLaimon/DESK-RLSS-TOP/releases) when you want to switch again.
+[GitHub Releases](https://github.com/KristanLaimon/RLSSDesktop/releases) when you want to switch again.
 See the [changelog](CHANGELOG.md) for release history.
 
 You can watch this tutorial:

@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	updateRepository  = "KristanLaimon/DESK-RLSS-TOP"
+	updateRepository  = "KristanLaimon/RLSSDesktop"
 	updateAssetName   = "RLSSDesk.exe"
 	updaterAssetLabel = "RLSSDesk launcher with version manager"
 	maxUpdateSize     = 512 << 20

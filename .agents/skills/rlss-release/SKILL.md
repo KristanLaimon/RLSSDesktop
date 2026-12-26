@@ -5,7 +5,7 @@ description: Prepare or publish an official RLSSDesk Windows release. Use for RL
 
 # RLSSDesk releases
 
-Work from the root of `KristanLaimon/DESK-RLSS-TOP`. The root tracks `src/version.json`, and `src` also has its own Git history.
+Work from the root of `KristanLaimon/RLSSDesktop`. The root tracks `src/version.json`, and `src` also has its own Git history.
 
 ## Prepare the release
 
@@ -15,9 +15,9 @@ Work from the root of `KristanLaimon/DESK-RLSS-TOP`. The root tracks `src/versio
 
 ## Publish and verify
 
-A request to prepare notes or create/edit this skill is local work. A request to publish an official GitHub release authorizes the one release-tag push, subject to any current no-push instruction. The public target is `origin` at `KristanLaimon/DESK-RLSS-TOP`. Publish through the root repository only.
+A request to prepare notes or create/edit this skill is local work. A request to publish an official GitHub release authorizes the one release-tag push, subject to any current no-push instruction. The public target is `origin` at `KristanLaimon/RLSSDesktop`. Some checkouts still use its previous name, `KristanLaimon/DESK-RLSS-TOP`. Publish through the root repository only.
 
 1. Verify the remote URL, GitHub CLI access, the exact root commit to release, and the commits it would expose beyond the public branch. Confirm the tag's commit contains the intended changelog, version, code, and [release workflow](../../../.github/workflows/release.yml). Omit dirty or unrelated work. Check for an existing local tag, remote tag, or GitHub release with that version. Reuse a matching tag and verify or resume an existing release. If a tag points at another commit, stop and report the conflict.
 2. Create an annotated root tag on the verified commit and push that tag alone. Use `git push --no-follow-tags origin "refs/tags/${tag}:refs/tags/${tag}"` in PowerShell with `$tag` set to the release version. The tag push triggers `release.yml`, which builds and tests Windows, extracts the tagged changelog section, and publishes `RLSSDesk.exe`. Tags with prerelease suffixes publish as GitHub prereleases.
-3. Find the push run with `gh run list --repo KristanLaimon/DESK-RLSS-TOP --workflow release.yml --event push --branch $tag --commit $commit`, where `$commit` is the tagged commit SHA. Follow that run through completion and inspect any failed steps. Rerun failed jobs if a transient failure leaves the release safe to retry. If the source needs a fix after the tag has been pushed, resolve a new release version before publishing again. [GitHub CLI run list](https://cli.github.com/manual/gh_run_list)
-4. Verify the official GitHub release is published with the expected tag, channel, and notes. Check that `RLSSDesk.exe` has the label `RLSSDesk launcher with version manager` and a SHA-256 digest in `gh api repos/KristanLaimon/DESK-RLSS-TOP/releases/tags/<tag>`. Report the release and workflow links, or the exact step still blocked.
+3. Find the push run with `gh run list --repo KristanLaimon/RLSSDesktop --workflow release.yml --event push --branch $tag --commit $commit`, where `$commit` is the tagged commit SHA. Follow that run through completion and inspect any failed steps. Rerun failed jobs if a transient failure leaves the release safe to retry. If the source needs a fix after the tag has been pushed, resolve a new release version before publishing again. [GitHub CLI run list](https://cli.github.com/manual/gh_run_list)
+4. Verify the official GitHub release is published with the expected tag, channel, and notes. Check that `RLSSDesk.exe` has the label `RLSSDesk launcher with version manager` and a SHA-256 digest in `gh api repos/KristanLaimon/RLSSDesktop/releases/tags/<tag>`. Report the release and workflow links, or the exact step still blocked.

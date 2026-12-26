@@ -100,7 +100,7 @@ func showVersionManager(window fyne.Window, language launcherLanguage, releases 
 		if release.Tag == launcherUpdateVersion {
 			label += text(" · Installed", " · Instalada")
 		}
-		if release.Installer.Label != updaterAssetLabel {
+		if !release.hasUpdater() {
 			label += text(" · No updater", " · Sin actualizador")
 		}
 		choices[i] = label
@@ -114,7 +114,7 @@ func showVersionManager(window fyne.Window, language launcherLanguage, releases 
 	var installing bool
 	install := widget.NewButton(text("Install and restart", "Instalar y reiniciar"), func() {
 		release := releases[versions.SelectedIndex()]
-		if release.Installer.Label != updaterAssetLabel {
+		if !release.hasUpdater() {
 			warning := dialog.NewConfirm(fmt.Sprintf(text("Install %s?", "¿Instalar %s?"), release.Tag),
 				text("This version has no updater. To update again, download a newer RLSSDesk.exe from GitHub Releases.",
 					"Esta versión no tiene actualizador. Para actualizar de nuevo, descarga un RLSSDesk.exe más reciente desde GitHub Releases."),

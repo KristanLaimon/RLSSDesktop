@@ -2,6 +2,7 @@
 param(
     [string]$Ndk = '',
     [string]$ReleaseTag = '',
+    [string]$ReleaseBranch = '',
     [Alias('build-lunaria')]
     [switch]$BuildLunaria,
     [Alias('build-sdl3')]
@@ -461,20 +462,25 @@ try {
     if ($metadata.version -isnot [string] -or $metadata.version -notmatch '\A[A-Za-z0-9][A-Za-z0-9.+-]*\z') {
         throw 'src/version.json debe contener una version valida.'
     }
-    $branchName = & git branch --show-current
-    if ($LASTEXITCODE -ne 0) { throw 'No se pudo obtener la rama de Git.' }
-    if (-not $branchName) { $branchName = 'detached' }
-    $commitID = & git rev-parse --short HEAD
-    if ($LASTEXITCODE -ne 0 -or -not $commitID) { throw 'No se pudo obtener el commit de Git.' }
-    $launcherVersion = "$($metadata.version)-$branchName-$commitID"
     $launcherUpdateVersion = $metadata.version
     if ($ReleaseTag) {
         if ($ReleaseTag -cnotmatch '\Av(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z') {
             throw "Invalid release tag '$ReleaseTag'. Use vMAJOR.MINOR.PATCH with an optional prerelease suffix."
         }
-        $launcherVersion = $ReleaseTag
         $launcherUpdateVersion = $ReleaseTag
     }
+    $branchName = & git branch --show-current
+    if ($LASTEXITCODE -ne 0) { throw 'No se pudo obtener la rama de Git.' }
+    if (-not $branchName -and $ReleaseTag) {
+        $tagMessage = & git for-each-ref --format='%(contents)' "refs/tags/$ReleaseTag"
+        if ($LASTEXITCODE -ne 0) { throw "Could not read the annotation for '$ReleaseTag'." }
+        $tagBranch = [regex]::Match(($tagMessage -join "`n"), '(?m)^Release-Branch: (?<name>\S+)$')
+        $branchName = if ($tagBranch.Success) { $tagBranch.Groups['name'].Value } else { $ReleaseBranch }
+    }
+    if (-not $branchName) { $branchName = 'detached' }
+    $commitID = & git rev-parse --short HEAD
+    if ($LASTEXITCODE -ne 0 -or -not $commitID) { throw 'No se pudo obtener el commit de Git.' }
+    $launcherVersion = "$launcherUpdateVersion-$branchName-$commitID"
 
     Write-Host ''
     Write-StatusLine -Label 'Version' -Value $launcherVersion -ValueColor White

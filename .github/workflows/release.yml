@@ -42,7 +42,8 @@ jobs:
       - name: Build Windows launcher
         env:
           MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
-        run: ./build.ps1 -Ndk $env:ANDROID_NDK_LATEST_HOME -ReleaseTag $env:GITHUB_REF_NAME
+          RELEASE_BRANCH_FALLBACK: ${{ github.event.repository.default_branch }}
+        run: ./build.ps1 -Ndk $env:ANDROID_NDK_LATEST_HOME -ReleaseTag $env:GITHUB_REF_NAME -ReleaseBranch $env:RELEASE_BRANCH_FALLBACK
       - name: Test launcher
         env:
           MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
@@ -74,9 +75,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          args=()
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
-            args+=(--prerelease)
-          fi
-          gh release create "$GITHUB_REF_NAME" "dist/RLSSDesk.exe#RLSSDesk launcher with version manager" \
-            --verify-tag --title "RLSSDesk $GITHUB_REF_NAME" --notes-file release-notes.md "${args[@]}"
+          gh release create "$GITHUB_REF_NAME" dist/RLSSDesk.exe \
+            --verify-tag --title "RLSSDesk $GITHUB_REF_NAME" --notes-file release-notes.md

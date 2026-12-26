@@ -15,11 +15,11 @@ import (
 )
 
 const (
-	updateRepository  = "KristanLaimon/RLSSDesktop"
-	updateAssetName   = "RLSSDesk.exe"
-	updaterAssetLabel = "RLSSDesk launcher with version manager"
-	maxUpdateSize     = 512 << 20
-	releasesPerPage   = 100
+	updateRepository    = "KristanLaimon/RLSSDesktop"
+	updateAssetName     = "RLSSDesk.exe"
+	firstUpdaterVersion = "v0.16.0-beta"
+	maxUpdateSize       = 512 << 20
+	releasesPerPage     = 100
 )
 
 // build.ps1 sets the comparison version without the local build suffix.
@@ -39,7 +39,6 @@ type launcherRelease struct {
 
 type updateAsset struct {
 	Name   string `json:"name"`
-	Label  string `json:"label"`
 	Size   int64  `json:"size"`
 	Digest string `json:"digest"`
 	URL    string `json:"browser_download_url"`
@@ -98,12 +97,17 @@ func latestLauncherUpdate(releases []launcherRelease, installed string) (launche
 	}
 	for _, release := range releases {
 		version := releaseVersion(release.Tag)
-		if release.Installer.Label == updaterAssetLabel && compareReleaseVersions(version, current) > 0 &&
-			(current[3] != "" || (!release.Prerelease && version[3] == "")) {
+		if release.Installer.URL != "" && !release.Prerelease && release.hasUpdater() &&
+			compareReleaseVersions(version, current) > 0 {
 			return release, nil
 		}
 	}
 	return launcherRelease{}, nil
+}
+
+func (release launcherRelease) hasUpdater() bool {
+	version := releaseVersion(release.Tag)
+	return version != nil && compareReleaseVersions(version, releaseVersion(firstUpdaterVersion)) >= 0
 }
 
 func downloadLauncherUpdate(ctx context.Context, client *http.Client, asset updateAsset, destination io.Writer) error {

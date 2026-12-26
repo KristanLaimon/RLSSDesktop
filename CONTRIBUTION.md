@@ -10,12 +10,11 @@ at the repository root in PowerShell; the paths below are relative to it.
 
 1. Move the relevant entries from **Unreleased** in [CHANGELOG.md](CHANGELOG.md) into a version heading such as `## [v0.16.0-beta]`.
 2. Set the same version in `src/version.json` and commit the release changes.
-3. Create and push a matching tag to the official repository. Use `vMAJOR.MINOR.PATCH` for a stable release or add a SemVer prerelease suffix for a preview.
+3. Create and push a matching annotated tag to the official repository. Add `Release-Branch: <branch>` to the tag annotation so the launcher can show the source branch in its version. The launcher also shows the short commit hash.
 
 GitHub Actions builds the portable Windows executable and publishes the tagged
-changelog section with `RLSSDesk.exe`. **Update** offers stable releases to
-stable installations and includes previews for preview installations.
-**Versions manager** shows both.
+changelog section with `RLSSDesk.exe`. Beta tags publish as normal GitHub
+releases and are available through **Update** and **Versions manager**.
 
 ## What you need
 

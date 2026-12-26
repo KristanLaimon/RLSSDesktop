@@ -166,7 +166,17 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	}
 	apkLabel := widget.NewLabel("")
 	apkLabel.Truncation = fyne.TextTruncateEllipsis
-	var play *widget.Button
+	var play, update, versions *widget.Button
+	var updateBusy bool
+	setUpdateButtonsEnabled := func(enabled bool) {
+		if enabled {
+			update.Enable()
+			versions.Enable()
+		} else {
+			update.Disable()
+			versions.Disable()
+		}
+	}
 	apkMissing := launcherImage("apk-missing.png")
 	apkReady := launcherImage("apk-ready.png")
 	updateAPK := func() {
@@ -179,7 +189,9 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 			apkLabel.SetText(filepath.Base(apk))
 			apkMissing.Hide()
 			apkReady.Show()
-			play.Enable()
+			if !updateBusy {
+				play.Enable()
+			}
 		}
 	}
 	browse := widget.NewButton("", func() {
@@ -359,6 +371,9 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	var job *winjob.JobObject
 	var stopDiscord func()
 	window.SetCloseIntercept(func() {
+		if updateBusy {
+			return
+		}
 		closing = true
 		if job != nil {
 			_ = job.Close()
@@ -400,6 +415,18 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		confirm.SetDismissText(text("Cancel", "Cancelar"))
 		confirm.Show()
 	})
+	openReleases := func(manageVersions bool) {
+		updateBusy = true
+		setUpdateButtonsEnabled(false)
+		play.Disable()
+		showLauncherReleases(window, prefs.Language, manageVersions, func() {
+			updateBusy = false
+			setUpdateButtonsEnabled(true)
+			updateAPK()
+		})
+	}
+	update = widget.NewButton("", func() { openReleases(false) })
+	versions = widget.NewButton("", func() { openReleases(true) })
 	play = widget.NewButton("", func() {
 		if err := fps.Validate(); err != nil {
 			showError(err)
@@ -415,6 +442,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 			return
 		}
 		play.Disable()
+		setUpdateButtonsEnabled(false)
 		browse.Disable()
 		languageSelect.Disable()
 		signOut.Disable()
@@ -472,6 +500,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				if checkErr != nil {
 					status.SetText("")
 					browse.Enable()
+					setUpdateButtonsEnabled(true)
 					languageSelect.Enable()
 					signOut.Enable()
 					updateAPK()
@@ -519,6 +548,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 					}
 					status.SetText("")
 					browse.Enable()
+					setUpdateButtonsEnabled(true)
 					languageSelect.Enable()
 					signOut.Enable()
 					updateAPK()
@@ -565,6 +595,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 						job = nil
 						stopDiscord = nil
 						browse.Enable()
+						setUpdateButtonsEnabled(true)
 						languageSelect.Enable()
 						signOut.Enable()
 						updateAPK()
@@ -621,7 +652,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	form := widget.NewForm(items...)
 	config := container.NewVBox(configHeading, form, overlay, region, signOut)
 	options := container.NewVBox(container.NewGridWithColumns(2, controller, config), status)
-	window.SetContent(mainMenu(setup, options, play, creditsButton, about))
+	window.SetContent(mainMenu(setup, options, play, update, versions, creditsButton, about))
 	applyLanguage := func() {
 		for index, field := range fields {
 			items[index].Text = text(field.en, field.es)
@@ -644,6 +675,8 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		performance.SetSelectedIndex(performanceIndex)
 		browse.SetText(text("Select .APK", "Elegir .APK"))
 		play.SetText(text("Play", "Jugar"))
+		update.SetText(text("Update", "Actualizar"))
+		versions.SetText(text("Versions manager", "Gestor de versiones"))
 		scan.SetText(text("Detect controllers", "Detectar mandos"))
 		configurePad.SetText(text("Configure buttons…", "Configurar botones…"))
 		configureKeyboard.SetText(text("Configure keyboard…", "Configurar teclado…"))

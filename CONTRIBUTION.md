@@ -6,6 +6,17 @@ RLSSDesk has a Go launcher, a modified Lunaria runtime in `src/`, and an ASTC
 decoder. The portable build brings all three together for Windows x64. Start
 at the repository root in PowerShell; the paths below are relative to it.
 
+## Publishing a release
+
+1. Move the relevant entries from **Unreleased** in [CHANGELOG.md](CHANGELOG.md) into a version heading such as `## [v0.16.0-beta]`.
+2. Set the same version in `src/version.json` and commit the release changes.
+3. Create and push a matching tag to the official repository. Use `vMAJOR.MINOR.PATCH` for a stable release or add a SemVer prerelease suffix for a preview.
+
+GitHub Actions builds the portable Windows executable and publishes the tagged
+changelog section with `RLSSDesk.exe`. **Update** offers stable releases to
+stable installations and includes previews for preview installations.
+**Versions manager** shows both.
+
 ## What you need
 
 - Git and Go 1.26 or newer on `PATH` (see `go.mod` for the current Go version).

@@ -151,7 +151,7 @@ func loadingScreen() (*fyne.Container, *fyne.Animation) {
 	return scene, animation
 }
 
-func mainMenu(setup, options, play, credits, about fyne.CanvasObject) fyne.CanvasObject {
+func mainMenu(setup, options, play, update, versions, credits, about fyne.CanvasObject) fyne.CanvasObject {
 	background := launcherImage("arena.png")
 	background.FillMode = canvas.ImageFillStretch
 	version := launcherParagraph(launcherVersion)
@@ -162,6 +162,8 @@ func mainMenu(setup, options, play, credits, about fyne.CanvasObject) fyne.Canva
 		launcherPlacement{setup, .45, .035, .53, .15},
 		launcherPlacement{container.NewVScroll(options), .45, .19, .53, .61},
 		launcherPlacement{launcherTextSize(play, 23), .438, .893, .137, .072},
+		launcherPlacement{update, .023, .823, .112, .064},
+		launcherPlacement{versions, .147, .823, .193, .064},
 		launcherPlacement{credits, .77, .901, .098, .064},
 		launcherPlacement{about, .882, .901, .098, .064},
 		launcherPlacement{version, .018, .91, .40, .085},

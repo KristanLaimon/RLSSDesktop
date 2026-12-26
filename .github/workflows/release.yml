@@ -1,0 +1,82 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - run: git config --global core.autocrlf input
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Read release notes
+        run: ./scripts/release-notes.ps1 -Tag $env:GITHUB_REF_NAME | Set-Content -Encoding utf8 release-notes.md
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make ca-certificates curl unzip bzip2
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-glfw mingw-w64-ucrt-x86_64-angleproject
+            mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-libsystre mingw-w64-ucrt-x86_64-libtre
+            mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-vulkan-headers mingw-w64-ucrt-x86_64-ca-certificates
+      - name: Build Windows launcher
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: ./build.ps1 -Ndk $env:ANDROID_NDK_LATEST_HOME -ReleaseTag $env:GITHUB_REF_NAME
+      - name: Test launcher
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+          CGO_ENABLED: '1'
+        run: |
+          $toolchain = Join-Path $env:MSYS2_ROOT 'ucrt64/bin'
+          $env:PATH = "$toolchain;$env:PATH"
+          $env:CC = Join-Path $toolchain 'gcc.exe'
+          go test ./cmd/sideswipe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rlssdesk-release
+          if-no-files-found: error
+          path: |
+            dist/RLSSDesk.exe
+            release-notes.md
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: rlssdesk-release
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          args=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" "dist/RLSSDesk.exe#RLSSDesk launcher with version manager" \
+            --verify-tag --title "RLSSDesk $GITHUB_REF_NAME" --notes-file release-notes.md "${args[@]}"

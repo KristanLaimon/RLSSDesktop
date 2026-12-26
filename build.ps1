@@ -1,6 +1,7 @@
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [string]$Ndk = '',
+    [string]$ReleaseTag = '',
     [Alias('build-lunaria')]
     [switch]$BuildLunaria,
     [Alias('build-sdl3')]
@@ -466,6 +467,14 @@ try {
     $commitID = & git rev-parse --short HEAD
     if ($LASTEXITCODE -ne 0 -or -not $commitID) { throw 'No se pudo obtener el commit de Git.' }
     $launcherVersion = "$($metadata.version)-$branchName-$commitID"
+    $launcherUpdateVersion = $metadata.version
+    if ($ReleaseTag) {
+        if ($ReleaseTag -cnotmatch '\Av(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z') {
+            throw "Invalid release tag '$ReleaseTag'. Use vMAJOR.MINOR.PATCH with an optional prerelease suffix."
+        }
+        $launcherVersion = $ReleaseTag
+        $launcherUpdateVersion = $ReleaseTag
+    }
 
     Write-Host ''
     Write-StatusLine -Label 'Version' -Value $launcherVersion -ValueColor White
@@ -772,7 +781,7 @@ try {
         & (Join-Path $toolchainBin 'windres.exe') --input-format=rc --output-format=coff --input $iconScript --output $iconObject
         if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar el icono de RLSSDesk ($LASTEXITCODE)." }
         Write-Host "  Building RLSSDesk $launcherVersion ..." -ForegroundColor Cyan
-        & go build -trimpath -ldflags "-H=windowsgui -X=main.launcherVersion=$launcherVersion" -o dist/RLSSDesk.exe ./cmd/sideswipe
+        & go build -trimpath -ldflags "-H=windowsgui -X=main.launcherVersion=$launcherVersion -X=main.launcherUpdateVersion=$launcherUpdateVersion" -o dist/RLSSDesk.exe ./cmd/sideswipe
         if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar RLSSDesk ($LASTEXITCODE)." }
     } finally {
         Remove-Item -LiteralPath $iconScript

@@ -1,5 +1,11 @@
-﻿{
+{
   "name": "rlss-map-maker",
   "private": true,
-  "scripts": { "start": "bun run server.ts", "test": "bun test" }
+  "scripts": {
+    "start": "bun run server.ts",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0"
+  }
 }

@@ -1,0 +1,12 @@
+﻿{
+  "version": 2,
+  "name": "Highline",
+  "field": { "width": 1200, "height": 700, "floor": 620 },
+  "ball": { "x": 600, "y": 330, "radius": 32 },
+  "car": { "x": 350, "y": 585 },
+  "goals": {
+    "left": { "top": 250, "height": 190, "depth": 90 },
+    "right": { "top": 170, "height": 190, "depth": 90 }
+  },
+  "platforms": [{ "x": 480, "y": 465, "width": 240, "height": 22 }]
+}

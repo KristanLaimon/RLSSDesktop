@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11151d">
+  <title>Map Maker — RLSSDesk</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">M<span>✦</span></span><div><strong>MAP MAKER</strong><small>RLSSDESK / CREATIVE TOOLS</small></div></div>
+    <div class="top-actions"><span class="local-badge"><i></i> LOCAL WORKSPACE</span><label class="button secondary import">Import map<input id="import" type="file" accept=".rlssmap,application/json"></label><button class="button primary" id="save">Save map <span>↗</span></button></div>
+  </header>
+
+  <main class="workspace">
+    <aside class="sidebar">
+      <div class="section-head"><span>01 / MAP SETUP</span><span class="subtle">EDITOR</span></div>
+      <label class="field-label" for="map-name">Map name</label>
+      <input id="map-name" class="text-input" maxlength="80" autocomplete="off">
+      <p class="field-hint">A place to practice your own way.</p>
+      <div class="divider"></div>
+      <div class="section-head"><span>02 / GOALS</span><span class="subtle">HEIGHT</span></div>
+      <div class="goal-card blue"><div class="goal-title"><span><i></i> BLUE GOAL</span><output id="left-value"></output></div><label for="left-top">Opening position</label><input id="left-top" type="range" min="0" step="10"><div class="range-labels"><span>HIGHER</span><span>LOWER</span></div></div>
+      <div class="goal-card orange"><div class="goal-title"><span><i></i> ORANGE GOAL</span><output id="right-value"></output></div><label for="right-top">Opening position</label><input id="right-top" type="range" min="0" step="10"><div class="range-labels"><span>HIGHER</span><span>LOWER</span></div></div>
+      <div class="divider"></div>
+      <div class="section-head"><span>03 / OBJECTS</span><span class="subtle">DRAG TO MOVE</span></div>
+      <div class="object-list"><button class="object active" data-select="ball"><span class="object-icon ball-icon">◉</span><span><b>Ball</b><small>Starting position</small></span><span class="object-arrow">↗</span></button><button class="object" data-select="car"><span class="object-icon car-icon">▰</span><span><b>Car</b><small>Starting position</small></span><span class="object-arrow">↗</span></button><div id="platform-list"></div></div>
+      <button class="add-button" id="add-platform">＋ <span>Add platform</span></button>
+      <p class="field-hint">Drag an object, or focus the field and use arrow keys.</p>
+    </aside>
+
+    <section class="editor">
+      <div class="editor-heading"><div><div class="eyebrow"><span>YOUR WORKSPACE</span> <span class="slash">/</span> <span id="mode-label">EDIT MODE</span></div><h1 id="title">Highline</h1><p>Make your own space to play.</p></div><div class="mode-switch" role="group" aria-label="Editor mode"><button id="edit" class="selected" aria-pressed="true">✎ <span>Edit</span></button><button id="test" aria-pressed="false">▶ <span>Test map</span></button></div></div>
+      <div class="canvas-frame"><div class="canvas-top"><span><i></i> <span id="canvas-status">LIVE PREVIEW</span></span><span><span id="field-size">1200 × 700</span> <b> / </b> SIDE VIEW</span></div><div class="canvas-wrap"><canvas id="field" width="1200" height="700" tabindex="0" aria-label="Map preview. Select an object and drag it to change its position, or use arrow keys."></canvas></div><div class="canvas-bottom"><span id="canvas-hint"><span class="key-icon">↗</span> Drag a selected object to place it</span><span id="coordinate">FIELD / 01</span></div></div>
+      <div class="touch-controls" id="touch-controls" hidden><button type="button" data-control="a" aria-label="Drive left">←</button><button type="button" data-control="d" aria-label="Drive right">→</button><button type="button" data-control=" " aria-label="Jump">JUMP ↑</button></div>
+      <div class="bottom-row"><div class="note"><span class="note-icon">✦</span><div><strong>Built for experimenting.</strong><p>Test mode is a browser simulation. Custom maps don't load in Sideswipe yet.</p></div></div><div class="controls-hint" id="controls-hint"><span>TEST CONTROLS</span><kbd>A</kbd><kbd>D</kbd> move <kbd>SPACE</kbd> jump <kbd>R</kbd> reset</div></div>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </section>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

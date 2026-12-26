@@ -1,0 +1,5 @@
+﻿{
+  "name": "rlss-map-maker",
+  "private": true,
+  "scripts": { "start": "bun run server.ts", "test": "bun test" }
+}

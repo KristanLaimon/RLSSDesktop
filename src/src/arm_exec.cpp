@@ -24,6 +24,7 @@
 #include "lib/inc/log_assert.h"
 #include "luna_boot.h"
 #include "luna_rlimit.h"
+#include "luna_rlssmap.h"
 #ifdef _WIN32
 #include "luna_windows_socket_options.h"
 #endif
@@ -31788,6 +31789,7 @@ extern "C" int arm_exec_network_enabled(void)
 
 extern "C" void arm_exec_set_network_enabled(int enabled)
 {
+  if (LUNARIA_ENV("LUNARIA_RLSSMAP_DATA")) enabled = 0;
   arm_lock_acquire();
   dvm_network_set_enabled(enabled != 0);
   if (!enabled) {
@@ -74839,6 +74841,24 @@ static constexpr uint32_t SIDESWIPE_WIDGET_CONSTRUCT = UINT32_MAX;
 static constexpr uint32_t SIDESWIPE_WIDGET_DESTRUCT = UINT32_MAX - 1u;
 static constexpr uint32_t SIDESWIPE_MATCH_CLOCK_HOOK = UINT32_MAX - 2u;
 static constexpr uint32_t SIDESWIPE_MENU_EVENT = UINT32_MAX - 3u;
+static constexpr uint32_t SIDESWIPE_MAP_PHYSICS_TRACE = UINT32_MAX - 4u;
+static constexpr uint32_t SIDESWIPE_MAP_CHAIN_TRACE = UINT32_MAX - 5u;
+static constexpr uint32_t SIDESWIPE_MAP_PRIMITIVE_TRACE = UINT32_MAX - 6u;
+static constexpr uint32_t SIDESWIPE_MAP_HUD_TRACE = UINT32_MAX - 7u;
+static constexpr uint32_t SIDESWIPE_MAP_ADD_WORLD = UINT32_MAX - 9u;
+static LunaMap g_sideswipe_map;
+static bool sideswipe_map_ready() {
+  static const bool ready = luna_parse_map(LUNARIA_ENV("LUNARIA_RLSSMAP_DATA"), g_sideswipe_map);
+  return ready;
+}
+[[noreturn]] static void sideswipe_map_error(const char *reason) {
+  fprintf(stderr, "[rlssmap] %s\n", reason);
+  exit(EXIT_FAILURE);
+}
+static GuestVA g_sideswipe_map_ball;
+static GuestVA g_sideswipe_map_level;
+static thread_local bool g_sideswipe_map_nested_chain;
+static thread_local bool g_sideswipe_map_nested_draw;
 static constexpr size_t sideswipe_menu_bottom_count = 6;
 static constexpr size_t sideswipe_menu_button_count = 11;
 static bool g_sideswipe_menu_hook_ready;
@@ -74901,6 +74921,7 @@ static void sideswipe_install_activity_hook(ArmExecCtx &ctx, const char *path,
       !guest_range_hits_rx(construct, 4) || ctx.mem.read32(construct) != save_widget_argument ||
       !guest_range_hits_rx(destruct, 4) || ctx.mem.read32(destruct) != save_widget_argument) {
     fprintf(stderr, "[rlssdesk-ui] Widget lifecycle hooks unavailable for this Sideswipe build\n");
+    if (LUNARIA_ENV("LUNARIA_RLSSMAP_DATA")) exit(EXIT_FAILURE);
     return;
   }
   g_sideswipe_ue_base = base;
@@ -74911,6 +74932,33 @@ static void sideswipe_install_activity_hook(ArmExecCtx &ctx, const char *path,
       ctx.mem.read32(process_event) == 0xa90257f6) {
     a64_install_code_hook_at(ctx, process_event, SIDESWIPE_MENU_EVENT);
     g_sideswipe_menu_hook_ready = true;
+  }
+  if (LUNARIA_ENV("LUNARIA_RLSSMAP_DATA")) {
+    const auto *offline = LUNARIA_ENV("LUNARIA_NET");
+    const auto *training = LUNARIA_ENV("LUNARIA_RLSSMAP");
+    struct MapHook { uint32_t offset, instruction, handler; };
+    const MapHook hooks[] = {
+      {0x64b4c7c, 0xf81e0ff3, SIDESWIPE_MAP_PHYSICS_TRACE},
+      {0x64b7d98, 0xa9bb67fa, SIDESWIPE_MAP_CHAIN_TRACE},
+      {0x56cac08, 0xa9be4ff4, SIDESWIPE_MAP_PRIMITIVE_TRACE},
+      {0x5893000, 0xd10143ff, SIDESWIPE_MAP_HUD_TRACE},
+      {0x64b4cd0, 0xa9bd57f6, SIDESWIPE_MAP_ADD_WORLD},
+    };
+    if (!sideswipe_map_ready() || !offline || !luna_streq(offline, "0") ||
+        !training || !luna_streq(training, "1") || dvm_network_enabled() || !g_sideswipe_menu_hook_ready) {
+      fprintf(stderr, "[rlssmap] Invalid map, incompatible game, or offline mode not enabled\n");
+      exit(EXIT_FAILURE);
+    }
+    for (const auto &hook : hooks) {
+      const auto site = base + hook.offset;
+      if (!guest_range_hits_rx(site, 4) || ctx.mem.read32(site) != hook.instruction) {
+        fprintf(stderr, "[rlssmap] Unsupported game build\n"); exit(EXIT_FAILURE);
+      }
+      a64_install_code_hook_at(ctx, site, hook.handler);
+      if (a64_code_hook_for(site) != hook.handler) {
+        fprintf(stderr, "[rlssmap] Could not install a required map hook\n"); exit(EXIT_FAILURE);
+      }
+    }
   }
   const uint32_t clock_site = base + sideswipe_eos_presence_call;
   constexpr uint32_t call_eos_presence = 0x942fecdf; // bl EOS_PresenceModification_SetRawRichText@plt
@@ -74941,7 +74989,7 @@ static std::string sideswipe_unreal_name(ArmMemory &mem, GuestVA object) {
   const auto *text = mem.try_ptr(entry + 6, length);
   if (!text || !std::all_of(text, text + length, [](uint8_t c) {
         return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-               (c >= '0' && c <= '9') || c == '_';
+               (c >= '0' && c <= '9') || c == '_' || c == '-';
       })) return {};
   return std::string(reinterpret_cast<const char *>(text), length);
 }
@@ -76773,6 +76821,222 @@ public:
      * handler is free to use the register file it was given. */
     if (ex == E::Breakpoint && ctx && jit64) {
       const uint32_t handler = a64_code_hook_for(a64_canon_va(pc));
+      if (handler == SIDESWIPE_MAP_ADD_WORLD) {
+        const GuestVA component = jit64->GetRegister(0);
+        const auto owner = sideswipe_read_guest<GuestVA>(ctx->mem, component + 0x28);
+        if (sideswipe_unreal_name(ctx->mem, owner) == "BP_Ball_C") {
+          g_sideswipe_map_ball = owner;
+          const auto circles = sideswipe_read_guest<GuestVA>(ctx->mem, component + 0x228);
+          const auto count = sideswipe_read_guest<uint32_t>(ctx->mem, component + 0x230);
+          if (count != 1 || !ctx->mem.try_ptr(circles, sizeof(float)))
+            sideswipe_map_error("Ball collision shape is unavailable");
+          const float radius = g_sideswipe_map.ball_radius * g_sideswipe_map.scale();
+          memcpy(ctx->mem.try_ptr(circles, sizeof radius), &radius, sizeof radius);
+        }
+        const GuestVA sp = jit64->GetSP() - 48;
+        ctx->mem.write64(sp, jit64->GetRegister(22));
+        ctx->mem.write64(sp + 8, jit64->GetRegister(21));
+        jit64->SetSP(sp); jit64->SetPC(pc + 4u);
+        return;
+      }
+      if (handler == SIDESWIPE_MAP_PRIMITIVE_TRACE) {
+        const GuestVA component = jit64->GetRegister(0);
+        const GuestVA owner = sideswipe_read_guest<GuestVA>(ctx->mem, component + 0x28);
+        const auto owner_name = sideswipe_unreal_name(ctx->mem, owner);
+        if (owner_name == "BallPlayerStart" || owner_name == "BluePlayerStartA2") {
+          const auto &map = g_sideswipe_map;
+          const auto position = owner_name == "BallPlayerStart" ? map.world(map.ball_x, map.ball_y) : map.world(map.car_x, map.car_y);
+          const float x = position.x, z = position.z;
+          const auto write_float = [&](GuestVA at, float value) {
+            uint32_t bits; memcpy(&bits, &value, sizeof bits); ctx->mem.write32(at, bits);
+          };
+          write_float(component + 0x134, x); write_float(component + 0x13c, z);
+          write_float(component + 0x1f0, x); write_float(component + 0x1f8, z);
+        }
+        const GuestVA sp = jit64->GetSP() - 32;
+        ctx->mem.write64(sp, jit64->GetRegister(20));
+        ctx->mem.write64(sp + 8, jit64->GetRegister(19));
+        jit64->SetSP(sp); jit64->SetPC(pc + 4u);
+        return;
+      }
+      if (handler == SIDESWIPE_MAP_CHAIN_TRACE) {
+        const GuestVA component = jit64->GetRegister(0), chain = jit64->GetRegister(1);
+        if (!g_sideswipe_map_nested_chain && sideswipe_unreal_name(ctx->mem, component) == "SplineBody") {
+          const auto prefab = sideswipe_read_guest<GuestVA>(ctx->mem, component + 0x28);
+          g_sideswipe_map_level = sideswipe_read_guest<GuestVA>(ctx->mem, prefab + 0x28);
+          {
+            const GuestVA vertices = sideswipe_read_guest<GuestVA>(ctx->mem, chain);
+            const auto count = sideswipe_read_guest<uint32_t>(ctx->mem, chain + 8);
+            const auto points = g_sideswipe_map.boundary();
+            if (count < std::size(points) || !ctx->mem.try_ptr(vertices, sizeof points))
+              sideswipe_map_error("Arena collision shape is unavailable");
+            {
+              memcpy(ctx->mem.try_ptr(vertices, sizeof points), points.data(), sizeof points);
+              ctx->mem.write32(chain + 8, (uint32_t)std::size(points));
+              if (sideswipe_read_guest<uint32_t>(ctx->mem, component + 0x260) == 0) {
+                const uint32_t scratch = arm_malloc(*ctx, 128);
+                if (!scratch) sideswipe_map_error("Could not allocate platform collision shapes");
+                {
+                  const GuestVA shape = a64_guest_va(scratch), points_va = shape + 80;
+                  for (const auto &platform_data : g_sideswipe_map.platforms) {
+                    const auto platform = g_sideswipe_map.platform(platform_data);
+                    memcpy(ctx->mem.try_ptr(shape, 80), ctx->mem.try_ptr(chain, 80), 80);
+                    memcpy(ctx->mem.try_ptr(points_va, sizeof platform), platform.data(), sizeof platform);
+                    ctx->mem.write64(shape, points_va);
+                    ctx->mem.write32(shape + 8, 4);
+                    ctx->mem.write32(shape + 12, 4);
+                    *ctx->mem.try_ptr(shape + 16, 1) = 1;
+                    g_sideswipe_map_nested_chain = true;
+                    {
+                      SvcCallerStackGuard caller(jit64->GetSP(), true);
+                      call_guest_cb64(*ctx, pc, component, shape, 0, 0, nullptr, 0);
+                    }
+                    g_sideswipe_map_nested_chain = false;
+                  }
+                  arm_free(*ctx, scratch);
+                }
+              }
+            }
+          }
+        }
+        const GuestVA sp = jit64->GetSP() - 80;
+        ctx->mem.write64(sp, jit64->GetRegister(26));
+        ctx->mem.write64(sp + 8, jit64->GetRegister(25));
+        jit64->SetSP(sp);
+        jit64->SetPC(pc + 4u);
+        return;
+      }
+      if (handler == SIDESWIPE_MAP_PHYSICS_TRACE) {
+        const GuestVA component = jit64->GetRegister(0);
+        const GuestVA owner = sideswipe_read_guest<GuestVA>(ctx->mem, component + 0x28);
+        const auto component_name = sideswipe_unreal_name(ctx->mem, component);
+        const auto owner_name = sideswipe_unreal_name(ctx->mem, owner);
+        if (component_name == "PhysicsBody") {
+          const auto write_float = [&](GuestVA at, float value) {
+            uint32_t bits;
+            memcpy(&bits, &value, sizeof bits);
+            ctx->mem.write32(at, bits);
+          };
+          if (owner_name == "Goal-Volume_Blue" || owner_name == "Goal-Volume_Orange") {
+            const auto polygons = sideswipe_read_guest<GuestVA>(ctx->mem, component + 0x248);
+            const auto vertices = sideswipe_read_guest<GuestVA>(ctx->mem, polygons);
+            const auto vertex_count = sideswipe_read_guest<uint32_t>(ctx->mem, polygons + 8);
+            if (sideswipe_read_guest<uint32_t>(ctx->mem, component + 0x250) != 1 ||
+                (vertex_count != 4 && vertex_count != 6) || !ctx->mem.try_ptr(vertices, 32))
+              sideswipe_map_error("Goal collision shape is unavailable");
+            {
+              const auto &map = g_sideswipe_map;
+              const auto goal = owner_name == "Goal-Volume_Blue" ? map.left : map.right;
+              float sx = 0, sz = 0;
+              memcpy(&sx, ctx->mem.try_ptr(component + 0x1fc, 4), 4);
+              memcpy(&sz, ctx->mem.try_ptr(component + 0x204, 4), 4);
+              if (!std::isfinite(sx) || !std::isfinite(sz) || std::abs(sx) <= .01f || std::abs(sz) <= .01f)
+                sideswipe_map_error("Goal transform is invalid");
+              {
+                const float depth = goal.depth * map.scale() / std::abs(sx);
+                const float height = goal.height * map.scale() / std::abs(sz);
+                const float points[][2] = {{0, 0}, {depth, 0}, {depth, height}, {0, height}};
+                memcpy(ctx->mem.try_ptr(vertices, sizeof points), points, sizeof points);
+                ctx->mem.write32(polygons + 8, 4);
+              }
+              const float z = map.world(0, goal.top + goal.height).z;
+              const float x = map.world(owner_name == "Goal-Volume_Blue" ? map.left.depth : map.width - map.right.depth, 0).x;
+              write_float(component + 0x134, x); write_float(component + 0x1f0, x);
+              write_float(component + 0x120, z);
+              write_float(component + 0x13c, z);
+              write_float(component + 0x1f8, z);
+            }
+          }
+        }
+        const GuestVA sp = jit64->GetSP() - 32;
+        ctx->mem.write64(sp, jit64->GetRegister(19));
+        jit64->SetSP(sp);
+        jit64->SetPC(pc + 4u);
+        return;
+      }
+      if (handler == SIDESWIPE_MAP_HUD_TRACE) {
+        if (!g_sideswipe_map_nested_draw) {
+          const GuestVA hud = jit64->GetRegister(0);
+          {
+            const auto canvas = sideswipe_read_guest<GuestVA>(ctx->mem, hud + 0x280);
+            const auto controller = sideswipe_read_guest<GuestVA>(ctx->mem, hud + 0x230);
+            const auto canvas_class = sideswipe_read_guest<GuestVA>(ctx->mem, canvas + 0x10);
+            const auto controller_class = sideswipe_read_guest<GuestVA>(ctx->mem, controller + 0x10);
+            const auto draw = sideswipe_unreal_function(ctx->mem, canvas_class, "K2_DrawLine");
+            const auto project = sideswipe_unreal_function(ctx->mem, controller_class, "ProjectWorldLocationToScreen");
+            const uint32_t scratch = canvas && controller && draw && project ? arm_malloc(*ctx, 128) : 0;
+            if (scratch) {
+              const GuestVA params = a64_guest_va(scratch), line = params + 64;
+              g_sideswipe_map_nested_draw = true;
+              SvcCallerStackGuard caller(jit64->GetSP(), true);
+              static GuestVA scaled_visual, hidden_level;
+              if (g_sideswipe_map_ball) {
+                const auto visual = sideswipe_read_guest<GuestVA>(ctx->mem, g_sideswipe_map_ball + 0x2b8);
+                const auto root = sideswipe_read_guest<GuestVA>(ctx->mem, visual + 0x140);
+                const auto klass = sideswipe_read_guest<GuestVA>(ctx->mem, visual + 0x10);
+                const auto set_scale = sideswipe_unreal_function(ctx->mem, klass, "SetActorScale3D");
+                const auto source = ctx->mem.try_ptr(root + 0x14c, 12);
+                if (visual && root && set_scale && source && visual != scaled_visual) {
+                  float scale[3]; memcpy(scale, source, sizeof scale);
+                  const float factor = g_sideswipe_map.ball_radius * g_sideswipe_map.scale() / 150.f;
+                  for (auto &value : scale) value *= factor;
+                  memcpy(ctx->mem.try_ptr(params, sizeof scale), scale, sizeof scale);
+                  call_guest_cb64(*ctx, a64_guest_va(g_sideswipe_ue_base + 0x3e15670), visual, set_scale, params, 0, nullptr, 0);
+                  scaled_visual = visual;
+                }
+              }
+              if (g_sideswipe_map_level && hidden_level != g_sideswipe_map_level) {
+                const auto actors = sideswipe_read_guest<GuestVA>(ctx->mem, g_sideswipe_map_level + 0xa0);
+                const auto count = sideswipe_read_guest<uint32_t>(ctx->mem, g_sideswipe_map_level + 0xa8);
+                if (actors && count < 10000 && ctx->mem.try_ptr(actors, count * sizeof(GuestVA))) {
+                  for (uint32_t i = 0; i < count; ++i) {
+                    const auto actor = sideswipe_read_guest<GuestVA>(ctx->mem, actors + i * sizeof(GuestVA));
+                    const auto name = sideswipe_unreal_name(ctx->mem, actor);
+                    if (name.find("SM_BSC_Field_Goal") != 0 && name.find("BP_BSC_Field_GoalOutline") != 0 &&
+                        name.find("Blockout_Field_GoalArrows") != 0) continue;
+                    const auto klass = sideswipe_read_guest<GuestVA>(ctx->mem, actor + 0x10);
+                    const auto hide = sideswipe_unreal_function(ctx->mem, klass, "SetActorHiddenInGame");
+                    if (!hide) continue;
+                    *ctx->mem.try_ptr(params, 1) = 1;
+                    call_guest_cb64(*ctx, a64_guest_va(g_sideswipe_ue_base + 0x3e15670), actor, hide, params, 0, nullptr, 0);
+                  }
+                  hidden_level = g_sideswipe_map_level;
+                }
+              }
+              const auto draw_path = [&](const auto &points, bool loop) {
+                std::vector<std::array<float, 2>> projected(points.size());
+                std::vector<bool> visible(points.size());
+                for (size_t i = 0; i < points.size(); ++i) {
+                  memset(ctx->mem.try_ptr(params, 32), 0, 32);
+                  const float position[3] = {points[i].x - 2240.f, 0.f, points[i].z};
+                  memcpy(ctx->mem.try_ptr(params, 12), position, 12);
+                  call_guest_cb64(*ctx, a64_guest_va(g_sideswipe_ue_base + 0x3e15670), controller, project, params, 0, nullptr, 0);
+                  visible[i] = *ctx->mem.try_ptr(params + 0x15, 1) != 0;
+                  memcpy(projected[i].data(), ctx->mem.try_ptr(params + 12, 8), 8);
+                }
+                const size_t edges = loop ? points.size() : points.size() - 1;
+                for (size_t i = 0; i < edges; ++i) {
+                  const size_t next = (i + 1) % points.size();
+                  if (!visible[i] || !visible[next]) continue;
+                  const float draw_args[9] = {projected[i][0], projected[i][1], projected[next][0], projected[next][1], 8.f, 1.f, 0.f, 1.f, 1.f};
+                  memcpy(ctx->mem.try_ptr(line, sizeof draw_args), draw_args, sizeof draw_args);
+                  call_guest_cb64(*ctx, a64_guest_va(g_sideswipe_ue_base + 0x3e15670), canvas, draw, line, 0, nullptr, 0);
+                }
+              };
+              if (sideswipe_map_ready()) {
+                draw_path(g_sideswipe_map.boundary(), false);
+                for (const auto &platform : g_sideswipe_map.platforms)
+                  draw_path(g_sideswipe_map.platform(platform), true);
+              }
+              g_sideswipe_map_nested_draw = false;
+              arm_free(*ctx, scratch);
+            }
+          }
+        }
+        jit64->SetSP(jit64->GetSP() - 80);
+        jit64->SetPC(pc + 4u);
+        return;
+      }
       if (handler == SIDESWIPE_MENU_EVENT) {
         SideswipeMenuScreen *screen = nullptr;
         bool dispatched = false;

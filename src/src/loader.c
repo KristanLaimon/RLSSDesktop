@@ -3003,6 +3003,10 @@ main(int argc, const char *argv[])
   /* Keep loader milestones in chronological order when stdout and stderr are
    * redirected to one startup log.  Fully buffered stdout otherwise leaves
    * "loading module" and dependency messages at the end of the file. */
+  if (argc == 2 && !strcmp(argv[1], "--rlssmap-capabilities")) {
+    puts("rlssmap-v2");
+    return 0;
+  }
   if (argc == 2 && !strcmp(argv[1], "--list-gamepads"))
     return arm_exec_list_gamepads();
 #ifdef _WIN32

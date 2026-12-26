@@ -1,6 +1,6 @@
 # RLSSDesk Map Maker
 
-From this directory, run `bun run start` and open <http://127.0.0.1:3000>.
+From this directory, run `bun run start` and open the localhost address printed by the server.
 No packages need to be installed. Press Ctrl+C to stop the server.
 
 The editor opens **Highline**, a custom flat arena with two goals at different
@@ -14,7 +14,14 @@ Save creates a new `.rlssmap` in `map-maker/maps/` without overwriting other
 files. Import reopens version 2 files. Run `bun test` for the map validation,
 simulation, and local API tests.
 
-Version 2 files describe custom geometry for the browser test. The current
-Sideswipe runtime only loads version 1 descriptors for built-in arenas; it
-cannot yet load these custom shapes or goal positions. The browser simulation
-uses its own physics and is not a verification of Sideswipe gameplay.
+To test a saved map in Sideswipe, run this from the project root:
+
+```powershell
+./Run-Training.ps1 -Map ./map-maker/maps/your-map.rlssmap
+```
+
+Use the filename returned by Save. You can also launch the included example
+with `./Run-Training.ps1 -Map ./map-maker/examples/highline.rlssmap`.
+The game runs offline with its own physics; the browser simulation is a quick
+preview and can behave differently. The runtime draws the custom layout as a
+bright outline over the stadium backdrop.

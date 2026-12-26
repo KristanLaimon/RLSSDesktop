@@ -26,7 +26,7 @@ try {
     $epicObject = Join-Path $output 'luna_epic_windows.o'
     Invoke-RuntimeTestCommand gcc.exe ($flags + @('-c', 'src/src/luna_epic_windows.c', '-o', $epicObject))
     foreach ($name in @('file_identity', 'random_fd', 'socket_options', 'poll', 'timezone',
-                         'rlimit', 'audio_clock', 'browser', 'epic_return', 'resident', 'gamepad', 'window_fit', 'angle_cache')) {
+                         'rlimit', 'audio_clock', 'browser', 'epic_return', 'resident', 'gamepad', 'window_fit', 'angle_cache', 'rlssmap')) {
         $source = "src/test/sideswipe_${name}_test"
         $exe = Join-Path $output "$name.exe"
         if (Test-Path -LiteralPath "$source.cpp") {

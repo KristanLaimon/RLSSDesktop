@@ -72,6 +72,7 @@ try {
     $phases = New-Object System.Collections.Generic.List[object]
     $phases.Add([pscustomobject]@{ Name = 'go'; Title = 'Go unit tests (cmd/sideswipe)' })
     $phases.Add([pscustomobject]@{ Name = 'launcher'; Title = 'Launcher test (tests/test-launcher.ps1)' })
+    $phases.Add([pscustomobject]@{ Name = 'training'; Title = 'Offline map launcher test (tests/test-training.ps1)' })
     $phases.Add([pscustomobject]@{ Name = 'runtime'; Title = 'Runtime test (tests/test-runtime.ps1)' })
     if (-not $NoAstc) {
         $phases.Add([pscustomobject]@{ Name = 'astc'; Title = 'ASTC test (scripts/test-astc.sh)' })
@@ -180,6 +181,11 @@ try {
                     }
                     'launcher' {
                         $output = @(& powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'tests/test-launcher.ps1') 2>&1 |
+                            ForEach-Object { [string]$_ })
+                        $exitCode = $LASTEXITCODE
+                    }
+                    'training' {
+                        $output = @(& powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'tests/test-training.ps1') 2>&1 |
                             ForEach-Object { [string]$_ })
                         $exitCode = $LASTEXITCODE
                     }

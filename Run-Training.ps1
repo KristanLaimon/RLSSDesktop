@@ -16,7 +16,8 @@ foreach ($path in @($Map, $runtimeExe, $gameApk, $toolchainBin, $certificateBund
 $mapData = Get-Content -LiteralPath $Map -Raw | ConvertFrom-Json
 $assetPath = '^/Game/[A-Za-z0-9_/]+(?:\.[A-Za-z0-9_]+)?$'
 if ($mapData.version -ne 1 -or $mapData.arena -isnot [string] -or $mapData.gameMode -isnot [string] -or
-    $mapData.arena -notmatch $assetPath -or $mapData.gameMode -notmatch $assetPath) {
+    $mapData.arena -notmatch $assetPath -or $mapData.gameMode -notmatch $assetPath -or
+    @($mapData.PSObject.Properties.Name | Where-Object { $_ -notin @('version', 'arena', 'gameMode') }).Count -ne 0) {
     throw 'Invalid .rlssmap: expected version 1 and Unreal asset paths for arena and gameMode.'
 }
 

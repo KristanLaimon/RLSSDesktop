@@ -19,6 +19,64 @@ extern "C" void dvm_set_gamepad(bool connected);
 #include <utility>
 #include <vector>
 
+struct LunaMenuNavigation {
+  int selection = -1;
+  int direction = 0;
+  int vertical_direction = 0;
+  bool accepting = false;
+
+  void reset() { *this = {}; }
+  bool move(int next_direction, int count, int top_count = 5) {
+    const bool pressed = next_direction && next_direction != direction;
+    direction = next_direction;
+    if (!pressed) return false;
+    const int first = selection >= count ? count : 0;
+    const int length = first ? top_count : count;
+    selection = selection < 0 ? (next_direction < 0 ? count - 2 : 0)
+                               : first + (selection - first + next_direction + length) % length;
+    return true;
+  }
+  bool move_vertical(int next_direction, int bottom_count = 6, int top_count = 5) {
+    const bool pressed = next_direction && next_direction != vertical_direction;
+    vertical_direction = next_direction;
+    if (!pressed) return false;
+    if (selection < 0) selection = bottom_count - 1;
+    if (next_direction < 0 && selection < bottom_count) {
+      selection = bottom_count + selection * (top_count - 1) / (bottom_count - 1);
+      return true;
+    }
+    if (next_direction > 0 && selection >= bottom_count) {
+      selection = (selection - bottom_count) * (bottom_count - 1) / (top_count - 1);
+      return true;
+    }
+    return false;
+  }
+  bool accept(bool pressed, int default_selection) {
+    const bool activated = pressed && !accepting;
+    accepting = pressed;
+    if (activated && selection < 0) selection = default_selection;
+    return activated;
+  }
+};
+
+struct LunaMenuPoint { float x, y; };
+
+inline int luna_menu_next(const std::vector<LunaMenuPoint> &points, int selected, int dx, int dy) {
+  if (points.empty() || (!dx && !dy)) return -1;
+  if (selected < 0 || selected >= (int)points.size()) return 0;
+  int best = -1;
+  float best_score = 0;
+  for (size_t i = 0; i < points.size(); ++i) {
+    if ((int)i == selected) continue;
+    const float x = points[i].x - points[selected].x, y = points[i].y - points[selected].y;
+    const float along = x * dx + y * dy, across = x * dy - y * dx;
+    if (along <= 1.f) continue;
+    const float score = along * along + 4.f * across * across;
+    if (best < 0 || score < best_score) { best = (int)i; best_score = score; }
+  }
+  return best;
+}
+
 template<typename Read>
 int luna_find_gamepad(int preferred_slot, bool allow_other_slots, Read read) {
   if (preferred_slot >= 0 && read(preferred_slot)) return preferred_slot;

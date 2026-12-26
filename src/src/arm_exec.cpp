@@ -19213,6 +19213,9 @@ static luna_touch_state g_touch_state = {};
 static std::deque<TouchEvent> g_touch_queue;
 static TouchEvent g_touch_cur = {1, 0.f, 0.f, 0, 0}; /* current (last-popped) */
 static bool g_touch_down = false;
+static void sideswipe_main_menu_input(const GLFWgamepadstate &raw, bool active, LunaPadState &pad);
+static void sideswipe_main_menu_mouse();
+static void sideswipe_menu_flush_touch(uint64_t now);
 
 static int64_t touch_now_ms(void) {
   struct timespec ts;
@@ -19672,6 +19675,7 @@ static void glfw_mouse_button_cb(GLFWwindow *w, int button, int action, int) {
 }
 
 static void glfw_cursor_pos_cb(GLFWwindow *, double cx, double cy) {
+  sideswipe_main_menu_mouse();
   window_to_surface(&cx, &cy);
   if (g_touch_down && edge_back_pointer(-1, (float)cx, (float)cy)) return;
   if (luna_overlay_pointer(cx, cy, -1)) return;
@@ -20209,6 +20213,9 @@ static void poll_gamepad() {
                          previous.buttons[LunaPadState::right_trigger])
       : LunaPadState{};
   physical_left_trigger_held = pad.buttons[LunaPadState::left_trigger];
+  sideswipe_main_menu_input(raw, active >= 0 && gameplay_focused && !luna_ime_active() &&
+                            !luna_overlay_guest_keys_captured(), pad);
+  sideswipe_menu_flush_touch(now);
   if (keyboard_enabled) {
     if (!gameplay_focused || luna_ime_active() || luna_overlay_guest_keys_captured())
       keyboard_gamepad.clear();
@@ -74823,6 +74830,43 @@ static void a64_install_code_hook_at(ArmExecCtx &ctx, uint32_t canon, uint32_t h
 static constexpr uint32_t SIDESWIPE_WIDGET_CONSTRUCT = UINT32_MAX;
 static constexpr uint32_t SIDESWIPE_WIDGET_DESTRUCT = UINT32_MAX - 1u;
 static constexpr uint32_t SIDESWIPE_MATCH_CLOCK_HOOK = UINT32_MAX - 2u;
+static constexpr uint32_t SIDESWIPE_MENU_EVENT = UINT32_MAX - 3u;
+static constexpr size_t sideswipe_menu_bottom_count = 6;
+static constexpr size_t sideswipe_menu_button_count = 11;
+static bool g_sideswipe_menu_hook_ready;
+struct SideswipeMenuScreen {
+  GuestVA widget = 0, tick = 0, back = 0;
+  std::array<GuestVA, sideswipe_menu_button_count> buttons{}, actions{}, colors{};
+  LunaMenuNavigation navigation;
+  int bottom_count = 0, top_count = 0;
+  bool back_held = false;
+  unsigned dirty = 0;
+  int action = -1;
+};
+static SideswipeMenuScreen g_sideswipe_menu, g_sideswipe_garage;
+struct SideswipeGenericButton {
+  GuestVA widget = 0, color_function = 0;
+  uint32_t id = 0;
+  float x = 0, y = 0, color[4] = {1, 1, 1, 1};
+  bool back = false;
+};
+struct SideswipeColorEvent {
+  SideswipeGenericButton button;
+  bool selected = false;
+};
+static struct {
+  std::vector<GuestVA> widgets;
+  std::vector<SideswipeGenericButton> buttons;
+  std::deque<SideswipeColorEvent> colors;
+  GuestVA root = 0, user_widget_class = 0;
+  uint64_t next_scan = 0;
+  unsigned generation = 0, scanned_generation = 0;
+  SideswipeGenericButton selected;
+  int horizontal = 0, vertical = 0;
+  bool accept = false, back = false, tap = false;
+  float tap_x = 0, tap_y = 0;
+  GuestVA direct_root = 0;
+} g_sideswipe_generic;
 static constexpr uint32_t sideswipe_eos_presence_call = 0x6529014;
 static constexpr uint32_t sideswipe_eos_presence_plt = 0x7124390;
 static uint32_t g_sideswipe_ue_base;
@@ -74854,6 +74898,12 @@ static void sideswipe_install_activity_hook(ArmExecCtx &ctx, const char *path,
   g_sideswipe_ue_base = base;
   a64_install_code_hook_at(ctx, construct, SIDESWIPE_WIDGET_CONSTRUCT);
   a64_install_code_hook_at(ctx, destruct, SIDESWIPE_WIDGET_DESTRUCT);
+  const uint32_t process_event = base + 0x3e15670;
+  if (guest_range_hits_rx(process_event, 4) &&
+      ctx.mem.read32(process_event) == 0xa90257f6) {
+    a64_install_code_hook_at(ctx, process_event, SIDESWIPE_MENU_EVENT);
+    g_sideswipe_menu_hook_ready = true;
+  }
   const uint32_t clock_site = base + sideswipe_eos_presence_call;
   constexpr uint32_t call_eos_presence = 0x942fecdf; // bl EOS_PresenceModification_SetRawRichText@plt
   if (guest_range_hits_rx(clock_site, 4) && ctx.mem.read32(clock_site) == call_eos_presence) {
@@ -74879,7 +74929,7 @@ static std::string sideswipe_unreal_name(ArmMemory &mem, GuestVA object) {
   const GuestVA entry = block + (name & 0xffffu) * 4u;
   const uint16_t header = sideswipe_read_guest<uint16_t>(mem, entry + 4);
   const size_t length = header >> 1;
-  if ((header & 1) || !length || length > 96) return {};
+  if ((header & 1) || !length || length > 192) return {};
   const auto *text = mem.try_ptr(entry + 6, length);
   if (!text || !std::all_of(text, text + length, [](uint8_t c) {
         return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
@@ -74888,10 +74938,347 @@ static std::string sideswipe_unreal_name(ArmMemory &mem, GuestVA object) {
   return std::string(reinterpret_cast<const char *>(text), length);
 }
 
+static GuestVA sideswipe_unreal_function(ArmMemory &mem, GuestVA klass, const char *name) {
+  for (unsigned depth = 0; klass && depth < 8; ++depth) {
+    GuestVA function = sideswipe_read_guest<GuestVA>(mem, klass + 0x50);
+    for (unsigned count = 0; function && count < 512; ++count) {
+      if (sideswipe_unreal_name(mem, function) == name) return function;
+      function = sideswipe_read_guest<GuestVA>(mem, function + 0x30);
+    }
+    klass = sideswipe_read_guest<GuestVA>(mem, klass + 0x48);
+  }
+  return 0;
+}
+
+static bool sideswipe_widget_kind(ArmMemory &mem, GuestVA klass, const char *name) {
+  for (unsigned depth = 0; klass && depth < 16; ++depth) {
+    if (sideswipe_unreal_name(mem, klass) == name) return true;
+    klass = sideswipe_read_guest<GuestVA>(mem, klass + 0x48);
+  }
+  return false;
+}
+
+static bool sideswipe_widget_rect(ArmMemory &mem, GuestVA widget, float &x, float &y, float &w, float &h) {
+  const auto slate = sideswipe_read_guest<GuestVA>(mem, widget + 0xf8);
+  const auto *data = slate ? mem.try_ptr(slate + 0x98, 20) : nullptr;
+  if (!data) return false;
+  float geometry[5];
+  memcpy(geometry, data, sizeof geometry);
+  w = geometry[0] * geometry[2];
+  h = geometry[1] * geometry[2];
+  x = geometry[3];
+  y = geometry[4];
+  return std::isfinite(x) && std::isfinite(y) && std::isfinite(w) && std::isfinite(h) &&
+         geometry[2] > 0 && geometry[2] < 8 && w > 2 && h > 2 && w < 20000 && h < 20000;
+}
+
+static void sideswipe_collect_buttons(ArmMemory &mem, GuestVA widget, bool back,
+                                      std::unordered_set<GuestVA> &seen,
+                                      std::vector<SideswipeGenericButton> &buttons) {
+  if (!widget || seen.size() >= 2048 || !seen.insert(widget).second) return;
+  const auto visibility = sideswipe_read_guest<uint8_t>(mem, widget + 0xe3);
+  if (visibility == 1 || visibility == 2) return;
+  const auto klass = sideswipe_read_guest<GuestVA>(mem, widget + 0x10);
+  const auto class_name = sideswipe_unreal_name(mem, klass);
+  const auto object_name = sideswipe_unreal_name(mem, widget);
+  back = back || class_name.find("Back") != std::string::npos || object_name.find("Back") != std::string::npos;
+  if (sideswipe_widget_kind(mem, klass, "Button")) {
+    float x, y, w, h;
+    const auto enabled = sideswipe_read_guest<uint8_t>(mem, widget + 0xd4);
+    if ((enabled & 1) && sideswipe_widget_rect(mem, widget, x, y, w, h) &&
+        x + w > 0 && y + h > 0 && x < g_fb_w && y < g_fb_h) {
+      SideswipeGenericButton button;
+      button.widget = widget;
+      button.id = sideswipe_read_guest<uint32_t>(mem, widget + 0xc);
+      button.color_function = sideswipe_unreal_function(mem, klass, "SetColorAndOpacity");
+      button.x = (std::max(0.f, x) + std::min((float)g_fb_w, x + w)) * .5f;
+      button.y = (std::max(0.f, y) + std::min((float)g_fb_h, y + h)) * .5f;
+      button.back = back;
+      if (const auto *color = mem.try_ptr(widget + 0x3f0, sizeof button.color))
+        memcpy(button.color, color, sizeof button.color);
+      if (button.color_function) buttons.push_back(button);
+    }
+  }
+  if (sideswipe_widget_kind(mem, klass, "UserWidget")) {
+    const auto tree = sideswipe_read_guest<GuestVA>(mem, widget + 0x208);
+    sideswipe_collect_buttons(mem, sideswipe_read_guest<GuestVA>(mem, tree + 0x30), back, seen, buttons);
+  }
+  if (sideswipe_widget_kind(mem, klass, "PanelWidget")) {
+    const auto slots = sideswipe_read_guest<GuestVA>(mem, widget + 0x128);
+    const auto count = sideswipe_read_guest<uint32_t>(mem, widget + 0x130);
+    if (count <= 512) for (uint32_t i = 0; i < count; ++i) {
+      const auto slot = sideswipe_read_guest<GuestVA>(mem, slots + i * sizeof(GuestVA));
+      sideswipe_collect_buttons(mem, sideswipe_read_guest<GuestVA>(mem, slot + 0x38), back, seen, buttons);
+    }
+  }
+}
+
+static void sideswipe_generic_clear_selection() {
+  auto &nav = g_sideswipe_generic;
+  if (nav.selected.widget) nav.colors.push_back({nav.selected, false});
+  nav.selected = {};
+}
+
+static bool sideswipe_generic_input(ArmMemory &mem, const GLFWgamepadstate &raw, LunaPadState &pad) {
+  auto &nav = g_sideswipe_generic;
+  const auto now = host_mono_ns();
+  if (now >= nav.next_scan || nav.scanned_generation != nav.generation) {
+    nav.next_scan = now + 150000000ull;
+    nav.scanned_generation = nav.generation;
+    GuestVA root = 0;
+    std::vector<SideswipeGenericButton> buttons;
+    for (auto it = nav.widgets.rbegin(); it != nav.widgets.rend(); ++it) {
+      const auto candidate = *it;
+      const auto visibility = sideswipe_read_guest<uint8_t>(mem, candidate + 0xe3);
+      float x, y, w, h;
+      if ((visibility != 0 && visibility != 4) ||
+          !sideswipe_widget_rect(mem, candidate, x, y, w, h) ||
+          w < g_fb_w * .4f || h < g_fb_h * .4f) continue;
+      std::unordered_set<GuestVA> seen;
+      buttons.clear();
+      sideswipe_collect_buttons(mem, candidate, false, seen, buttons);
+      if (buttons.empty()) continue;
+      root = candidate;
+      break;
+    }
+    if (root == g_sideswipe_menu.widget || root == g_sideswipe_garage.widget) root = 0;
+    if (root != nav.root) {
+      sideswipe_generic_clear_selection();
+      nav.root = root;
+      nav.horizontal = (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_RIGHT] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_X] > .5f) -
+                       (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_LEFT] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_X] < -.5f);
+      nav.vertical = (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] > .5f) -
+                     (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] < -.5f);
+      nav.accept = raw.buttons[GLFW_GAMEPAD_BUTTON_A];
+      nav.back = raw.buttons[GLFW_GAMEPAD_BUTTON_B];
+      if (LUNARIA_ENV("LUNARIA_TRACE_GAMEPAD"))
+        fprintf(stderr, "[gamepad-ui] screen %s (%zu buttons)\n",
+                root ? sideswipe_unreal_name(mem, sideswipe_read_guest<GuestVA>(mem, root + 0x10)).c_str() : "main or garage",
+                root ? buttons.size() : 0);
+    }
+    nav.buttons = root ? std::move(buttons) : std::vector<SideswipeGenericButton>{};
+  }
+  if (!nav.root) return false;
+  const int horizontal = (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_RIGHT] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_X] > .5f) -
+                         (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_LEFT] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_X] < -.5f);
+  const int vertical = (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] > .5f) -
+                       (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] < -.5f);
+  std::vector<LunaMenuPoint> points;
+  int selected = -1;
+  for (size_t i = 0; i < nav.buttons.size(); ++i) {
+    points.push_back({nav.buttons[i].x, nav.buttons[i].y});
+    if (nav.buttons[i].widget == nav.selected.widget && nav.buttons[i].id == nav.selected.id) selected = (int)i;
+  }
+  int next = -1;
+  if (horizontal && horizontal != nav.horizontal) next = luna_menu_next(points, selected, horizontal, 0);
+  else if (vertical && vertical != nav.vertical) next = luna_menu_next(points, selected, 0, vertical);
+  nav.horizontal = horizontal;
+  nav.vertical = vertical;
+  const bool accept = raw.buttons[GLFW_GAMEPAD_BUTTON_A];
+  if (accept && !nav.accept && selected < 0 && !nav.buttons.empty()) next = 0;
+  if (next >= 0) {
+    sideswipe_generic_clear_selection();
+    nav.selected = nav.buttons[next];
+    nav.colors.push_back({nav.selected, true});
+    if (LUNARIA_ENV("LUNARIA_TRACE_GAMEPAD"))
+      fprintf(stderr, "[gamepad-ui] selected %s at %.0f,%.0f\n",
+              sideswipe_unreal_name(mem, nav.selected.widget).c_str(), nav.selected.x, nav.selected.y);
+    selected = next;
+  }
+  if (accept && !nav.accept && selected >= 0) {
+    nav.tap_x = nav.buttons[selected].x;
+    nav.tap_y = nav.buttons[selected].y;
+    nav.tap = true;
+  }
+  nav.accept = accept;
+  const bool back = raw.buttons[GLFW_GAMEPAD_BUTTON_B];
+  bool can_go_back = false;
+  for (const auto &button : nav.buttons) can_go_back |= button.back;
+  const bool options = g_sideswipe_menu.widget &&
+      sideswipe_read_guest<GuestVA>(mem, g_sideswipe_menu.widget + 0x558) == nav.root;
+  if (back && !nav.back) {
+    for (const auto &button : nav.buttons) if (button.back) {
+      nav.tap_x = button.x; nav.tap_y = button.y; nav.tap = true; break;
+    }
+    if (!can_go_back && options && g_sideswipe_menu.back)
+      g_sideswipe_menu.action = sideswipe_menu_button_count;
+  }
+  nav.back = back;
+  pad.buttons[GLFW_GAMEPAD_BUTTON_DPAD_LEFT] = pad.buttons[GLFW_GAMEPAD_BUTTON_DPAD_RIGHT] = false;
+  pad.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] = pad.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN] = false;
+  pad.buttons[GLFW_GAMEPAD_BUTTON_A] = false;
+  if (can_go_back || options) pad.buttons[GLFW_GAMEPAD_BUTTON_B] = false;
+  pad.axes[0] = pad.axes[1] = pad.axes[15] = pad.axes[16] = 0;
+  return true;
+}
+
+static void sideswipe_menu_flush_touch(uint64_t now) {
+  static bool down;
+  static uint64_t release_at;
+  static float x, y;
+  if (down && now >= release_at) {
+    arm_exec_pointer_button(0, 0, x, y);
+    down = false;
+  }
+  if (down || g_touch_down) return;
+  bool tap = false;
+  {
+    ArmLockGuard guard;
+    if (g_sideswipe_generic.tap) {
+      tap = true;
+      x = g_sideswipe_generic.tap_x;
+      y = g_sideswipe_generic.tap_y;
+      g_sideswipe_generic.tap = false;
+    }
+  }
+  if (tap) {
+    arm_exec_pointer_button(0, 1, x, y);
+    down = true;
+    release_at = now + 80000000ull;
+  }
+}
+
+static void sideswipe_main_menu_input(const GLFWgamepadstate &raw, bool active, LunaPadState &pad) {
+  ArmLockGuard guard;
+  if (active && g_ctx && g_sideswipe_menu.widget && sideswipe_generic_input(g_ctx->mem, raw, pad)) {
+    g_sideswipe_generic.direct_root = 0;
+    return;
+  }
+  auto visible = [](const SideswipeMenuScreen &screen) {
+    const uint8_t *v = g_ctx && screen.widget ? g_ctx->mem.try_ptr(screen.widget + 0xe3, 1) : nullptr;
+    return v && (*v == 0 || *v == 4);
+  };
+  SideswipeMenuScreen *screen = visible(g_sideswipe_garage) ? &g_sideswipe_garage :
+                                 visible(g_sideswipe_menu) ? &g_sideswipe_menu : nullptr;
+  if (!active || !screen) {
+    g_sideswipe_generic.direct_root = 0;
+    for (auto *menu : {&g_sideswipe_menu, &g_sideswipe_garage}) {
+      menu->navigation.direction = menu->navigation.vertical_direction = 0;
+      menu->navigation.accepting = menu->back_held = false;
+      menu->action = -1;
+    }
+    return;
+  }
+  auto &menu = *screen;
+  if (g_sideswipe_generic.direct_root != menu.widget) {
+    g_sideswipe_generic.direct_root = menu.widget;
+    menu.navigation.direction = (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_RIGHT] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_X] > .5f) -
+                                (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_LEFT] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_X] < -.5f);
+    menu.navigation.vertical_direction = (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] > .5f) -
+                                         (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] < -.5f);
+    menu.navigation.accepting = raw.buttons[GLFW_GAMEPAD_BUTTON_A];
+    menu.back_held = raw.buttons[GLFW_GAMEPAD_BUTTON_B];
+  }
+  const bool pressed_back = raw.buttons[GLFW_GAMEPAD_BUTTON_B];
+  if (pressed_back && !menu.back_held && menu.back) menu.action = sideswipe_menu_button_count;
+  menu.back_held = pressed_back;
+  pad.buttons[GLFW_GAMEPAD_BUTTON_B] = false;
+  const uint8_t *options = &menu == &g_sideswipe_menu ? g_ctx->mem.try_ptr(menu.widget + 0x555, 1) : nullptr;
+  const uint8_t *friends = &menu == &g_sideswipe_menu ? g_ctx->mem.try_ptr(menu.widget + 0x560, 1) : nullptr;
+  if (&menu == &g_sideswipe_menu && (!options || *options || !friends || *friends)) {
+    menu.navigation.direction = 0;
+    menu.navigation.vertical_direction = 0;
+    menu.navigation.accepting = false;
+    return;
+  }
+  const bool left = raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_LEFT] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_X] < -.5f;
+  const bool right = raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_RIGHT] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_X] > .5f;
+  const bool up = raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] < -.5f;
+  const bool down = raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] > .5f;
+  const int old_selection = menu.navigation.selection;
+  const bool horizontal_moved = menu.navigation.move((int)right - (int)left, menu.bottom_count, menu.top_count);
+  const bool vertical_moved = menu.navigation.move_vertical((int)down - (int)up, menu.bottom_count, menu.top_count);
+  if (horizontal_moved || vertical_moved) {
+    if (old_selection >= 0) menu.dirty |= 1u << old_selection;
+    menu.dirty |= 1u << menu.navigation.selection;
+  }
+  if (menu.navigation.accept(raw.buttons[GLFW_GAMEPAD_BUTTON_A], menu.bottom_count - 1)) {
+    menu.dirty |= 1u << menu.navigation.selection;
+    menu.action = menu.navigation.selection;
+  }
+  pad.buttons[GLFW_GAMEPAD_BUTTON_DPAD_LEFT] = false;
+  pad.buttons[GLFW_GAMEPAD_BUTTON_DPAD_RIGHT] = false;
+  pad.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] = false;
+  pad.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN] = false;
+  pad.buttons[GLFW_GAMEPAD_BUTTON_A] = false;
+  pad.axes[0] = pad.axes[1] = pad.axes[15] = pad.axes[16] = 0;
+}
+
+static void sideswipe_main_menu_mouse() {
+  ArmLockGuard guard;
+  sideswipe_generic_clear_selection();
+  for (auto *menu : {&g_sideswipe_menu, &g_sideswipe_garage}) {
+    if (menu->widget && menu->navigation.selection >= 0) {
+      menu->dirty |= 1u << menu->navigation.selection;
+      menu->navigation.reset();
+      menu->action = -1;
+    }
+  }
+}
+
 static void sideswipe_widget_event(ArmMemory &mem, GuestVA widget, bool constructed) {
   if (!widget) return;
   const auto klass = sideswipe_read_guest<GuestVA>(mem, widget + 0x10);
   const auto name = sideswipe_unreal_name(mem, klass);
+  if (name.starts_with("WBP_")) {
+    auto &widgets = g_sideswipe_generic.widgets;
+    widgets.erase(std::remove(widgets.begin(), widgets.end(), widget), widgets.end());
+    if (constructed) widgets.push_back(widget);
+    ++g_sideswipe_generic.generation;
+  }
+  if (name == "WBP_MainMenu_C") {
+    auto &menu = g_sideswipe_menu;
+    if (!constructed) {
+      if (menu.widget == widget) menu = {};
+    } else {
+      menu = {};
+      menu.bottom_count = 6;
+      menu.top_count = 5;
+      constexpr uint32_t offsets[] = {0x378, 0x2f8, 0x380, 0x360, 0x2d8, 0x2d0, 0x390, 0x2c0, 0x320, 0x2e8, 0x370};
+      constexpr const char *names[] = {"SoloPlayButton", "GarageButton", "StorefrontButton", "RewardsButton", "ChallengesButton", "Button_Play", "WBP_MainNavBar", "Button_Party", "NewsButton", "FriendsButton", "SettingsButton"};
+      constexpr const char *actions[] = {"SelectSolo", "SelectGarage", "SelectStore", "SelectLevelUpTrack", "SelectChallenges", "HandlePlayButton", "SelectProfile", "BndEvt__Button_Party_K2Node_ComponentBoundEvent_13_OnButtonClickedEvent__DelegateSignature", "OpenBlog", "BndEvt__FriendsButton_1_K2Node_ComponentBoundEvent_12_OnClicked__DelegateSignature", "SelectGameOptions"};
+      menu.tick = sideswipe_unreal_function(mem, klass, "Tick");
+      g_sideswipe_generic.user_widget_class = sideswipe_read_guest<GuestVA>(mem, klass + 0x48);
+      menu.back = sideswipe_unreal_function(mem, klass, "CloseOptionsMenuIfOpen");
+      bool valid = g_sideswipe_menu_hook_ready && menu.tick && menu.back;
+      for (size_t i = 0; i < sideswipe_menu_button_count; ++i) {
+        menu.buttons[i] = sideswipe_read_guest<GuestVA>(mem, widget + offsets[i]);
+        menu.actions[i] = sideswipe_unreal_function(mem, klass, actions[i]);
+        const auto button_class = sideswipe_read_guest<GuestVA>(mem, menu.buttons[i] + 0x10);
+        menu.colors[i] = sideswipe_unreal_function(mem, button_class, "SetColorAndOpacity");
+        valid &= menu.buttons[i] && sideswipe_unreal_name(mem, menu.buttons[i]) == names[i] && menu.actions[i] && menu.colors[i];
+      }
+      if (valid) menu.widget = widget;
+      else fprintf(stderr, "[rlssdesk-ui] Main menu navigation unavailable for this widget layout\n");
+    }
+  }
+  if (name == "WBP_Garage_C") {
+    auto &menu = g_sideswipe_garage;
+    if (!constructed) {
+      if (menu.widget == widget) menu = {};
+    } else {
+      menu = {};
+      menu.bottom_count = 5;
+      menu.top_count = 4;
+      constexpr uint32_t offsets[] = {0x2b8, 0x300, 0x300, 0x2d0, 0x2a0, 0x2f8, 0x2e0, 0x298, 0x2a8};
+      constexpr const char *names[] = {"Button_Sort", "Button_Home", "Button_Away", "EquipLoadoutButton", "Button_EditLoadout", "WBP_BackMenuButton", "InfoButton", "Button_Collections", "Button_GridView"};
+      constexpr const char *actions[] = {"BndEvt__WBP_Garage_Inventory_Button_Sort_K2Node_ComponentBoundEvent_0_OnClicked__DelegateSignature", "BndEvt__WBP_PaintToggle_K2Node_ComponentBoundEvent_5_HomeClicked__DelegateSignature", "BndEvt__WBP_PaintToggle_K2Node_ComponentBoundEvent_6_AwayClicked__DelegateSignature", "BndEvt__WBP_SmallActionButton_K2Node_ComponentBoundEvent_4_ButtonPressed__DelegateSignature", "EnterCarEditing", "CloseGarageMenu", "BndEvt__InfoButton_K2Node_ComponentBoundEvent_8_OnButtonClickedEvent__DelegateSignature", "EnterAllInventory", "BndEvt__Button_GridView_K2Node_ComponentBoundEvent_2_OnButtonClickedEvent__DelegateSignature"};
+      menu.tick = sideswipe_unreal_function(mem, klass, "Tick");
+      menu.back = sideswipe_unreal_function(mem, klass, "CloseGarageMenu");
+      bool valid = g_sideswipe_menu_hook_ready && menu.tick && menu.back;
+      for (size_t i = 0; i < 9; ++i) {
+        menu.buttons[i] = sideswipe_read_guest<GuestVA>(mem, widget + offsets[i]);
+        if (i == 1 || i == 2)
+          menu.buttons[i] = sideswipe_read_guest<GuestVA>(mem, menu.buttons[i] + (i == 1 ? 0x2a8 : 0x2a0));
+        menu.actions[i] = sideswipe_unreal_function(mem, klass, actions[i]);
+        const auto button_class = sideswipe_read_guest<GuestVA>(mem, menu.buttons[i] + 0x10);
+        menu.colors[i] = sideswipe_unreal_function(mem, button_class, "SetColorAndOpacity");
+        valid &= menu.buttons[i] && sideswipe_unreal_name(mem, menu.buttons[i]) == names[i] && menu.actions[i] && menu.colors[i];
+      }
+      if (valid) menu.widget = widget;
+      else fprintf(stderr, "[rlssdesk-ui] Garage navigation unavailable for this widget layout\n");
+    }
+  }
   const char *screen;
   if (name == "WBP_Garage_C" || name == "WBP_Garage_Customize_C") screen = "garage";
   else if (name == "WBP_StoreFront_C") screen = "store";
@@ -76378,6 +76765,68 @@ public:
      * handler is free to use the register file it was given. */
     if (ex == E::Breakpoint && ctx && jit64) {
       const uint32_t handler = a64_code_hook_for(a64_canon_va(pc));
+      if (handler == SIDESWIPE_MENU_EVENT) {
+        SideswipeMenuScreen *screen = nullptr;
+        bool dispatched = false;
+        for (auto *candidate : {&g_sideswipe_menu, &g_sideswipe_garage})
+          if (candidate->widget && jit64->GetRegister(0) == candidate->widget &&
+              jit64->GetRegister(1) == candidate->tick) screen = candidate;
+        if (screen) {
+          auto &menu = *screen;
+          if (menu.dirty && jit64->GetRegister(2)) {
+            size_t index = 0;
+            while (!(menu.dirty & (1u << index))) ++index;
+            menu.dirty &= ~(1u << index);
+            const float color[] = {index == (size_t)menu.navigation.selection ? 0.f : 1.f,
+                                   index == (size_t)menu.navigation.selection ? .889f : 1.f, 1.f, 1.f};
+            for (size_t i = 0; i < 4; ++i) {
+              uint32_t bits;
+              memcpy(&bits, &color[i], sizeof bits);
+              ctx->mem.write32(jit64->GetRegister(2) + i * 4, bits);
+            }
+            jit64->SetRegister(0, menu.buttons[index]);
+            jit64->SetRegister(1, menu.colors[index]);
+            dispatched = true;
+          } else if (menu.action >= 0) {
+            const int action = menu.action;
+            menu.action = -1;
+            jit64->SetRegister(1, action == (int)sideswipe_menu_button_count ? menu.back : menu.actions[action]);
+            if (screen == &g_sideswipe_menu && action == 9 && jit64->GetRegister(2)) {
+              for (size_t i = 0; i < 4; ++i) ctx->mem.write32(jit64->GetRegister(2) + i * 4, 0);
+            } else jit64->SetRegister(2, 0);
+            dispatched = true;
+          }
+        }
+        auto &generic = g_sideswipe_generic;
+        const auto function = jit64->GetRegister(1);
+        const auto object = jit64->GetRegister(0);
+        if (!dispatched && !generic.colors.empty() && g_sideswipe_menu.tick && jit64->GetRegister(2) &&
+            sideswipe_read_guest<uint32_t>(ctx->mem, function + 0x1c) ==
+                sideswipe_read_guest<uint32_t>(ctx->mem, g_sideswipe_menu.tick + 0x1c) &&
+            sideswipe_read_guest<uint16_t>(ctx->mem, function + 0xbe) == 60 &&
+            sideswipe_widget_kind(ctx->mem, sideswipe_read_guest<GuestVA>(ctx->mem, object + 0x10), "UserWidget")) {
+          while (!generic.colors.empty()) {
+            const auto event = generic.colors.front();
+            generic.colors.pop_front();
+            if (sideswipe_read_guest<uint32_t>(ctx->mem, event.button.widget + 0xc) != event.button.id) continue;
+            float color[4];
+            memcpy(color, event.button.color, sizeof color);
+            if (event.selected) { color[0] = 0.f; color[1] *= .889f; }
+            for (size_t i = 0; i < 4; ++i) {
+              uint32_t bits;
+              memcpy(&bits, &color[i], sizeof bits);
+              ctx->mem.write32(jit64->GetRegister(2) + i * 4, bits);
+            }
+            jit64->SetRegister(0, event.button.widget);
+            jit64->SetRegister(1, event.button.color_function);
+            break;
+          }
+        }
+        ctx->mem.write64(jit64->GetSP() + 0x20, jit64->GetRegister(22));
+        ctx->mem.write64(jit64->GetSP() + 0x28, jit64->GetRegister(21));
+        jit64->SetPC(pc + 4u);
+        return;
+      }
       if (handler == SIDESWIPE_WIDGET_CONSTRUCT || handler == SIDESWIPE_WIDGET_DESTRUCT) {
         const GuestVA widget = jit64->GetRegister(0);
         sideswipe_widget_event(ctx->mem, widget, handler == SIDESWIPE_WIDGET_CONSTRUCT);

@@ -9,6 +9,35 @@
 
 int main()
 {
+  LunaMenuNavigation menu;
+  assert(menu.move(-1, 6) && menu.selection == 4);
+  assert(!menu.move(-1, 6) && menu.selection == 4);
+  assert(!menu.move(0, 6));
+  assert(menu.move(1, 6) && menu.selection == 5);
+  assert(menu.accept(true, 5) && menu.selection == 5);
+  assert(!menu.accept(true, 5));
+  assert(!menu.accept(false, 5));
+  assert(menu.move(0, 6) == false);
+  assert(menu.move(1, 6) && menu.selection == 0);
+  assert(menu.move_vertical(-1) && menu.selection == 6);
+  assert(!menu.move_vertical(-1));
+  assert(menu.move(0, 6) == false);
+  assert(menu.move(-1, 6) && menu.selection == 10);
+  assert(!menu.move_vertical(0));
+  assert(menu.move_vertical(1) && menu.selection == 5);
+  menu.reset();
+  assert(menu.accept(true, 5) && menu.selection == 5);
+  const std::vector<LunaMenuPoint> positions{{0, 0}, {100, 0}, {0, 100}, {100, 100}};
+  assert(luna_menu_next(positions, -1, 1, 0) == 0);
+  assert(luna_menu_next(positions, 0, 1, 0) == 1);
+  assert(luna_menu_next(positions, 0, 0, 1) == 2);
+  assert(luna_menu_next(positions, 3, 1, 0) == -1);
+  LunaMenuNavigation garage;
+  assert(garage.move(-1, 5, 4) && garage.selection == 3);
+  assert(garage.move_vertical(-1, 5, 4) && garage.selection == 7);
+  assert(!garage.move(0, 5, 4));
+  assert(garage.move(1, 5, 4) && garage.selection == 8);
+
   const auto matching_device = [](int slot) { return slot == GLFW_JOYSTICK_3; };
   assert(luna_find_gamepad(GLFW_JOYSTICK_3, true, matching_device) == GLFW_JOYSTICK_3);
   assert(luna_find_gamepad(GLFW_JOYSTICK_1, true, matching_device) == GLFW_JOYSTICK_3);

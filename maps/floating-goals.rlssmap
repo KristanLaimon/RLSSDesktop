@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "arena": "/Game/RL2D/Maps/Arenas/SC_Field/Stadium_Basic_P.Stadium_Basic_P",
+  "gameMode": "/Game/RL2D/Core/GameModes/Soccar/Variants/BP_Soccar_FloatingGoals.BP_Soccar_FloatingGoals_C"
+}

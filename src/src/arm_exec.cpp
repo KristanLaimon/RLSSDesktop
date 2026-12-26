@@ -38545,7 +38545,8 @@ __attribute__((noinline)) static void dispatch_svc_general(ArmExecCtx &ctx, uint
         break;
       }
       const int guest_domain = (int)g_svc_args64[0];
-      if (!dvm_network_enabled() && (guest_domain == 2 || guest_domain == 10)) {
+      if (!dvm_network_enabled() && !LUNARIA_ENV("LUNARIA_RLSSMAP") &&
+          (guest_domain == 2 || guest_domain == 10)) {
         ret64((uint64_t)-(int64_t)101 /* Android ENETUNREACH */);
         break;
       }
@@ -48611,7 +48612,8 @@ aaudio_write_retry:
     if (!enabled()) {
       const SockState *socket = state((int)r0);
       const bool internet = socket && (socket->domain == 2 || socket->domain == 10);
-      const bool creating = svc_no == SVC_NET_SOCKET && (r0 == 2 || r0 == 10);
+      const bool creating = svc_no == SVC_NET_SOCKET && (r0 == 2 || r0 == 10) &&
+                            !LUNARIA_ENV("LUNARIA_RLSSMAP");
       const bool transfer = svc_no == SVC_NET_CONNECT || svc_no == SVC_NET_SEND ||
                             svc_no == SVC_NET_SENDTO || svc_no == SVC_NET_SENDMSG ||
                             svc_no == SVC_NET_RECV || svc_no == SVC_NET_RECVFROM ||
@@ -48845,6 +48847,12 @@ aaudio_write_retry:
         }
         std::memcpy(&ss, ctx.mem.ptr(sa), alen);
         fixup_guest_sockaddr(ss, alen);  /* see SVC_NET_CONNECT */
+        if (!enabled() && LUNARIA_ENV("LUNARIA_RLSSMAP")) {
+          if (ss.ss_family == AF_INET && alen >= sizeof(sockaddr_in))
+            reinterpret_cast<sockaddr_in &>(ss).sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+          else if (ss.ss_family == AF_INET6 && alen >= sizeof(sockaddr_in6))
+            reinterpret_cast<sockaddr_in6 &>(ss).sin6_addr = in6addr_loopback;
+        }
         /* When an app is run for local use, keep wildcard listeners on
          * the host loopback interfaces. Explicit addresses are unchanged. */
         if (lunaria_env_long("LUNARIA_LOOPBACK_WILDCARD_BIND", 0) == 1) {

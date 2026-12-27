@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [v0.16.1-Beta]
+
+- Fixed controller remapping, including swapping LB and RB. Menu navigation now follows your saved button assignments, and Sideswipe receives controller input directly in its gameplay settings.
+
 ## [v0.16.0-beta]
 
 ### Launcher

@@ -4,8 +4,8 @@
 
   <h1 align="center">RLSS-Desktop</h1>
 
-  Play Rocket League Sideswipe natively in your PC.<br>
-  No emulator, Raw Performance, Customizable + QOL Patches.
+  Play Rocket League Sideswipe directly in your PC.<br>
+  Raw Performance, Fine-tuned for RLSS, Customizable + QOL Patches.
 
   <p>
     <a href="https://github.com/KristanLaimon/DESK-RLSS-TOP"><img alt="Stars" src="https://img.shields.io/github/stars/KristanLaimon/DESK-RLSS-TOP?style=flat-square&amp;logo=fontawesome&amp;logoColor=FFC233&amp;label=GITHUB%20STARS&amp;labelColor=ffffff&amp;color=333333&amp;cacheSeconds=300"></a>&nbsp;&nbsp;
@@ -27,7 +27,7 @@
 
 > Disclaimer 2: This proyect doesn't host ANY of the original game code/assets. You need to provide a legitimate .APK extracted from your original installation.
 
-RLSS-Desktop is a translator with an embbeded runtime that allows you to run the game directly in your PC. A better alternative to android-emulators. 
+RLSS-Desktop is a RLSS Fine-tuned ARM-to-X84_64 + optimized android embbeded runtime that allows you to run the game directly in your PC. A better alternative to full-android-emulators.
 
 <div align="center">
   <img width="631" alt="divider" src="https://github.com/user-attachments/assets/137c9da4-57e9-4cc2-bf90-4508a22ca6c4" />

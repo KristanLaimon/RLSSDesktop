@@ -238,6 +238,36 @@ int main()
   assert(virtual_pad.axes[0] == -1.f && virtual_pad.axes[15] == 1.f);
   assert(virtual_pad.buttons[GLFW_GAMEPAD_BUTTON_A]);
   assert(!virtual_pad.buttons[LunaPadState::left_trigger] && virtual_pad.buttons[LunaPadState::right_trigger]);
+
+  // This is the canonical mapping saved by the launcher for LB <-> RB.
+  assert(mapping.configure("LEFT_SHOULDER=RIGHT_SHOULDER;RIGHT_SHOULDER=LEFT_SHOULDER"));
+  constexpr int lb = GLFW_GAMEPAD_BUTTON_LEFT_BUMPER;
+  constexpr int rb = GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER;
+  assert(LunaPadState::keys[lb] == 102 && LunaPadState::keys[rb] == 103);
+  const auto set_shoulders = [&](bool left, bool right) {
+    assert(SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, left));
+    assert(SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, right));
+    gamepads.update();
+    assert(gamepads.read(slot, state));
+    assert(state.buttons[lb] == left && state.buttons[rb] == right);
+  };
+  for (const auto &[left, right] : {std::pair{false, false}, {true, false}, {true, true},
+                                  {false, true}, {false, false}, {false, true}, {false, false}}) {
+    set_shoulders(left, right);
+    auto expected = virtual_pad;
+    expected.buttons[lb] = right;
+    expected.buttons[rb] = left;
+    const auto remapped = LunaPadState::read(mapping.apply(state));
+    assert(remapped.buttons == expected.buttons && remapped.axes == expected.axes);
+  }
+  assert(!mapping.configure("LEFT_SHOULDER=RIGHT_SHOULDER;RIGHT_SHOULDER=UNKNOWN"));
+  set_shoulders(true, false);
+  auto shoulders = LunaPadState::read(mapping.apply(state));
+  assert(!shoulders.buttons[lb] && shoulders.buttons[rb]);
+  assert(mapping.configure(""));
+  shoulders = LunaPadState::read(mapping.apply(state));
+  assert(shoulders.buttons[lb] && !shoulders.buttons[rb]);
+
   assert(SDL_DetachVirtualJoystick(id));
   gamepads.update();
   assert(!gamepads.read(slot, state));

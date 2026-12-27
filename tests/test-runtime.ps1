@@ -1,3 +1,5 @@
+param([switch]$RequireSdl)
+
 $ErrorActionPreference = 'Stop'
 $workspace = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $output = Join-Path $workspace ('.runtime-test-' + [Guid]::NewGuid().ToString('N'))
@@ -5,6 +7,10 @@ $previousPath = $env:PATH
 $msys2Root = if ($env:MSYS2_ROOT) { $env:MSYS2_ROOT } else { 'C:\msys64' }
 $bin = Join-Path $msys2Root 'ucrt64/bin'
 $sdl = Join-Path $workspace '.cache/sdl3/prefix'
+$hasSdl = Test-Path -LiteralPath "$sdl/bin/SDL3.dll"
+if ($RequireSdl -and -not $hasSdl) {
+    throw "SDL3.dll is required for the virtual controller tests: $sdl/bin/SDL3.dll"
+}
 $flags = @('-Isrc/src', '-D_WIN32_WINNT=0x0A00', '-DWINVER=0x0A00',
            '-ffunction-sections', '-fdata-sections')
 $libraries = @('-Wl,--gc-sections', '-lglfw3', '-lonecore', '-lws2_32', '-ladvapi32',
@@ -32,7 +38,7 @@ try {
         if (Test-Path -LiteralPath "$source.cpp") {
             $testFlags = @()
             if ($name -eq 'angle_cache') { $testFlags = @('-lz') }
-            if ($name -eq 'gamepad' -and (Test-Path -LiteralPath "$sdl/bin/SDL3.dll")) {
+            if ($name -eq 'gamepad' -and $hasSdl) {
                 $testFlags = @('-DLUNARIA_SDL_GAMEPADS', "-I$sdl/include", "-L$sdl/lib", '-lSDL3')
             }
             Invoke-RuntimeTestCommand g++.exe ($flags + @('-std=c++20', "$source.cpp", '-o', $exe, '-lws2_32') + $testFlags)

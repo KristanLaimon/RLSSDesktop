@@ -19214,7 +19214,7 @@ static luna_touch_state g_touch_state = {};
 static std::deque<TouchEvent> g_touch_queue;
 static TouchEvent g_touch_cur = {1, 0.f, 0.f, 0, 0}; /* current (last-popped) */
 static bool g_touch_down = false;
-static void sideswipe_main_menu_input(const GLFWgamepadstate &raw, bool active, LunaPadState &pad);
+static void sideswipe_main_menu_input(const GLFWgamepadstate &mapped, bool active, LunaPadState &pad);
 static void sideswipe_main_menu_mouse();
 static void sideswipe_menu_flush_touch(uint64_t now);
 
@@ -20209,12 +20209,14 @@ static void poll_gamepad() {
   }
   // Losing focus or unplugging releases held buttons and recenters sticks.
   const bool gameplay_focused = glfwGetWindowAttrib(g_glfw, GLFW_FOCUSED) && !luna_overlay_menu_showing();
-  auto pad = active >= 0 && gameplay_focused
-      ? LunaPadState::read(mapping.apply(raw), physical_left_trigger_held,
+  const bool controller_focused = active >= 0 && gameplay_focused;
+  const auto mapped = controller_focused ? mapping.apply(raw) : GLFWgamepadstate{};
+  auto pad = controller_focused
+      ? LunaPadState::read(mapped, physical_left_trigger_held,
                          previous.buttons[LunaPadState::right_trigger])
       : LunaPadState{};
   physical_left_trigger_held = pad.buttons[LunaPadState::left_trigger];
-  sideswipe_main_menu_input(raw, active >= 0 && gameplay_focused && !luna_ime_active() &&
+  sideswipe_main_menu_input(mapped, controller_focused && !luna_ime_active() &&
                             !luna_overlay_guest_keys_captured(), pad);
   sideswipe_menu_flush_touch(now);
   if (keyboard_enabled) {
@@ -74891,7 +74893,7 @@ static struct {
   unsigned generation = 0, scanned_generation = 0;
   SideswipeGenericButton selected;
   int horizontal = 0, vertical = 0;
-  bool accept = false, back = false, tap = false;
+  bool accept = false, back = false, tap = false, native_input = false;
   float tap_x = 0, tap_y = 0;
   GuestVA direct_root = 0;
 } g_sideswipe_generic;
@@ -75075,13 +75077,14 @@ static void sideswipe_generic_clear_selection() {
   nav.selected = {};
 }
 
-static bool sideswipe_generic_input(ArmMemory &mem, const GLFWgamepadstate &raw, LunaPadState &pad) {
+static bool sideswipe_generic_input(ArmMemory &mem, const GLFWgamepadstate &mapped, LunaPadState &pad) {
   auto &nav = g_sideswipe_generic;
   const auto now = host_mono_ns();
   if (now >= nav.next_scan || nav.scanned_generation != nav.generation) {
     nav.next_scan = now + 150000000ull;
     nav.scanned_generation = nav.generation;
     GuestVA root = 0;
+    bool native_input = false;
     std::vector<SideswipeGenericButton> buttons;
     for (auto it = nav.widgets.rbegin(); it != nav.widgets.rend(); ++it) {
       const auto candidate = *it;
@@ -75090,6 +75093,13 @@ static bool sideswipe_generic_input(ArmMemory &mem, const GLFWgamepadstate &raw,
       if ((visibility != 0 && visibility != 4) ||
           !sideswipe_widget_rect(mem, candidate, x, y, w, h) ||
           w < g_fb_w * .4f || h < g_fb_h * .4f) continue;
+      // Sideswipe handles controller bindings inside its gameplay settings.
+      if (sideswipe_unreal_name(mem, sideswipe_read_guest<GuestVA>(mem, candidate + 0x10)) ==
+          "WBP_GameplayOptions_C") {
+        root = candidate;
+        native_input = true;
+        break;
+      }
       std::unordered_set<GuestVA> seen;
       buttons.clear();
       sideswipe_collect_buttons(mem, candidate, false, seen, buttons);
@@ -75101,24 +75111,26 @@ static bool sideswipe_generic_input(ArmMemory &mem, const GLFWgamepadstate &raw,
     if (root != nav.root) {
       sideswipe_generic_clear_selection();
       nav.root = root;
-      nav.horizontal = (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_RIGHT] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_X] > .5f) -
-                       (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_LEFT] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_X] < -.5f);
-      nav.vertical = (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] > .5f) -
-                     (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] < -.5f);
-      nav.accept = raw.buttons[GLFW_GAMEPAD_BUTTON_A];
-      nav.back = raw.buttons[GLFW_GAMEPAD_BUTTON_B];
+      nav.horizontal = (int)(mapped.buttons[GLFW_GAMEPAD_BUTTON_DPAD_RIGHT] || mapped.axes[GLFW_GAMEPAD_AXIS_LEFT_X] > .5f) -
+                       (int)(mapped.buttons[GLFW_GAMEPAD_BUTTON_DPAD_LEFT] || mapped.axes[GLFW_GAMEPAD_AXIS_LEFT_X] < -.5f);
+      nav.vertical = (int)(mapped.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN] || mapped.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] > .5f) -
+                     (int)(mapped.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] || mapped.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] < -.5f);
+      nav.accept = mapped.buttons[GLFW_GAMEPAD_BUTTON_A];
+      nav.back = mapped.buttons[GLFW_GAMEPAD_BUTTON_B];
       if (LUNARIA_ENV("LUNARIA_TRACE_GAMEPAD"))
         fprintf(stderr, "[gamepad-ui] screen %s (%zu buttons)\n",
                 root ? sideswipe_unreal_name(mem, sideswipe_read_guest<GuestVA>(mem, root + 0x10)).c_str() : "main or garage",
                 root ? buttons.size() : 0);
     }
-    nav.buttons = root ? std::move(buttons) : std::vector<SideswipeGenericButton>{};
+    nav.native_input = native_input;
+    nav.buttons = root && !native_input ? std::move(buttons) : std::vector<SideswipeGenericButton>{};
   }
   if (!nav.root) return false;
-  const int horizontal = (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_RIGHT] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_X] > .5f) -
-                         (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_LEFT] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_X] < -.5f);
-  const int vertical = (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] > .5f) -
-                       (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] < -.5f);
+  if (nav.native_input) return true;
+  const int horizontal = (int)(mapped.buttons[GLFW_GAMEPAD_BUTTON_DPAD_RIGHT] || mapped.axes[GLFW_GAMEPAD_AXIS_LEFT_X] > .5f) -
+                         (int)(mapped.buttons[GLFW_GAMEPAD_BUTTON_DPAD_LEFT] || mapped.axes[GLFW_GAMEPAD_AXIS_LEFT_X] < -.5f);
+  const int vertical = (int)(mapped.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN] || mapped.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] > .5f) -
+                       (int)(mapped.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] || mapped.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] < -.5f);
   std::vector<LunaMenuPoint> points;
   int selected = -1;
   for (size_t i = 0; i < nav.buttons.size(); ++i) {
@@ -75130,7 +75142,7 @@ static bool sideswipe_generic_input(ArmMemory &mem, const GLFWgamepadstate &raw,
   else if (vertical && vertical != nav.vertical) next = luna_menu_next(points, selected, 0, vertical);
   nav.horizontal = horizontal;
   nav.vertical = vertical;
-  const bool accept = raw.buttons[GLFW_GAMEPAD_BUTTON_A];
+  const bool accept = mapped.buttons[GLFW_GAMEPAD_BUTTON_A];
   if (accept && !nav.accept && selected < 0 && !nav.buttons.empty()) next = 0;
   if (next >= 0) {
     sideswipe_generic_clear_selection();
@@ -75147,7 +75159,7 @@ static bool sideswipe_generic_input(ArmMemory &mem, const GLFWgamepadstate &raw,
     nav.tap = true;
   }
   nav.accept = accept;
-  const bool back = raw.buttons[GLFW_GAMEPAD_BUTTON_B];
+  const bool back = mapped.buttons[GLFW_GAMEPAD_BUTTON_B];
   bool can_go_back = false;
   for (const auto &button : nav.buttons) can_go_back |= button.back;
   const bool options = g_sideswipe_menu.widget &&
@@ -75194,9 +75206,9 @@ static void sideswipe_menu_flush_touch(uint64_t now) {
   }
 }
 
-static void sideswipe_main_menu_input(const GLFWgamepadstate &raw, bool active, LunaPadState &pad) {
+static void sideswipe_main_menu_input(const GLFWgamepadstate &mapped, bool active, LunaPadState &pad) {
   ArmLockGuard guard;
-  if (active && g_ctx && g_sideswipe_menu.widget && sideswipe_generic_input(g_ctx->mem, raw, pad)) {
+  if (active && g_ctx && g_sideswipe_menu.widget && sideswipe_generic_input(g_ctx->mem, mapped, pad)) {
     g_sideswipe_generic.direct_root = 0;
     return;
   }
@@ -75218,14 +75230,14 @@ static void sideswipe_main_menu_input(const GLFWgamepadstate &raw, bool active, 
   auto &menu = *screen;
   if (g_sideswipe_generic.direct_root != menu.widget) {
     g_sideswipe_generic.direct_root = menu.widget;
-    menu.navigation.direction = (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_RIGHT] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_X] > .5f) -
-                                (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_LEFT] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_X] < -.5f);
-    menu.navigation.vertical_direction = (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] > .5f) -
-                                         (int)(raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] < -.5f);
-    menu.navigation.accepting = raw.buttons[GLFW_GAMEPAD_BUTTON_A];
-    menu.back_held = raw.buttons[GLFW_GAMEPAD_BUTTON_B];
+    menu.navigation.direction = (int)(mapped.buttons[GLFW_GAMEPAD_BUTTON_DPAD_RIGHT] || mapped.axes[GLFW_GAMEPAD_AXIS_LEFT_X] > .5f) -
+                                (int)(mapped.buttons[GLFW_GAMEPAD_BUTTON_DPAD_LEFT] || mapped.axes[GLFW_GAMEPAD_AXIS_LEFT_X] < -.5f);
+    menu.navigation.vertical_direction = (int)(mapped.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN] || mapped.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] > .5f) -
+                                         (int)(mapped.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] || mapped.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] < -.5f);
+    menu.navigation.accepting = mapped.buttons[GLFW_GAMEPAD_BUTTON_A];
+    menu.back_held = mapped.buttons[GLFW_GAMEPAD_BUTTON_B];
   }
-  const bool pressed_back = raw.buttons[GLFW_GAMEPAD_BUTTON_B];
+  const bool pressed_back = mapped.buttons[GLFW_GAMEPAD_BUTTON_B];
   if (pressed_back && !menu.back_held && menu.back) menu.action = sideswipe_menu_button_count;
   menu.back_held = pressed_back;
   pad.buttons[GLFW_GAMEPAD_BUTTON_B] = false;
@@ -75237,10 +75249,10 @@ static void sideswipe_main_menu_input(const GLFWgamepadstate &raw, bool active, 
     menu.navigation.accepting = false;
     return;
   }
-  const bool left = raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_LEFT] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_X] < -.5f;
-  const bool right = raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_RIGHT] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_X] > .5f;
-  const bool up = raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] < -.5f;
-  const bool down = raw.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN] || raw.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] > .5f;
+  const bool left = mapped.buttons[GLFW_GAMEPAD_BUTTON_DPAD_LEFT] || mapped.axes[GLFW_GAMEPAD_AXIS_LEFT_X] < -.5f;
+  const bool right = mapped.buttons[GLFW_GAMEPAD_BUTTON_DPAD_RIGHT] || mapped.axes[GLFW_GAMEPAD_AXIS_LEFT_X] > .5f;
+  const bool up = mapped.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] || mapped.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] < -.5f;
+  const bool down = mapped.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN] || mapped.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] > .5f;
   const int old_selection = menu.navigation.selection;
   const bool horizontal_moved = menu.navigation.move((int)right - (int)left, menu.bottom_count, menu.top_count);
   const bool vertical_moved = menu.navigation.move_vertical((int)down - (int)up, menu.bottom_count, menu.top_count);
@@ -75248,7 +75260,7 @@ static void sideswipe_main_menu_input(const GLFWgamepadstate &raw, bool active, 
     if (old_selection >= 0) menu.dirty |= 1u << old_selection;
     menu.dirty |= 1u << menu.navigation.selection;
   }
-  if (menu.navigation.accept(raw.buttons[GLFW_GAMEPAD_BUTTON_A], menu.bottom_count - 1)) {
+  if (menu.navigation.accept(mapped.buttons[GLFW_GAMEPAD_BUTTON_A], menu.bottom_count - 1)) {
     menu.dirty |= 1u << menu.navigation.selection;
     menu.action = menu.navigation.selection;
   }

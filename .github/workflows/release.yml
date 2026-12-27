@@ -53,6 +53,10 @@ jobs:
           $env:PATH = "$toolchain;$env:PATH"
           $env:CC = Join-Path $toolchain 'gcc.exe'
           go test ./cmd/sideswipe
+      - name: Test runtime
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: ./tests/test-runtime.ps1 -RequireSdl
       - uses: actions/upload-artifact@v7
         with:
           name: rlssdesk-release

@@ -400,7 +400,7 @@ syslib: $(SYSLIB_LIBM) $(SYSLIB_LIBC) $(SYSLIB_LIBZ)
 syslib-core: $(SYSLIB_LIBM) $(SYSLIB_LIBC) $(SYSLIB_ART)
 
 # Extract one renderscript arm64-v8a DSO into $@.  $1 = archive member basename
-# (libm.so / libc.so).  Shared zip cache avoids a second download for libc.
+# (libm.so / libc.so). Both recipes may populate the shared ZIP cache in parallel.
 define SYSLIB_FETCH_RS
 	@mkdir -p $(SYSLIB_DIR)
 	@set -e; \
@@ -415,11 +415,13 @@ define SYSLIB_FETCH_RS
 	    echo "syslib: using $$found"; \
 	    cp "$$found" $@; \
 	else \
-	    mkdir -p $(BUILD_DIR); \
+	    mkdir -p "$(dir $(BUILD_TOOLS_CACHE))"; \
 	    if [ ! -f "$(BUILD_TOOLS_CACHE)" ]; then \
 	        echo "syslib: fetching $(BUILD_TOOLS_URL)"; \
-	        curl -fsSL -o "$(BUILD_TOOLS_CACHE).tmp" "$(BUILD_TOOLS_URL)"; \
-	        mv "$(BUILD_TOOLS_CACHE).tmp" "$(BUILD_TOOLS_CACHE)"; \
+	        archive_tmp=$$(mktemp "$(BUILD_TOOLS_CACHE).tmp.XXXXXX"); \
+	        trap 'rm -f "$$archive_tmp"' EXIT; \
+	        curl -fsSL -o "$$archive_tmp" "$(BUILD_TOOLS_URL)"; \
+	        mv -n "$$archive_tmp" "$(BUILD_TOOLS_CACHE)" || test -f "$(BUILD_TOOLS_CACHE)"; \
 	    fi; \
 	    entry=`unzip -Z1 "$(BUILD_TOOLS_CACHE)" '*/renderscript/lib/intermediates/arm64-v8a/$(1)' | head -1`; \
 	    [ -n "$$entry" ] || { echo "syslib: no arm64 $(1) in the archive" >&2; exit 1; }; \

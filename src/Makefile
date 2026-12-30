@@ -116,6 +116,16 @@ WEBVIEW_CDP_HOST_SRC = src/webview_cdp_host_posix.c
 endif
 # Intermediate objects and scratch space live outside the source tree.
 BUILD_DIR ?= /tmp/lunaria-build
+.DEFAULT_GOAL := all
+
+# Track headers actually included by each object, including transitive headers.
+export MSYS2_ARG_CONV_EXCL := -MT$(if $(MSYS2_ARG_CONV_EXCL),;$(MSYS2_ARG_CONV_EXCL))
+$(BUILD_DIR)/%.o: override CPPFLAGS += -MMD -MP -MT$@
+-include $(wildcard $(BUILD_DIR)/*.d)
+
+# Objects from older builds have no dependency files and must be compiled once.
+.PHONY: missing-object-dependencies
+$(foreach object,$(wildcard $(BUILD_DIR)/*.o),$(if $(wildcard $(object:.o=.d)),,$(eval $(object): missing-object-dependencies)))
 LUNA_OS_OBJ = $(BUILD_DIR)/lunaria_os.o $(BUILD_DIR)/lunaria_file.o
 LUNA_FNM_OBJ = $(BUILD_DIR)/luna_fnmatch.o
 
@@ -483,7 +493,7 @@ guestlib: $(SYSLIB_GUEST)
 # built from src/lib/guest.c.  A plain `make` has to rebuild it when that file
 # changes, or the emulator keeps running the previous allocator.
 host-all: $(SYSLIB_GUEST)
-$(SYSLIB_GUEST): src/lib/guest.c Makefile
+$(SYSLIB_GUEST): src/lib/guest.c src/lib/gl_batch.h Makefile
 	@mkdir -p $(SYSLIB_DIR)
 	@set -e; \
 	compiler="$(GUEST_CC)"; \
@@ -684,7 +694,7 @@ ifneq ($(strip $(ASTC_LIB)),)
 ASTC_OBJECT = $(BUILD_DIR)/luna_astc.o
 ASTC_CPPFLAGS = -DLUNARIA_SIDESWIPE_ASTC -I$(ASTC_INCLUDE)
 $(ASTC_OBJECT): src/luna_astc.cpp src/luna_astc.h | $(BUILD_DIR)
-	$(CXX) -std=c++20 $(OPTFLAGS) -fPIC $(ASTC_CPPFLAGS) -Isrc -c $< -o $@
+	$(CXX) -std=c++20 $(OPTFLAGS) -fPIC $(CPPFLAGS) $(ASTC_CPPFLAGS) -Isrc -c $< -o $@
 endif
 ARM_EXEC_OBJ = $(BUILD_DIR)/arm_exec$(if $(strip $(SDL_GAMEPAD_ROOT)),-sdl).o
 ifneq ($(strip $(SDL_GAMEPAD_ROOT)),)
@@ -943,6 +953,9 @@ $(LUNARIA_BIN): $(HOST_EXPORT) $(HOST_DL_LIBS) $(HOST_JVM_LIB) $(WINDOWS_STUB_OB
 endif
 
 $(LUNARIA_BIN): $(LUNARIA_OBJECTS) $(ASTC_OBJECT) $(ASTC_LIB) $(HOST_LINK_ALIASES) $(libs)
+ifneq ($(strip $(SDL_GAMEPAD_ROOT)),)
+$(LUNARIA_BIN): $(SDL_GAMEPAD_ROOT)/lib/libSDL3.dll.a
+endif
 	$(CXX) -std=c++20 $(WINDOWS_CRT_FLAGS) $(WINDOWS_ENTRY_FLAGS) $(OPTFLAGS) $(HOST_EXPORT) \
 	    $(SANITIZE) \
 	    $(LUNARIA_LIBDIRS) $(HOST_RPATH) $(LDFLAGS) \
@@ -2369,6 +2382,9 @@ $(DYNARMIC_LIB): $(DYNARMIC_SOURCES) $(DYNARMIC_DIR)/CMakeLists.txt
 	clean_first=; \
 	if [ -f "$$cache" ]; then \
 	    cached_source=$$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$$cache"); \
+	    if command -v cygpath >/dev/null 2>&1; then \
+	        cached_source=$$(cygpath -u "$$cached_source"); \
+	    fi; \
 	    if [ "$$cached_source" != "$$source" ]; then \
 	        printf 'Dynarmic: resetting CMake cache from %s\n' "$$cached_source"; \
 	        $(RM) -r "$$cache" "$(DYNARMIC_BUILD)/CMakeFiles"; \

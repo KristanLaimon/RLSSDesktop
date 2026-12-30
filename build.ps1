@@ -550,7 +550,7 @@ try {
         switch ($dep.Status) {
             'CACHED' {
                 Write-Host ' CACHED ' -ForegroundColor Green -NoNewline
-                Write-Host '  cache ready, skipping build' -ForegroundColor DarkGray
+                Write-Host '  checking for changes' -ForegroundColor DarkGray
             }
             'MISSING' {
                 Write-Host ' MISSING' -ForegroundColor Yellow -NoNewline

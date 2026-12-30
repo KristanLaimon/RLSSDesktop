@@ -151,6 +151,9 @@ You need:
 - Git, with submodules initialized: `git clone --recursive`
 
 See [CONTRIBUTION.md](CONTRIBUTION.md) for setup and run `./build.ps1` from PowerShell.
+The build checks cached dependencies and recompiles changed inputs automatically;
+existing caches need not be deleted. The first build after enabling dependency
+tracking recompiles older Lunaria objects once.
 
 ## Why?
 

@@ -27,11 +27,11 @@ framework_cache="$root/.cache/lunaria/platform-31_r01.zip"
 runtime_dir="$root/src/runtime"
 syslib_dir="$root/src/syslib-arm64"
 
-build_astc=0
+build_astc=1
 force_astc=0
-build_sdl3=0
+build_sdl3=1
 force_sdl3=0
-build_lunaria=0
+build_lunaria=1
 force_lunaria=0
 for arg in "$@"; do
   case "$arg" in
@@ -100,16 +100,37 @@ if [ "$build_lunaria" = 1 ]; then
   fi
   mkdir -p "$lunaria_out"
   cd "$root/src"
-  emit dep lunaria compile
-  gcc -O2 -Wall -Wextra -Werror -D_WIN32_WINNT=0x0A00 -municode -mwindows \
-    src/luna_epic_return.c -lshell32 -o "$lunaria_out/lunaria-epic-return.exe"
+  # Compiler options and Makefile recipes are not tracked by make's timestamps.
+  config_hash="$( {
+    sha256sum Makefile "$root/scripts/build-lunaria.sh"
+    gcc --version
+    g++ --version
+    printf '%s\n' "${CFLAGS:-}" "${CXXFLAGS:-}" "${LDFLAGS:-}" "${OPTFLAGS:-}" "${DYNARMIC_IPO:-}"
+  } | sha256sum | cut -d ' ' -f 1)"
+  config_file="$lunaria_out/build-config.sha256"
+  config_changed=0
+  if [ ! -f "$config_file" ] || [ "$(cat "$config_file")" != "$config_hash" ]; then
+    config_changed=1
+    rm -f "$lunaria_build"/*.o "$lunaria_build"/*.d
+  fi
+  if [ "$config_changed" = 1 ] || [ ! -f "$lunaria_out/lunaria-epic-return.exe" ] ||
+     [ src/luna_epic_return.c -nt "$lunaria_out/lunaria-epic-return.exe" ] ||
+     [ src/luna_epic_browser.h -nt "$lunaria_out/lunaria-epic-return.exe" ]; then
+    emit dep lunaria compile
+    gcc -O2 -Wall -Wextra -Werror -D_WIN32_WINNT=0x0A00 -municode -mwindows \
+      src/luna_epic_return.c -lshell32 -o "$lunaria_out/lunaria-epic-return.exe"
+  fi
   emit dep lunaria build
+  # Let CMake inspect every Dynarmic and bundled external input itself.
+  make -j3 -W dynarmic/CMakeLists.txt dynarmic-build CC=gcc CXX=g++ DYNARMIC_JOBS=3 \
+    DYNARMIC_BUILD="$dynarmic_build"
   make -j3 "$lunaria_out/lunaria.exe" CC=gcc CXX=g++ DYNARMIC_JOBS=3 \
     LUNARIA_BIN="$lunaria_out/lunaria.exe" \
     BUILD_DIR="$lunaria_build" DYNARMIC_BUILD="$dynarmic_build" \
     SDL_GAMEPAD_ROOT="$sdl_prefix" HOST_WINDOW_LIBS="-lglfw3 -L$sdl_prefix/lib -lSDL3" \
     ASTC_INCLUDE="$astc_root/Source" ASTC_LIB="$astc_build/Source/libastcdec-none-static.a" \
     CPPFLAGS="-D_FORTIFY_SOURCE=2 -Isrc -I$root/src/toolchain-include -UANDROID_X86_LINKER -DANDROID_X86_64_LINKER -mcrtdll=ucrt -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00"
+  printf '%s\n' "$config_hash" > "$config_file"
   emit dep lunaria done
 fi
 
@@ -123,7 +144,9 @@ for asset in "$runtime_dir/openh264.dll" \
   [ -f "$asset" ] || need_runtime=1
 done
 if [ -f "$root/src/src/lib/guest.c" ] && [ -f "$syslib_dir/liblunaria_guest.so" ] &&
-   [ "$root/src/src/lib/guest.c" -nt "$syslib_dir/liblunaria_guest.so" ]; then
+   { [ "$root/src/src/lib/guest.c" -nt "$syslib_dir/liblunaria_guest.so" ] ||
+     [ "$root/src/src/lib/gl_batch.h" -nt "$syslib_dir/liblunaria_guest.so" ] ||
+     [ "$root/src/Makefile" -nt "$syslib_dir/liblunaria_guest.so" ]; }; then
   need_runtime=1
 fi
 if [ "$need_runtime" = 1 ]; then

@@ -73,6 +73,7 @@ try {
     $phases.Add([pscustomobject]@{ Name = 'go'; Title = 'Go unit tests (cmd/sideswipe)' })
     $phases.Add([pscustomobject]@{ Name = 'launcher'; Title = 'Launcher test (tests/test-launcher.ps1)' })
     $phases.Add([pscustomobject]@{ Name = 'training'; Title = 'Offline map launcher test (tests/test-training.ps1)' })
+    $phases.Add([pscustomobject]@{ Name = 'build'; Title = 'Incremental build test (tests/test-build-dependencies.sh)' })
     $phases.Add([pscustomobject]@{ Name = 'runtime'; Title = 'Runtime test (tests/test-runtime.ps1)' })
     if (-not $NoAstc) {
         $phases.Add([pscustomobject]@{ Name = 'astc'; Title = 'ASTC test (scripts/test-astc.sh)' })
@@ -192,6 +193,11 @@ try {
                     'runtime' {
                         $output = @(& powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'tests/test-runtime.ps1') 2>&1 |
                             ForEach-Object { [string]$_ })
+                        $exitCode = $LASTEXITCODE
+                    }
+                    'build' {
+                        $env:MSYSTEM = 'UCRT64'
+                        $output = @(& $bashPath ./tests/test-build-dependencies.sh 2>&1 | ForEach-Object { [string]$_ })
                         $exitCode = $LASTEXITCODE
                     }
                     'astc' {

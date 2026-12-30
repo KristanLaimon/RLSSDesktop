@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -106,6 +107,17 @@ func (l launcher) gamepads() ([]string, map[string]gamepadSelection, string, err
 		}
 	}
 	return labels, selections, firstConnectedName, nil
+}
+
+func refreshGamepadOptions(pads *widget.Select, automatic string, labels []string, selections map[string]gamepadSelection, selectConnected bool) {
+	selected := pads.Selected
+	pads.SetOptions(append([]string{automatic}, labels...))
+	pads.SetSelectedIndex(0)
+	if _, found := selections[selected]; found {
+		pads.SetSelected(selected)
+	} else if selectConnected && len(labels) > 0 {
+		pads.SetSelected(labels[0])
+	}
 }
 
 func main() {
@@ -301,15 +313,12 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 			controllerImage.Refresh()
 		}
 	}
-	refreshPads := func() {
-		selected := pads.Selected
-		pads.SetOptions(append([]string{text("Automatic", "Automático")}, detectedLabels...))
-		pads.SetSelectedIndex(0)
-		if _, found := selections[selected]; found {
-			pads.SetSelected(selected)
-		}
+	refreshPads := func(selectConnected bool) {
+		refreshGamepadOptions(pads, text("Automatic", "Automático"), detectedLabels, selections, selectConnected)
 	}
 	closing := false
+	stopPadRefresh := make(chan struct{})
+	scanningPads := false
 	padStatus := widget.NewLabel("")
 	padStatus.Wrapping = fyne.TextWrapWord
 	var padMessage [2]string
@@ -343,22 +352,32 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 			return nil
 		})
 	})
-	scan.OnTapped = func() {
+	refreshControllers := func(manual bool) {
+		if closing || scanningPads {
+			return
+		}
+		scanningPads = true
 		scan.Disable()
-		setPadStatus("Looking for controllers…", "Buscando mandos…")
+		if manual {
+			setPadStatus("Looking for controllers…", "Buscando mandos…")
+		}
 		go func() {
 			labels, detected, firstName, err := l.gamepads()
 			fyne.Do(func() {
 				if closing {
 					return
 				}
+				scanningPads = false
 				scan.Enable()
 				if err != nil {
 					setPadStatus("Could not detect controllers", "No se pudieron consultar los mandos")
 					return
 				}
+				changed := !slices.Equal(detectedLabels, labels) || !maps.Equal(selections, detected) || firstConnectedName != firstName
 				detectedLabels, selections, firstConnectedName = labels, detected, firstName
-				refreshPads()
+				if changed {
+					refreshPads(true)
+				}
 				if len(labels) == 0 {
 					setPadStatus("No compatible controllers connected", "No hay mandos compatibles conectados")
 				} else {
@@ -367,6 +386,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 			})
 		}()
 	}
+	scan.OnTapped = func() { refreshControllers(true) }
 
 	var job *winjob.JobObject
 	var stopDiscord func()
@@ -375,6 +395,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 			return
 		}
 		closing = true
+		close(stopPadRefresh)
 		if job != nil {
 			_ = job.Close()
 			job = nil
@@ -696,7 +717,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		creditsButton.SetText(text("Credits", "Créditos"))
 		signOut.SetText(text("Sign out", "Cerrar sesión"))
 		form.Refresh()
-		refreshPads()
+		refreshPads(false)
 		updateAPK()
 		window.Content().Refresh()
 	}
@@ -720,6 +741,18 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	}
 	applyLanguage()
 	scan.OnTapped()
+	go func() {
+		ticker := time.NewTicker(3 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				fyne.Do(func() { refreshControllers(false) })
+			case <-stopPadRefresh:
+				return
+			}
+		}
+	}()
 	if !prefs.WelcomeAcknowledged {
 		showWelcome(window, prefs.Language, func() error {
 			updated := prefs

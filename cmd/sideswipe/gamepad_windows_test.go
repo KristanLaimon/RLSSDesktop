@@ -32,6 +32,30 @@ func TestNormalizeGamepadSources(t *testing.T) {
 	}
 }
 
+func TestRefreshGamepadOptions(t *testing.T) {
+	test.NewTempApp(t)
+	pads := widget.NewSelect(nil, nil)
+	first, second := "0 · First", "1 · Second"
+	refreshGamepadOptions(pads, "Automatic", nil, nil, false)
+	refreshGamepadOptions(pads, "Automatic", []string{first, second}, map[string]gamepadSelection{first: {}, second: {}}, true)
+	if pads.Selected != first {
+		t.Fatalf("connected controller = %q, want %q", pads.Selected, first)
+	}
+	pads.SetSelected(second)
+	refreshGamepadOptions(pads, "Automatic", []string{first, second}, map[string]gamepadSelection{first: {}, second: {}}, true)
+	if pads.Selected != second {
+		t.Fatalf("manual selection = %q, want %q", pads.Selected, second)
+	}
+	refreshGamepadOptions(pads, "Automatic", []string{first}, map[string]gamepadSelection{first: {}}, true)
+	if pads.Selected != first {
+		t.Fatalf("after disconnect = %q, want %q", pads.Selected, first)
+	}
+	refreshGamepadOptions(pads, "Automatic", nil, nil, true)
+	if pads.Selected != "Automatic" {
+		t.Fatalf("after all disconnect = %q, want Automatic", pads.Selected)
+	}
+}
+
 func TestGamepadSettingsSaveAndResetShoulderSwap(t *testing.T) {
 	for _, scenario := range []struct {
 		label, open, save, reset string

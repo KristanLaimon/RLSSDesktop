@@ -48,7 +48,7 @@ type gamepadDiagramLayout struct {
 	links  [len(gamepadControls)]*canvas.Line
 }
 
-func newGamepadDiagram(entries [len(gamepadControls)]*widget.Entry, language launcherLanguage) *fyne.Container {
+func newGamepadDiagram(entries [len(gamepadControls)]*widget.Button, language launcherLanguage) *fyne.Container {
 	photo := launcherImage("xbox-controller.png")
 	diagram := &gamepadDiagramLayout{photo: photo}
 	objects := []fyne.CanvasObject{photo}

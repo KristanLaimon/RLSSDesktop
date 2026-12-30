@@ -331,7 +331,14 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	var failureLog string
 	scan := widget.NewButton("", nil)
 	configurePad := widget.NewButton("", func() {
-		showGamepadMapping(window, prefs.Language, prefs.GamepadMapping, pads.Selected, func(mapping string) error {
+		selectedPad := func() gamepadSelection {
+			selection := selections[pads.Selected]
+			if selection.slot == "" && len(detectedLabels) > 0 {
+				selection = selections[detectedLabels[0]]
+			}
+			return selection
+		}
+		showGamepadMapping(window, prefs.Language, prefs.GamepadMapping, pads.Selected, selectedPad, l.captureGamepad, func(mapping string) error {
 			updated := prefs
 			updated.GamepadMapping = mapping
 			if err := updated.save(preferencesPath); err != nil {

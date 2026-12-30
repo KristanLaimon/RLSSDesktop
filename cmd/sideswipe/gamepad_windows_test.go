@@ -1,11 +1,11 @@
 package main
 
 import (
-	"path/filepath"
+	"context"
 	"testing"
+	"time"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 )
@@ -56,83 +56,83 @@ func TestRefreshGamepadOptions(t *testing.T) {
 	}
 }
 
-func TestGamepadSettingsSaveAndResetShoulderSwap(t *testing.T) {
-	for _, scenario := range []struct {
-		label, open, save, reset string
-		language                 launcherLanguage
-	}{
-		{"English", "Configure buttons…", "Save", "Reset", english},
-		{"Spanish", "Configurar botones…", "Guardar", "Restablecer", spanish},
-	} {
-		t.Run(scenario.label, func(t *testing.T) {
-			application := test.NewTempApp(t)
-			window := application.NewWindow("RLSSDesk")
-			window.Resize(fyne.NewSize(890, 605))
-			defer window.Close()
-			path := filepath.Join(t.TempDir(), "preferences.json")
-			prefs := launcherPreferences{Language: scenario.language, FPS: 60, WelcomeAcknowledged: true}
-			showSettings(window, path, prefs, launcher{runtime: t.TempDir()}, nil)
-			open := keyboardDialogButton(window.Content(), scenario.open)
-			if open == nil {
-				t.Fatal("controller settings button is missing")
-			}
-			openEditor := func() (*widget.PopUp, map[string]*widget.Entry) {
-				t.Helper()
-				test.Tap(open)
-				popup, ok := window.Canvas().Overlays().Top().(*widget.PopUp)
-				if !ok {
-					t.Fatal("controller settings popup is missing")
-				}
-				entries := make(map[string]*widget.Entry)
-				collectGamepadEntries(popup.Content, entries)
-				if entries["LEFT_SHOULDER"] == nil || entries["RIGHT_SHOULDER"] == nil {
-					t.Fatal("LB or RB entry is missing")
-				}
-				return popup, entries
-			}
-			assertStoredMapping := func(want string) {
-				t.Helper()
-				stored, err := loadLauncherPreferences(path)
-				if err != nil || stored.GamepadMapping != want {
-					t.Fatalf("stored mapping = %q, %v, want %q", stored.GamepadMapping, err, want)
-				}
-			}
-			popup, entries := openEditor()
-			test.Type(entries["LEFT_SHOULDER"], " rb ")
-			test.Type(entries["RIGHT_SHOULDER"], "LB")
-			test.Tap(keyboardDialogButton(popup.Content, scenario.save))
-			const swap = "LEFT_SHOULDER=RIGHT_SHOULDER;RIGHT_SHOULDER=LEFT_SHOULDER"
-			assertStoredMapping(swap)
-
-			popup, entries = openEditor()
-			if entries["LEFT_SHOULDER"].Text != "RIGHT_SHOULDER" || entries["RIGHT_SHOULDER"].Text != "LEFT_SHOULDER" {
-				t.Fatal("reopened settings lost the saved LB/RB mapping")
-			}
-			entries["LEFT_SHOULDER"].SetText("RB,")
-			test.Tap(keyboardDialogButton(popup.Content, scenario.save))
-			if window.Canvas().Overlays().Top() != popup {
-				t.Fatal("invalid mapping closed the editor")
-			}
-			assertStoredMapping(swap)
-
-			test.Tap(keyboardDialogButton(popup.Content, scenario.reset))
-			test.Tap(keyboardDialogButton(popup.Content, scenario.save))
-			assertStoredMapping("")
-		})
+func TestGamepadCaptureAndReset(t *testing.T) {
+	application := test.NewTempApp(t)
+	window := application.NewWindow("RLSSDesk")
+	window.Resize(fyne.NewSize(890, 605))
+	defer window.Close()
+	captured := make(chan string, 1)
+	canceled := make(chan struct{}, 1)
+	capture := func(ctx context.Context, selection gamepadSelection) (string, error) {
+		select {
+		case name := <-captured:
+			return name, nil
+		case <-ctx.Done():
+			canceled <- struct{}{}
+			return "", ctx.Err()
+		}
+	}
+	stored := ""
+	selectedPad := func() gamepadSelection { return gamepadSelection{slot: "0"} }
+	showGamepadMapping(window, english, "LEFT_SHOULDER=RIGHT_SHOULDER;RIGHT_SHOULDER=LEFT_SHOULDER", "Test", selectedPad, capture, func(mapping string) error { stored = mapping; return nil })
+	editor := window.Canvas().Overlays().Top().(*widget.PopUp)
+	button := keyboardDialogButton(editor.Content, "RB")
+	if button == nil {
+		t.Fatal("saved binding missing")
+	}
+	test.Tap(button)
+	if window.Canvas().Overlays().Top() == editor {
+		t.Fatal("capture prompt missing")
+	}
+	window.Canvas().OnTypedKey()(&fyne.KeyEvent{Name: fyne.KeyEscape})
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Fatal("capture was not canceled")
+	}
+	if button.Text != "RB" {
+		t.Fatal("cancel changed the binding")
+	}
+	test.Tap(button)
+	window.Canvas().OnTypedKey()(&fyne.KeyEvent{Name: fyne.KeyBackspace})
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Fatal("Backspace did not cancel capture")
+	}
+	test.Tap(button)
+	captured <- "Y"
+	deadline := time.Now().Add(time.Second)
+	for button.Text != "Y" && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if button.Text != "Y" {
+		t.Fatal("captured button was not assigned")
+	}
+	test.Tap(keyboardDialogButton(editor.Content, "Save"))
+	if stored != "LEFT_SHOULDER=Y;RIGHT_SHOULDER=LEFT_SHOULDER" {
+		t.Fatalf("saved mapping = %q", stored)
+	}
+	showGamepadMapping(window, english, stored, "Test", selectedPad, capture, func(mapping string) error { stored = mapping; return nil })
+	editor = window.Canvas().Overlays().Top().(*widget.PopUp)
+	test.Tap(keyboardDialogButton(editor.Content, "Reset"))
+	test.Tap(keyboardDialogButton(editor.Content, "Save"))
+	if stored != "" {
+		t.Fatalf("reset mapping = %q", stored)
 	}
 }
 
-func collectGamepadEntries(object fyne.CanvasObject, entries map[string]*widget.Entry) {
-	switch object := object.(type) {
-	case *widget.Entry:
-		entries[object.PlaceHolder] = object
-	case *container.Scroll:
-		collectGamepadEntries(object.Content, entries)
-	case *container.ThemeOverride:
-		collectGamepadEntries(object.Content, entries)
-	case *fyne.Container:
-		for _, child := range object.Objects {
-			collectGamepadEntries(child, entries)
-		}
+func TestNewlyPressedGamepadControl(t *testing.T) {
+	var previous, current [len(captureControls)]bool
+	current[0] = true
+	if got := newlyPressedGamepadControl(previous, current); got != "A" {
+		t.Fatalf("pressed = %q", got)
+	}
+	if got := newlyPressedGamepadControl(current, current); got != "" {
+		t.Fatalf("held = %q", got)
+	}
+	current[0], current[15] = false, true
+	if got := newlyPressedGamepadControl(previous, current); got != "LT" {
+		t.Fatalf("trigger = %q", got)
 	}
 }

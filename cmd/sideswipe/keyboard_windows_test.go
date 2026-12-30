@@ -105,6 +105,8 @@ func keyboardDialogButton(object fyne.CanvasObject, text string) *widget.Button 
 		}
 	case *container.Scroll:
 		return keyboardDialogButton(object.Content, text)
+	case *container.ThemeOverride:
+		return keyboardDialogButton(object.Content, text)
 	case *fyne.Container:
 		for _, child := range object.Objects {
 			if button := keyboardDialogButton(child, text); button != nil {

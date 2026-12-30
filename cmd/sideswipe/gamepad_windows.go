@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -10,7 +11,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
-func showGamepadMapping(window fyne.Window, language launcherLanguage, mapping, selected string, saveMapping func(string) error) {
+func showGamepadMapping(window fyne.Window, language launcherLanguage, mapping, selected string, selectedPad func() gamepadSelection, capture func(context.Context, gamepadSelection) (string, error), saveMapping func(string) error) {
 	text := language.text
 	saved := make(map[string]string)
 	for _, assignment := range strings.Split(mapping, ";") {
@@ -18,24 +19,95 @@ func showGamepadMapping(window fyne.Window, language launcherLanguage, mapping, 
 			saved[output] = sources
 		}
 	}
-	var entries [len(gamepadControls)]*widget.Entry
+	var bindings [len(gamepadControls)]string
+	var entries [len(gamepadControls)]*widget.Button
+	var cancelCapture context.CancelFunc
 	for i, control := range gamepadControls {
-		entry := widget.NewEntry()
-		entry.SetPlaceHolder(control.name)
-		entry.SetText(saved[control.name])
-		entries[i] = entry
+		bindings[i] = saved[control.name]
+		entries[i] = widget.NewButton("", nil)
 	}
+	updateEntries := func() {
+		for i, entry := range entries {
+			label := bindings[i]
+			if label == "" {
+				label = text("Default", "Predeterminado")
+			} else {
+				names := strings.Split(label, ",")
+				for j, name := range names {
+					for k, control := range gamepadControls {
+						if name == control.name {
+							names[j] = gamepadControlLabel(k, language)
+							break
+						}
+					}
+				}
+				label = strings.Join(names, ", ")
+			}
+			entry.SetText(label)
+		}
+	}
+	updateEntries()
 
 	controller := widget.NewLabelWithStyle(text("Controller · ", "Mando · ")+selected, fyne.TextAlignTrailing, fyne.TextStyle{})
 	controller.Wrapping = fyne.TextWrapWord
 	instructions := widget.NewLabel(text(
-		"Enter the physical buttons that trigger each output (for example, Y, RT). Leave a field blank to keep the original button. Changes apply the next time you start the game.",
-		"Escribe los botones físicos que activan cada salida (por ejemplo, Y, RT). Un campo vacío conserva el botón original. Los cambios se aplican al iniciar el juego.",
+		"Click a control, then press a controller button to assign it. Changes apply the next time you start the game.",
+		"Haz clic en un control y pulsa un botón del mando para asignarlo. Los cambios se aplican al iniciar el juego.",
 	))
 	instructions.Wrapping = fyne.TextWrapWord
 	feedback := widget.NewLabel("")
 	feedback.Wrapping = fyne.TextWrapWord
 	feedback.Hide()
+	for i, entry := range entries {
+		index := i
+		entry.OnTapped = func() {
+			selection := selectedPad()
+			if selection.slot == "" {
+				feedback.SetText(text("Connect and select a compatible controller first.", "Conecta y selecciona primero un mando compatible."))
+				feedback.Show()
+				return
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			cancelCapture = cancel
+			message := widget.NewLabel(fmt.Sprintf(text("Press any button to map to %s", "Pulsa cualquier botón para asignarlo a %s"), gamepadControlLabel(index, language)))
+			message.Wrapping = fyne.TextWrapWord
+			prompt := widget.NewLabel(text("Or press Esc / Backspace to cancel", "O pulsa Esc / Retroceso para cancelar"))
+			var popup *widget.PopUp
+			previousKeyHandler := window.Canvas().OnTypedKey()
+			closePrompt := func() {
+				cancel()
+				cancelCapture = nil
+				window.Canvas().SetOnTypedKey(previousKeyHandler)
+				popup.Hide()
+			}
+			popup = widget.NewModalPopUp(container.NewPadded(container.NewVBox(message, prompt,
+				widget.NewButton(text("Cancel", "Cancelar"), closePrompt))), window.Canvas())
+			window.Canvas().SetOnTypedKey(func(event *fyne.KeyEvent) {
+				if event.Name == fyne.KeyEscape || event.Name == fyne.KeyBackspace {
+					closePrompt()
+				}
+			})
+			popup.Show()
+			window.Canvas().Unfocus()
+			go func() {
+				name, err := capture(ctx, selection)
+				fyne.Do(func() {
+					if ctx.Err() != nil {
+						return
+					}
+					closePrompt()
+					if err != nil {
+						feedback.SetText(text("Could not read the controller. Check that it is connected.", "No se pudo leer el mando. Comprueba que esté conectado."))
+						feedback.Show()
+						return
+					}
+					bindings[index] = name
+					updateEntries()
+					feedback.Hide()
+				})
+			}()
+		}
+	}
 	diagram := container.NewScroll(newGamepadDiagram(entries, language))
 	compactDiagram := container.NewThemeOverride(diagram, launcherSizedTheme{
 		Theme: fyne.CurrentApp().Settings().Theme(), textSize: 15, innerPadding: 5,
@@ -48,6 +120,9 @@ func showGamepadMapping(window fyne.Window, language launcherLanguage, mapping, 
 		parentLayout, _ = content.Layout.(*launcherLayout)
 	}
 	closeEditor := func() {
+		if cancelCapture != nil {
+			cancelCapture()
+		}
 		if parentLayout != nil {
 			parentLayout.onResize = nil
 		}
@@ -55,13 +130,12 @@ func showGamepadMapping(window fyne.Window, language launcherLanguage, mapping, 
 	}
 	save := widget.NewButton(text("Save", "Guardar"), func() {
 		var assignments []string
-		for i, entry := range entries {
-			sources, err := normalizeGamepadSources(entry.Text, language)
+		for i, binding := range bindings {
+			sources, err := normalizeGamepadSources(binding, language)
 			if err != nil {
 				feedback.SetText(gamepadControlLabel(i, language) + " · " + err.Error())
 				feedback.Show()
 				editor.Content.Refresh()
-				window.Canvas().Focus(entry)
 				return
 			}
 			if sources != "" {
@@ -80,9 +154,8 @@ func showGamepadMapping(window fyne.Window, language launcherLanguage, mapping, 
 	footer := container.NewHBox(
 		layout.NewSpacer(),
 		widget.NewButton(text("Reset", "Restablecer"), func() {
-			for _, entry := range entries {
-				entry.SetText("")
-			}
+			bindings = [len(gamepadControls)]string{}
+			updateEntries()
 			feedback.Hide()
 			editor.Content.Refresh()
 		}),

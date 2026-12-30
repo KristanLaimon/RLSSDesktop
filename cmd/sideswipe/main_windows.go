@@ -281,6 +281,24 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	performance := widget.NewSelect(performanceKeys, nil)
 	performance.SetSelectedIndex(0)
 	performance.SetSelected(prefs.Performance)
+	goalSpeed := widget.NewSelect([]string{goalSpeedKilometres, goalSpeedMiles}, nil)
+	goalSpeed.SetSelected(goalSpeedKilometres)
+	if prefs.GoalSpeedUnit == goalSpeedMiles {
+		goalSpeed.SetSelected(goalSpeedMiles)
+	}
+	goalSpeed.OnChanged = func(selected string) {
+		if selected == prefs.GoalSpeedUnit {
+			return
+		}
+		updated := prefs
+		updated.GoalSpeedUnit = selected
+		if err := updated.save(preferencesPath); err != nil {
+			goalSpeed.SetSelected(prefs.GoalSpeedUnit)
+			showError(err)
+			return
+		}
+		prefs = updated
+	}
 	overlay := widget.NewCheck("", nil)
 	overlay.SetChecked(prefs.ShowFPS)
 	languageSelect := widget.NewSelect([]string{"English", "Español"}, nil)
@@ -574,6 +592,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 					"LUNARIA_REFRESH_HZ="+strconv.Itoa(requestedFPS),
 					"LUNARIA_LOCALE="+appliedLanguage.gameLocale(),
 					"LUNARIA_GAMEPAD_MAPPING="+mapping,
+					"LUNARIA_GOAL_SPEED_UNIT="+prefs.GoalSpeedUnit,
 					"LUNARIA_KEYBOARD_MAPPING="+keyboardCodes,
 					"LUNARIA_A64_ENGINES="+engines, "LUNARIA_SHOW_FPS="+showFPS, "LUNARIA_RLSSDESK_PRESENCE=1")
 				if requestedFPS > 60 && os.Getenv("LUNARIA_A64_SLICE_MS") == "" {
@@ -714,6 +733,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		{"Max FPS", "FPS máx.", fps},
 		{"Language", "Idioma", languageSelect},
 		{"Engines", "Motores", performance},
+		{"Goal speed", "Vel. del gol", goalSpeed},
 	}
 	items := make([]*widget.FormItem, len(fields))
 	for index, field := range fields {

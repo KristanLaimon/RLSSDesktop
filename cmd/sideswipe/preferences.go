@@ -21,10 +21,16 @@ type launcherPreferences struct {
 	ShowFPS             bool             `json:"show-fps"`
 	GamepadMapping      string           `json:"gamepad-mapping"`
 	KeyboardMapping     string           `json:"keyboard-mapping,omitempty"`
+	GoalSpeedUnit       string           `json:"goal-speed-unit,omitempty"`
 }
 
+const (
+	goalSpeedKilometres = "km/h"
+	goalSpeedMiles      = "mph"
+)
+
 func loadLauncherPreferences(path string) (launcherPreferences, error) {
-	prefs := launcherPreferences{Language: english, FPS: 60, ShowFPS: true}
+	prefs := launcherPreferences{Language: english, FPS: 60, ShowFPS: true, GoalSpeedUnit: goalSpeedKilometres}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return prefs, nil
@@ -34,6 +40,9 @@ func loadLauncherPreferences(path string) (launcherPreferences, error) {
 	}
 	if prefs.Language != spanish {
 		prefs.Language = english
+	}
+	if prefs.GoalSpeedUnit != goalSpeedMiles {
+		prefs.GoalSpeedUnit = goalSpeedKilometres
 	}
 	if err != nil {
 		return prefs, fmt.Errorf(prefs.Language.text("Could not read the settings at %s: %w", "No se pudo leer la configuración %s: %w"), path, err)

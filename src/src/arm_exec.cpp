@@ -479,6 +479,7 @@ extern "C" void dynarmic_a64_set_progress_hook(void (*fn)(uint64_t compiles,
 #endif
 #include <GLFW/glfw3native.h>
 #include "luna_gamepad.h"
+#include "luna_goal_speed.h"
 #ifdef LUNARIA_SDL_GAMEPADS
 #include "luna_sdl_gamepad.h"
 #endif
@@ -74884,6 +74885,13 @@ static constexpr uint32_t SIDESWIPE_MAP_CHAIN_TRACE = UINT32_MAX - 5u;
 static constexpr uint32_t SIDESWIPE_MAP_PRIMITIVE_TRACE = UINT32_MAX - 6u;
 static constexpr uint32_t SIDESWIPE_MAP_HUD_TRACE = UINT32_MAX - 7u;
 static constexpr uint32_t SIDESWIPE_MAP_ADD_WORLD = UINT32_MAX - 9u;
+static constexpr uint32_t SIDESWIPE_GOAL_SCORED = UINT32_MAX - 10u;
+static constexpr uint32_t SIDESWIPE_GOAL_NOTIFY = UINT32_MAX - 11u;
+static std::atomic<GuestVA> g_goal_speed_ball{0};
+static bool g_goal_speed_enabled;
+static std::mutex g_goal_speed_mutex;
+static LunaGoalSpeed g_goal_speed;
+static bool g_goal_speed_local_pending;
 static LunaMap g_sideswipe_map;
 static bool sideswipe_map_ready() {
   static const bool ready = luna_parse_map(LUNARIA_ENV("LUNARIA_RLSSMAP_DATA"), g_sideswipe_map);
@@ -74971,6 +74979,28 @@ static void sideswipe_install_activity_hook(ArmExecCtx &ctx, const char *path,
     a64_install_code_hook_at(ctx, process_event, SIDESWIPE_MENU_EVENT);
     g_sideswipe_menu_hook_ready = true;
   }
+  struct GoalSpeedHook { uint32_t offset, instruction, handler; };
+  const GoalSpeedHook goal_hooks[] = {
+    {0x64b4cd0, 0xa9bd57f6, SIDESWIPE_MAP_ADD_WORLD},
+    {0x5893000, 0xd10143ff, SIDESWIPE_MAP_HUD_TRACE},
+    {0x37e157c, 0x94030e66, SIDESWIPE_GOAL_SCORED},
+    {0x38a4d70, 0xb9402268, SIDESWIPE_GOAL_NOTIFY},
+  };
+  bool goal_hooks_valid = guest_range_hits_rx(base + 0x64b5880, 12) &&
+      ctx.mem.read32(base + 0x64b5880) == 0xf9415808 &&
+      ctx.mem.read32(base + 0x64b5888) == 0xfd402100;
+  for (const auto &hook : goal_hooks)
+    goal_hooks_valid &= guest_range_hits_rx(base + hook.offset, 4) &&
+        ctx.mem.read32(base + hook.offset) == hook.instruction;
+  if (goal_hooks_valid) {
+    for (const auto &hook : goal_hooks) a64_install_code_hook_at(ctx, base + hook.offset, hook.handler);
+    g_goal_speed_enabled = true;
+    for (const auto &hook : goal_hooks)
+      g_goal_speed_enabled &= a64_code_hook_for(base + hook.offset) == hook.handler;
+  }
+  if (!g_goal_speed_enabled)
+    fprintf(stderr, "[goal-speed] Goal-speed hooks unavailable for this Sideswipe build\n");
+  else fprintf(stderr, "[goal-speed] Goal-speed hooks installed\n");
   if (LUNARIA_ENV("LUNARIA_RLSSMAP_DATA")) {
     const auto *offline = LUNARIA_ENV("LUNARIA_NET");
     const auto *training = LUNARIA_ENV("LUNARIA_RLSSMAP");
@@ -75030,6 +75060,63 @@ static std::string sideswipe_unreal_name(ArmMemory &mem, GuestVA object) {
                (c >= '0' && c <= '9') || c == '_' || c == '-';
       })) return {};
   return std::string(reinterpret_cast<const char *>(text), length);
+}
+
+static bool sideswipe_ball_velocity(ArmMemory &mem, GuestVA ball, float &x, float &y) {
+  if (!ball || sideswipe_unreal_name(mem, ball) != "BP_Ball_C") return false;
+  const auto component = sideswipe_read_guest<GuestVA>(mem, ball + 0x280);
+  if (!component || sideswipe_read_guest<GuestVA>(mem, component + 0x28) != ball) return false;
+  const auto body = sideswipe_read_guest<GuestVA>(mem, component + 0x2b0);
+  const auto velocity = body ? mem.try_ptr(body + 0x40, 8) : nullptr;
+  if (!velocity) return false;
+  memcpy(&x, velocity, sizeof x);
+  memcpy(&y, velocity + sizeof x, sizeof y);
+  return std::isfinite(x) && std::isfinite(y) && std::hypot((double)x, (double)y) <= 100.;
+}
+
+static void sideswipe_goal_speed_sample(ArmMemory &mem, GuestVA ball, bool scored) {
+  float x, y;
+  if (!g_goal_speed_enabled || !sideswipe_ball_velocity(mem, ball, x, y)) return;
+  const uint64_t now = host_mono_ns();
+  std::lock_guard<std::mutex> lock(g_goal_speed_mutex);
+  if (scored) {
+    g_goal_speed.scored(ball, x, y, now);
+    g_goal_speed_local_pending = true;
+    const char *unit = LUNARIA_ENV("LUNARIA_GOAL_SPEED_UNIT");
+    const char *locale = LUNARIA_ENV("LUNARIA_LOCALE");
+    const bool miles = unit && luna_streq(unit, "mph");
+    unsigned speed;
+    if (g_goal_speed.value(ball, now, miles, speed)) {
+      fprintf(stderr, "[goal-speed] Goal: %u %s\n", speed, miles ? "mph" : "km/h");
+      luna_overlay_goal_speed(speed, miles, locale && !strncmp(locale, "es", 2));
+    }
+  } else g_goal_speed.sample(ball, x, y, now);
+}
+
+static void sideswipe_goal_speed_notify(ArmMemory &mem, GuestVA goal_data, GuestVA game_state) {
+  if (!g_goal_speed_enabled) return;
+  auto ball = sideswipe_read_guest<GuestVA>(mem, goal_data + 0x18);
+  if (!ball) ball = sideswipe_read_guest<GuestVA>(mem, game_state + 0x508);
+  if (!ball) return;
+  const uint64_t now = host_mono_ns();
+  float x, y;
+  const bool valid = sideswipe_ball_velocity(mem, ball, x, y);
+  std::lock_guard<std::mutex> lock(g_goal_speed_mutex);
+  if (g_goal_speed_local_pending && g_goal_speed.ball == ball && g_goal_speed.scored_at &&
+      now >= g_goal_speed.scored_at && now - g_goal_speed.scored_at <= LunaGoalSpeed::scored_lifetime_ns) {
+    g_goal_speed_local_pending = false;
+    return;
+  }
+  g_goal_speed_local_pending = false;
+  if (valid) g_goal_speed.sample(ball, x, y, now);
+  const char *unit = LUNARIA_ENV("LUNARIA_GOAL_SPEED_UNIT");
+  const char *locale = LUNARIA_ENV("LUNARIA_LOCALE");
+  const bool miles = unit && luna_streq(unit, "mph");
+  unsigned speed;
+  if (g_goal_speed.value(ball, now, miles, speed)) {
+    fprintf(stderr, "[goal-speed] Replicated goal: %u %s\n", speed, miles ? "mph" : "km/h");
+    luna_overlay_goal_speed(speed, miles, locale && !strncmp(locale, "es", 2));
+  }
 }
 
 static GuestVA sideswipe_unreal_function(ArmMemory &mem, GuestVA klass, const char *name) {
@@ -76873,13 +76960,16 @@ public:
         const GuestVA component = jit64->GetRegister(0);
         const auto owner = sideswipe_read_guest<GuestVA>(ctx->mem, component + 0x28);
         if (sideswipe_unreal_name(ctx->mem, owner) == "BP_Ball_C") {
-          g_sideswipe_map_ball = owner;
-          const auto circles = sideswipe_read_guest<GuestVA>(ctx->mem, component + 0x228);
-          const auto count = sideswipe_read_guest<uint32_t>(ctx->mem, component + 0x230);
-          if (count != 1 || !ctx->mem.try_ptr(circles, sizeof(float)))
-            sideswipe_map_error("Ball collision shape is unavailable");
-          const float radius = g_sideswipe_map.ball_radius * g_sideswipe_map.scale();
-          memcpy(ctx->mem.try_ptr(circles, sizeof radius), &radius, sizeof radius);
+          if (g_goal_speed_enabled) g_goal_speed_ball.store(owner, std::memory_order_relaxed);
+          if (LUNARIA_ENV("LUNARIA_RLSSMAP_DATA")) {
+            g_sideswipe_map_ball = owner;
+            const auto circles = sideswipe_read_guest<GuestVA>(ctx->mem, component + 0x228);
+            const auto count = sideswipe_read_guest<uint32_t>(ctx->mem, component + 0x230);
+            if (count != 1 || !ctx->mem.try_ptr(circles, sizeof(float)))
+              sideswipe_map_error("Ball collision shape is unavailable");
+            const float radius = g_sideswipe_map.ball_radius * g_sideswipe_map.scale();
+            memcpy(ctx->mem.try_ptr(circles, sizeof radius), &radius, sizeof radius);
+          }
         }
         const GuestVA sp = jit64->GetSP() - 48;
         ctx->mem.write64(sp, jit64->GetRegister(22));
@@ -77003,7 +77093,9 @@ public:
         return;
       }
       if (handler == SIDESWIPE_MAP_HUD_TRACE) {
-        if (!g_sideswipe_map_nested_draw) {
+        if (g_goal_speed_enabled)
+          sideswipe_goal_speed_sample(ctx->mem, g_goal_speed_ball.load(std::memory_order_relaxed), false);
+        if (LUNARIA_ENV("LUNARIA_RLSSMAP_DATA") && !g_sideswipe_map_nested_draw) {
           const GuestVA hud = jit64->GetRegister(0);
           {
             const auto canvas = sideswipe_read_guest<GuestVA>(ctx->mem, hud + 0x280);
@@ -77158,6 +77250,19 @@ public:
         sideswipe_match_clock(ctx->mem, jit64->GetRegister(1));
         jit64->SetRegister(30, pc + 4u);
         jit64->SetPC(pc + sideswipe_eos_presence_plt - sideswipe_eos_presence_call);
+        return;
+      }
+      if (handler == SIDESWIPE_GOAL_SCORED) {
+        if (sideswipe_read_guest<uint8_t>(ctx->mem, jit64->GetRegister(0) + 0xfc) == 3)
+          sideswipe_goal_speed_sample(ctx->mem, jit64->GetRegister(2), true);
+        jit64->SetRegister(30, pc + 4u);
+        jit64->SetPC(pc + 0x38a4f14 - 0x37e157c);
+        return;
+      }
+      if (handler == SIDESWIPE_GOAL_NOTIFY) {
+        sideswipe_goal_speed_notify(ctx->mem, jit64->GetRegister(19), jit64->GetRegister(20));
+        jit64->SetRegister(8, sideswipe_read_guest<uint32_t>(ctx->mem, jit64->GetRegister(19) + 0x20));
+        jit64->SetPC(pc + 4u);
         return;
       }
       if (handler) {

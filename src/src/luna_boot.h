@@ -261,6 +261,8 @@ void luna_overlay_set_ime(const char *html, const char *css);
  * below the input method.  It never takes pointer input.  NULL html clears
  * it. */
 void luna_overlay_set_toast(const char *html, const char *css);
+/* A brief, non-interactive goal-speed badge above the game. */
+void luna_overlay_goal_speed(unsigned speed, bool miles, bool spanish);
 /* Host guidance after a requested Google service cannot be bound.
  * Successful rebinding clears it. Guest return values are unchanged. */
 void luna_overlay_google_service(const char *package, bool connected);

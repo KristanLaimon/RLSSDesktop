@@ -32,6 +32,7 @@
 #include "luna-window.h"
 
 #include "luna_boot.h"
+#include "luna_goal_badge.h"
 #include "luna_google.h"
 #include <sys/stat.h>
 #include <dirent.h>
@@ -62,6 +63,8 @@ static char *g_ime_html;       /* the input method's panel, above both */
 static char *g_ime_css;
 static char *g_toast_html;     /* a Toast: over the app, under the IME */
 static char *g_toast_css;
+static char *g_goal_speed_html;
+static uint64_t g_goal_speed_until_ns;
 static char *g_service_html;
 static unsigned g_service_failures;
 static struct { float x, y, w, h; bool valid; } g_service_close;   /* g_ptr_lock; set where the layout is known */
@@ -674,6 +677,19 @@ static uint64_t overlay_ns(void)
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+void luna_overlay_goal_speed(unsigned speed, bool miles, bool spanish)
+{
+  char html[640];
+  luna_goal_badge_format(html, sizeof html, speed, miles, spanish);
+  pthread_mutex_lock(&g_doc_lock);
+  free(g_goal_speed_html);
+  g_goal_speed_html = strdup(html);
+  g_goal_speed_until_ns = overlay_ns() + 4000000000ull;
+  g_doc_dirty = true;
+  pthread_mutex_unlock(&g_doc_lock);
+  luna_overlay_wake();
 }
 
 static bool overlay_prof_on(void)
@@ -1659,6 +1675,13 @@ bool luna_overlay_active(void)
 {
   overlay_maybe_test_card();
   pthread_mutex_lock(&g_doc_lock);
+  bool expired = false;
+  if (g_goal_speed_html && overlay_ns() >= g_goal_speed_until_ns) {
+    free(g_goal_speed_html);
+    g_goal_speed_html = NULL;
+    if (g_screen == OV_APP) g_doc_dirty = true;
+    expired = true;
+  }
   static bool checked_fps;
   if (!checked_fps) {
     const char *value = getenv("LUNARIA_SHOW_FPS");
@@ -1667,8 +1690,9 @@ bool luna_overlay_active(void)
     checked_fps = true;
   }
   bool up = g_show_fps || g_html != NULL || g_status_html != NULL || g_ime_html != NULL ||
-            g_toast_html != NULL || g_menu_html != NULL || g_service_html != NULL;
+            g_toast_html != NULL || g_goal_speed_html != NULL || g_menu_html != NULL || g_service_html != NULL;
   pthread_mutex_unlock(&g_doc_lock);
+  if (expired) luna_overlay_wake();
   return up && !g_failed;
 }
 
@@ -1904,7 +1928,7 @@ bound:
     const bool from_files = g_from_files;
     char *html = NULL, *css = NULL, *toast_html = NULL, *toast_css = NULL;
     char *ime_html = NULL, *ime_css = NULL, *menu_html = NULL, *menu_css = NULL;
-    char *service_html = NULL;
+    char *service_html = NULL, *goal_speed_html = NULL;
     if (reparsed) {
       const char *h = status_only ? g_status_html : g_html;
       const char *c = status_only ? g_status_css : g_css;
@@ -1914,6 +1938,7 @@ bound:
         toast_html = strdup(g_toast_html);
         toast_css = g_toast_css ? strdup(g_toast_css) : NULL;
       }
+      if (g_goal_speed_html && !status_only) goal_speed_html = strdup(g_goal_speed_html);
       if (g_ime_html && !status_only) {
         ime_html = strdup(g_ime_html);
         ime_css = g_ime_css ? strdup(g_ime_css) : NULL;
@@ -1974,6 +1999,7 @@ bound:
         if (toast_css) luna_parse_css(toast_css);
         luna_parse_html(toast_html);
       }
+      if (goal_speed_html) luna_parse_html(goal_speed_html);
       if (ime_html) {
         if (ime_css) luna_parse_css(ime_css);
         luna_parse_html(ime_html);
@@ -2034,6 +2060,7 @@ bound:
     free(html);
     free(css);
     free(service_html);
+    free(goal_speed_html);
     free(toast_html);
     free(toast_css);
     free(ime_html);
@@ -2254,6 +2281,9 @@ void luna_overlay_shutdown(void)
   free(g_ime_css);
   free(g_toast_html);
   free(g_toast_css);
+  free(g_goal_speed_html);
+  g_goal_speed_html = NULL;
+  g_goal_speed_until_ns = 0;
   free(g_service_html);
   g_service_html = NULL;
   g_service_failures = 0;

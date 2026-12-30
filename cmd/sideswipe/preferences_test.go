@@ -9,7 +9,7 @@ import (
 func TestPortablePreferences(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "preferences.json")
 	defaults, err := loadLauncherPreferences(path)
-	if err != nil || defaults.Language != english || defaults.FPS != 60 || !defaults.ShowFPS {
+	if err != nil || defaults.Language != english || defaults.FPS != 60 || !defaults.ShowFPS || defaults.GoalSpeedUnit != goalSpeedKilometres {
 		t.Fatalf("default preferences = %+v, %v", defaults, err)
 	}
 
@@ -18,17 +18,24 @@ func TestPortablePreferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	prefs, err := loadLauncherPreferences(path)
-	want := launcherPreferences{APK: "C:/Games/Sideswipe.apk", Language: english, FPS: 90, GamepadMapping: "B=Y,RT"}
+	want := launcherPreferences{APK: "C:/Games/Sideswipe.apk", Language: english, FPS: 90, GamepadMapping: "B=Y,RT", GoalSpeedUnit: goalSpeedKilometres}
 	if err != nil || prefs != want {
 		t.Fatalf("legacy preferences = %+v, %v", prefs, err)
 	}
 	want.GamepadMapping = ""
 	want.Language = spanish
 	want.WelcomeAcknowledged = true
+	want.GoalSpeedUnit = goalSpeedMiles
 	if err := want.save(path); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := loadLauncherPreferences(path); err != nil || got != want {
 		t.Fatalf("updated preferences = %+v, %v", got, err)
+	}
+	if err := os.WriteFile(path, []byte(`{"goal-speed-unit":"unknown"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := loadLauncherPreferences(path); err != nil || got.GoalSpeedUnit != goalSpeedKilometres {
+		t.Fatalf("invalid unit = %q, %v; want km/h", got.GoalSpeedUnit, err)
 	}
 }

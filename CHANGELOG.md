@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v0.17.1-beta]
+
+- See the speed of each goal and choose km/h or mph, or turn the display off.
+- Map controller buttons by pressing them, and apply controller selection and mapping changes while playing.
+- Automatically refresh connected controllers when devices are connected or disconnected.
+
 ## [v0.17.0-beta]
 
 - See the speed of each goal and choose km/h or mph, or turn the display off.

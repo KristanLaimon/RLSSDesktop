@@ -364,8 +364,9 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		}
 	}
 	closing := false
-	stopPadRefresh := make(chan struct{})
+	var stopPadRefresh func()
 	scanningPads := false
+	padRefreshPending := false
 	padStatus := widget.NewLabel("")
 	padStatus.Wrapping = fyne.TextWrapWord
 	var padMessage [2]string
@@ -406,8 +407,13 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 			return nil
 		})
 	})
-	refreshControllers := func(manual bool) {
-		if closing || scanningPads {
+	var refreshControllers func(bool)
+	refreshControllers = func(manual bool) {
+		if closing {
+			return
+		}
+		if scanningPads {
+			padRefreshPending = true
 			return
 		}
 		scanningPads = true
@@ -422,6 +428,11 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 					return
 				}
 				scanningPads = false
+				if padRefreshPending {
+					padRefreshPending = false
+					refreshControllers(false)
+					return
+				}
 				scan.Enable()
 				if err != nil {
 					setPadStatus("Could not detect controllers", "No se pudieron consultar los mandos")
@@ -449,7 +460,9 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 			return
 		}
 		closing = true
-		close(stopPadRefresh)
+		if stopPadRefresh != nil {
+			stopPadRefresh()
+		}
 		if livePadPath != "" {
 			_ = os.Remove(livePadPath)
 			livePadPath = ""
@@ -822,19 +835,12 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		applyLanguage()
 	}
 	applyLanguage()
+	var notificationErr error
+	stopPadRefresh, notificationErr = watchGamepadDevices(func() { fyne.Do(func() { refreshControllers(false) }) })
+	if notificationErr != nil {
+		setPadStatus("Automatic controller detection unavailable; use Detect controllers", "Deteccion automatica no disponible; usa Detectar mandos")
+	}
 	scan.OnTapped()
-	go func() {
-		ticker := time.NewTicker(3 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				fyne.Do(func() { refreshControllers(false) })
-			case <-stopPadRefresh:
-				return
-			}
-		}
-	}()
 	if !prefs.WelcomeAcknowledged {
 		showWelcome(window, prefs.Language, func() error {
 			updated := prefs

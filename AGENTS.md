@@ -1,5 +1,5 @@
 # Git
 
-- Haz commits de los cambios en cada repositorio afectado: la raíz y `src`.
-    - Use conventional commits sintax
-- No hagas push.
+- Commit changes in each affected repository, including the root, `src`, and nested dependency repositories.
+  - Use conventional commit syntax.
+- Do not push.

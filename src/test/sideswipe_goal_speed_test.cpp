@@ -5,6 +5,9 @@
 #include <cstdio>
 
 int main() {
+  assert(luna_goal_speed_enabled(nullptr));
+  assert(luna_goal_speed_enabled("true"));
+  assert(!luna_goal_speed_enabled("false"));
   LunaGoalSpeed goal_speed;
   unsigned displayed_speed = 999;
   assert(!goal_speed.value(1, 100, false, displayed_speed));

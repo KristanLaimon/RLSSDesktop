@@ -21,6 +21,7 @@ type launcherPreferences struct {
 	ShowFPS             bool             `json:"show-fps"`
 	GamepadMapping      string           `json:"gamepad-mapping"`
 	KeyboardMapping     string           `json:"keyboard-mapping,omitempty"`
+	GoalSpeedEnabled    bool             `json:"goal-speed-enabled"`
 	GoalSpeedUnit       string           `json:"goal-speed-unit,omitempty"`
 }
 
@@ -30,7 +31,7 @@ const (
 )
 
 func loadLauncherPreferences(path string) (launcherPreferences, error) {
-	prefs := launcherPreferences{Language: english, FPS: 60, ShowFPS: true, GoalSpeedUnit: goalSpeedKilometres}
+	prefs := launcherPreferences{Language: english, FPS: 60, ShowFPS: true, GoalSpeedEnabled: true, GoalSpeedUnit: goalSpeedKilometres}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return prefs, nil

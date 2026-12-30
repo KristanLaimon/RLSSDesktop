@@ -75001,6 +75001,7 @@ static void sideswipe_install_activity_hook(ArmExecCtx &ctx, const char *path,
   if (!g_goal_speed_enabled)
     fprintf(stderr, "[goal-speed] Goal-speed hooks unavailable for this Sideswipe build\n");
   else fprintf(stderr, "[goal-speed] Goal-speed hooks installed\n");
+  g_goal_speed_enabled &= luna_goal_speed_enabled(LUNARIA_ENV("LUNARIA_GOAL_SPEED_ENABLED"));
   if (LUNARIA_ENV("LUNARIA_RLSSMAP_DATA")) {
     const auto *offline = LUNARIA_ENV("LUNARIA_NET");
     const auto *training = LUNARIA_ENV("LUNARIA_RLSSMAP");

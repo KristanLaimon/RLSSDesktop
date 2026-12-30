@@ -281,24 +281,35 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	performance := widget.NewSelect(performanceKeys, nil)
 	performance.SetSelectedIndex(0)
 	performance.SetSelected(prefs.Performance)
-	goalSpeed := widget.NewSelect([]string{goalSpeedKilometres, goalSpeedMiles}, nil)
-	goalSpeed.SetSelected(goalSpeedKilometres)
-	if prefs.GoalSpeedUnit == goalSpeedMiles {
-		goalSpeed.SetSelected(goalSpeedMiles)
-	}
-	goalSpeed.OnChanged = func(selected string) {
-		if selected == prefs.GoalSpeedUnit {
-			return
+	goalSpeed := widget.NewButton("", func() {
+		unit := widget.NewSelect([]string{goalSpeedKilometres, goalSpeedMiles}, nil)
+		unit.SetSelected(prefs.GoalSpeedUnit)
+		enabled := widget.NewCheck(text("Enabled", "Activado"), nil)
+		enabled.SetChecked(prefs.GoalSpeedEnabled)
+		if !enabled.Checked {
+			unit.Disable()
 		}
-		updated := prefs
-		updated.GoalSpeedUnit = selected
-		if err := updated.save(preferencesPath); err != nil {
-			goalSpeed.SetSelected(prefs.GoalSpeedUnit)
-			showError(err)
-			return
+		enabled.OnChanged = func(checked bool) {
+			if checked {
+				unit.Enable()
+			} else {
+				unit.Disable()
+			}
 		}
-		prefs = updated
-	}
+		settings := container.NewVBox(enabled, widget.NewLabel(text("Unit", "Unidad")), unit)
+		dialog.NewCustomConfirm(text("Goal speed", "Velocidad del gol"), text("Save", "Guardar"), text("Cancel", "Cancelar"), settings, func(save bool) {
+			if !save {
+				return
+			}
+			updated := prefs
+			updated.GoalSpeedEnabled, updated.GoalSpeedUnit = enabled.Checked, unit.Selected
+			if err := updated.save(preferencesPath); err != nil {
+				showError(err)
+				return
+			}
+			prefs = updated
+		}, window).Show()
+	})
 	overlay := widget.NewCheck("", nil)
 	overlay.SetChecked(prefs.ShowFPS)
 	languageSelect := widget.NewSelect([]string{"English", "Español"}, nil)
@@ -593,6 +604,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 					"LUNARIA_LOCALE="+appliedLanguage.gameLocale(),
 					"LUNARIA_GAMEPAD_MAPPING="+mapping,
 					"LUNARIA_GOAL_SPEED_UNIT="+prefs.GoalSpeedUnit,
+					"LUNARIA_GOAL_SPEED_ENABLED="+strconv.FormatBool(prefs.GoalSpeedEnabled),
 					"LUNARIA_KEYBOARD_MAPPING="+keyboardCodes,
 					"LUNARIA_A64_ENGINES="+engines, "LUNARIA_SHOW_FPS="+showFPS, "LUNARIA_RLSSDESK_PRESENCE=1")
 				if requestedFPS > 60 && os.Getenv("LUNARIA_A64_SLICE_MS") == "" {
@@ -768,6 +780,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		update.SetText(text("Update", "Actualizar"))
 		versions.SetText(text("Versions manager", "Gestor de versiones"))
 		scan.SetText(text("Detect controllers", "Detectar mandos"))
+		goalSpeed.SetText(text("Configure...", "Configurar..."))
 		configurePad.SetText(text("Configure buttons…", "Configurar botones…"))
 		configureKeyboard.SetText(text("Configure keyboard…", "Configurar teclado…"))
 		overlay.SetText(text("Show FPS counter", "Mostrar contador de FPS"))

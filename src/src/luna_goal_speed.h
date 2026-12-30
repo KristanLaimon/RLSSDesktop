@@ -2,6 +2,11 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+
+inline bool luna_goal_speed_enabled(const char *setting) {
+  return !setting || std::strcmp(setting, "false") != 0;
+}
 
 struct LunaGoalSpeed {
   static constexpr uint64_t sample_lifetime_ns = 1000000000ull;

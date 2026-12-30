@@ -82,6 +82,24 @@ int main()
   state.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] = -.8f;
   assert(!LunaPadState::read(state, true, true).buttons[LunaPadState::right_trigger]);
   LunaPadMapping mapping;
+  LunaLiveGamepadSettings live;
+  assert(live.update("RLSSPAD1\n0\nguid-a\nFirst controller\nA=B\nEND\n"));
+  assert(live.slot == 0 && live.guid == "guid-a" && live.name == "First controller");
+  GLFWgamepadstate held{};
+  held.buttons[GLFW_GAMEPAD_BUTTON_B] = GLFW_PRESS;
+  assert(live.mapping.apply(held).buttons[GLFW_GAMEPAD_BUTTON_A] == GLFW_PRESS);
+  assert(!live.update("RLSSPAD1\n1\nguid-b\nSecond controller\nA=X\nEN"));
+  assert(!live.update("RLSSPAD1\n1\nguid-b\nSecond controller\nA=INVALID\nEND\n"));
+  assert(live.slot == 0 && live.mapping.apply(held).buttons[GLFW_GAMEPAD_BUTTON_A] == GLFW_PRESS);
+  assert(live.update("RLSSPAD1\n1\nguid-b\nSecond controller\nA=X\nEND\n"));
+  assert(live.slot == 1 && live.guid == "guid-b" && live.name == "Second controller");
+  assert(live.mapping.apply(held).buttons[GLFW_GAMEPAD_BUTTON_A] == GLFW_RELEASE);
+  held.buttons[GLFW_GAMEPAD_BUTTON_X] = GLFW_PRESS;
+  assert(live.mapping.apply(held).buttons[GLFW_GAMEPAD_BUTTON_A] == GLFW_PRESS);
+  assert(live.update("RLSSPAD1\n\n\n\n\nEND\n"));
+  assert(live.slot == -1 && live.guid.empty() && live.name.empty());
+  assert(live.mapping.apply(held).buttons[GLFW_GAMEPAD_BUTTON_A] == GLFW_RELEASE);
+  assert(!live.update("RLSSPAD1\n16\nguid\nname\n\nEND\n"));
   assert(mapping.configure("A=X;X=A;B=Y,RT;LT=RT,Y;RT=LT;DPAD_RIGHT=Y"));
   state.buttons[GLFW_GAMEPAD_BUTTON_X] = GLFW_PRESS;
   state.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] = .25f;
@@ -267,6 +285,13 @@ int main()
   assert(mapping.configure(""));
   shoulders = LunaPadState::read(mapping.apply(state));
   assert(shoulders.buttons[lb] && !shoulders.buttons[rb]);
+
+  assert(live.update("RLSSPAD1\n0\nguid\ncontroller\nRIGHT_SHOULDER=LEFT_SHOULDER\nEND\n"));
+  auto live_shoulders = LunaPadState::read(live.mapping.apply(state));
+  assert(live_shoulders.buttons[lb] && live_shoulders.buttons[rb]);
+  assert(live.update("RLSSPAD1\n0\nguid\ncontroller\n\nEND\n"));
+  live_shoulders = LunaPadState::read(live.mapping.apply(state));
+  assert(live_shoulders.buttons[lb] && !live_shoulders.buttons[rb]);
 
   assert(SDL_DetachVirtualJoystick(id));
   gamepads.update();

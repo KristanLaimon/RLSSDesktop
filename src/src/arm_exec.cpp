@@ -27,6 +27,7 @@
 #include "luna_rlssmap.h"
 #ifdef _WIN32
 #include "luna_windows_socket_options.h"
+#include <windows.h>
 #endif
 #ifdef LUNARIA_SIDESWIPE_ASTC
 #include "luna_astc.h"
@@ -20129,38 +20130,73 @@ extern "C" int arm_exec_list_gamepads(void) {
   return 0;
 }
 
+static std::string read_live_gamepad_settings() {
+  char data[4097];
+#ifdef _WIN32
+  static const std::wstring path = [] {
+    const wchar_t *value = _wgetenv(L"LUNARIA_GAMEPAD_LIVE_FILE");
+    return value ? std::wstring(value) : std::wstring{};
+  }();
+  if (path.empty()) return {};
+  HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return {};
+  DWORD size = 0;
+  const bool ok = ReadFile(file, data, sizeof data, &size, nullptr);
+  CloseHandle(file);
+  return ok && size <= 4096 ? std::string(data, size) : std::string{};
+#else
+  static const char *path = getenv("LUNARIA_GAMEPAD_LIVE_FILE");
+  if (!path || !*path) return {};
+  FILE *file = fopen(path, "rb");
+  if (!file) return {};
+  const size_t size = fread(data, 1, sizeof data, file);
+  fclose(file);
+  return size <= 4096 ? std::string(data, size) : std::string{};
+#endif
+}
+
 static void poll_gamepad() {
-  static const int preferred = [] {
+  static LunaLiveGamepadSettings settings = [] {
+    LunaLiveGamepadSettings result;
     const char *value = getenv("LUNARIA_GAMEPAD_SLOT");
-    if (!value || !*value) return -1;
-    char *end;
-    const long slot = strtol(value, &end, 10);
-    return *end || slot < GLFW_JOYSTICK_1 || slot > GLFW_JOYSTICK_LAST ? -1 : (int)slot;
-  }();
-  static const std::string preferred_guid = [] {
-    const char *value = getenv("LUNARIA_GAMEPAD_GUID");
-    return value ? std::string(value) : std::string{};
-  }();
-  static const std::string preferred_name = [] {
-    const char *value = getenv("LUNARIA_GAMEPAD_NAME");
-    return value ? std::string(value) : std::string{};
-  }();
-  static const LunaPadMapping mapping = [] {
-    LunaPadMapping result;
-    const char *value = getenv("LUNARIA_GAMEPAD_MAPPING");
-    if (value && !result.configure(value))
+    if (value && *value) {
+      char *end;
+      const long slot = strtol(value, &end, 10);
+      if (!*end && slot >= GLFW_JOYSTICK_1 && slot <= GLFW_JOYSTICK_LAST) result.slot = (int)slot;
+    }
+    if ((value = getenv("LUNARIA_GAMEPAD_GUID"))) result.guid = value;
+    if ((value = getenv("LUNARIA_GAMEPAD_NAME"))) result.name = value;
+    if ((value = getenv("LUNARIA_GAMEPAD_MAPPING")) && !result.mapping.configure(value))
       fprintf(stderr, "[gamepad] invalid LUNARIA_GAMEPAD_MAPPING; using defaults\n");
     return result;
   }();
   static int active = -1;
   static uint64_t next_poll;
   static uint64_t next_device_scan;
+  static uint64_t next_settings_scan;
+  static std::string applied_settings;
   static LunaPadState previous;
   static bool physical_left_trigger_held;
   static std::array<int64_t, LunaPadState::right_trigger + 1> pressed{};
   const bool keyboard_enabled = sideswipe_package();
   const uint64_t now = host_mono_ns();
   if (now < next_poll) return;
+  if (now >= next_settings_scan) {
+    next_settings_scan = now + 100000000ull;
+    const auto contents = read_live_gamepad_settings();
+    if (!contents.empty() && contents != applied_settings) {
+      const auto old_slot = settings.slot;
+      const auto old_guid = settings.guid, old_name = settings.name;
+      if (settings.update(contents)) {
+        applied_settings = contents;
+        if (settings.slot != old_slot || settings.guid != old_guid || settings.name != old_name) {
+          active = -1;
+          next_device_scan = 0;
+        }
+      }
+    }
+  }
   GLFWgamepadstate raw{};
   const int before = active;
   if (active < 0 && now >= next_device_scan) {
@@ -20169,10 +20205,10 @@ static void poll_gamepad() {
     sdl_gamepads.refresh();
 #endif
     // GLFW assigns its slots independently in the launcher scan and game processes.
-    active = luna_find_gamepad(preferred, preferred < 0 || !preferred_guid.empty(), [&](int id) {
-      if (!preferred_guid.empty()) {
-        if (gamepad_guid(id) != preferred_guid ||
-            (!preferred_name.empty() && gamepad_name(id) != preferred_name)) return false;
+    active = luna_find_gamepad(settings.slot, settings.slot < 0 || !settings.guid.empty(), [&](int id) {
+      if (!settings.guid.empty()) {
+        if (gamepad_guid(id) != settings.guid ||
+            (!settings.name.empty() && gamepad_name(id) != settings.name)) return false;
       }
       return read_gamepad(id, raw);
     });
@@ -20202,15 +20238,15 @@ static void poll_gamepad() {
     }
   }
   static bool selection_logged;
-  if (!selection_logged && active < 0 && preferred >= 0) {
+  if (!selection_logged && active < 0 && settings.slot >= 0) {
     fprintf(stderr, "[gamepad] waiting for selected controller: %s (slot %d, GUID %s)\n",
-            preferred_name.c_str(), preferred, preferred_guid.c_str());
+            settings.name.c_str(), settings.slot, settings.guid.c_str());
     selection_logged = true;
   }
   // Losing focus or unplugging releases held buttons and recenters sticks.
   const bool gameplay_focused = glfwGetWindowAttrib(g_glfw, GLFW_FOCUSED) && !luna_overlay_menu_showing();
   const bool controller_focused = active >= 0 && gameplay_focused;
-  const auto mapped = controller_focused ? mapping.apply(raw) : GLFWgamepadstate{};
+  const auto mapped = controller_focused ? settings.mapping.apply(raw) : GLFWgamepadstate{};
   auto pad = controller_focused
       ? LunaPadState::read(mapped, physical_left_trigger_held,
                          previous.buttons[LunaPadState::right_trigger])

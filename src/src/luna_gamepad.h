@@ -15,6 +15,7 @@ extern "C" void dvm_set_gamepad(bool connected);
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -263,6 +264,40 @@ class LunaPadMapping {
         if (names[i] == name) return (int)i;
     }
     return -1;
+  }
+};
+
+struct LunaLiveGamepadSettings {
+  int slot = -1;
+  std::string guid, name;
+  LunaPadMapping mapping;
+
+  bool update(std::string_view data) {
+    constexpr std::string_view header = "RLSSPAD1\n", end = "END\n";
+    if (data.size() > 4096 || !data.starts_with(header) || !data.ends_with(end)) return false;
+    data.remove_prefix(header.size());
+    std::array<std::string_view, 4> fields;
+    for (auto& field : fields) {
+      const auto newline = data.find('\n');
+      if (newline == std::string_view::npos) return false;
+      field = data.substr(0, newline);
+      data.remove_prefix(newline + 1);
+      if (field.find('\r') != std::string_view::npos) return false;
+    }
+    if (data != end) return false;
+    int next_slot = -1;
+    if (!fields[0].empty()) {
+      const auto result = std::from_chars(fields[0].data(), fields[0].data() + fields[0].size(), next_slot);
+      if (result.ec != std::errc{} || result.ptr != fields[0].data() + fields[0].size() ||
+          next_slot < GLFW_JOYSTICK_1 || next_slot > GLFW_JOYSTICK_LAST) return false;
+    }
+    LunaPadMapping next_mapping;
+    if (!next_mapping.configure(fields[3])) return false;
+    slot = next_slot;
+    guid = fields[1];
+    name = fields[2];
+    mapping = next_mapping;
+    return true;
   }
 };
 

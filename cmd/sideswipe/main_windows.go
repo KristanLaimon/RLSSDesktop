@@ -290,6 +290,14 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 	selections := make(map[string]gamepadSelection)
 	var detectedLabels []string
 	var firstConnectedName string
+	var livePadPath string
+	refreshingPads := false
+	publishGamepad := func() error {
+		if livePadPath == "" {
+			return nil
+		}
+		return writeLiveGamepadSettings(livePadPath, selections[pads.Selected], prefs.GamepadMapping)
+	}
 	controllerImage := launcherImage(disconnectedControllerArtwork)
 	controllerImage.Translucency = disconnectedControllerTranslucency
 	pads.OnChanged = func(selected string) {
@@ -312,9 +320,19 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 			controllerImage.Resource = launcherAsset(asset)
 			controllerImage.Refresh()
 		}
+		if !refreshingPads {
+			if err := publishGamepad(); err != nil {
+				showError(fmt.Errorf(text("Could not update the running game's controller: %w", "No se pudo actualizar el mando del juego: %w"), err))
+			}
+		}
 	}
 	refreshPads := func(selectConnected bool) {
+		refreshingPads = true
 		refreshGamepadOptions(pads, text("Automatic", "Automático"), detectedLabels, selections, selectConnected)
+		refreshingPads = false
+		if err := publishGamepad(); err != nil {
+			showError(fmt.Errorf(text("Could not update the running game's controller: %w", "No se pudo actualizar el mando del juego: %w"), err))
+		}
 	}
 	closing := false
 	stopPadRefresh := make(chan struct{})
@@ -345,7 +363,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				return err
 			}
 			prefs = updated
-			return nil
+			return publishGamepad()
 		})
 	})
 	configureKeyboard := widget.NewButton("", func() {
@@ -403,6 +421,10 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		}
 		closing = true
 		close(stopPadRefresh)
+		if livePadPath != "" {
+			_ = os.Remove(livePadPath)
+			livePadPath = ""
+		}
 		if job != nil {
 			_ = job.Close()
 			job = nil
@@ -483,8 +505,6 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 		size := renderSizes[quality.SelectedIndex()]
 		windowTarget := renderSizes[windowSize.SelectedIndex()]
 		aspectRatio := windowAspectRatios[windowAspect.SelectedIndex()]
-		pad := selections[pads.Selected]
-		mapping := prefs.GamepadMapping
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			check := l.command(ctx, "--check-apk", appliedPath)
@@ -536,6 +556,8 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 					return
 				}
 				cmd := l.command(context.Background(), "--profile", "default", appliedPath)
+				pad := selections[pads.Selected]
+				mapping := prefs.GamepadMapping
 				cmd.Env = append(cmd.Env, graphicsEnvironment(appliedGraphics)...)
 				cmd.Env = append(cmd.Env, windowSizeEnvironment(windowTarget)...)
 				cmd.Env = append(cmd.Env, "LUNARIA_WINDOW_ASPECT_RATIO="+aspectRatio)
@@ -563,7 +585,21 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 				}
 				cmd.Env = append(cmd.Env, "LUNARIA_RLSSDESK_RENDER_STATS=1")
 				err := errors.Join(gameLogErr, frameLimitErr)
+				var gamepadFile *os.File
 				if err == nil {
+					err = os.MkdirAll(l.data, 0700)
+				}
+				if err == nil {
+					gamepadFile, err = os.CreateTemp(l.data, ".gamepad-live-*")
+				}
+				if err == nil {
+					err = gamepadFile.Close()
+				}
+				if err == nil {
+					err = writeLiveGamepadSettings(gamepadFile.Name(), pad, mapping)
+				}
+				if err == nil {
+					cmd.Env = append(cmd.Env, "LUNARIA_GAMEPAD_LIVE_FILE="+gamepadFile.Name())
 					cmd.Stdout, cmd.Stderr = gameLog, gameLog
 					job, err = winjob.Start(cmd, winjob.WithKillOnJobClose())
 				}
@@ -571,6 +607,9 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 					_ = gameLog.Close()
 				}
 				if err != nil {
+					if gamepadFile != nil {
+						_ = os.Remove(gamepadFile.Name())
+					}
 					if session != nil {
 						session.close()
 					}
@@ -583,6 +622,7 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 					showError(fmt.Errorf(text("Could not start Lunaria: %w", "No se pudo iniciar Lunaria: %w"), err))
 					return
 				}
+				livePadPath = gamepadFile.Name()
 				status.SetText(text("Sideswipe is running", "Sideswipe en ejecución"))
 				activityContext, cancelActivity := context.WithCancel(context.Background())
 				var matches chan sideswipeMatch
@@ -616,11 +656,13 @@ func showSettings(window fyne.Window, preferencesPath string, prefs launcherPref
 					err := cmd.Wait()
 					finishPresence()
 					fyne.Do(func() {
+						_ = os.Remove(gamepadFile.Name())
 						if job == nil {
 							return
 						}
 						_ = job.Close()
 						job = nil
+						livePadPath = ""
 						stopDiscord = nil
 						browse.Enable()
 						setUpdateButtonsEnabled(true)

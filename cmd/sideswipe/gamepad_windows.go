@@ -51,8 +51,8 @@ func showGamepadMapping(window fyne.Window, language launcherLanguage, mapping, 
 	controller := widget.NewLabelWithStyle(text("Controller · ", "Mando · ")+selected, fyne.TextAlignTrailing, fyne.TextStyle{})
 	controller.Wrapping = fyne.TextWrapWord
 	instructions := widget.NewLabel(text(
-		"Click a control, then press a controller button to assign it. Changes apply the next time you start the game.",
-		"Haz clic en un control y pulsa un botón del mando para asignarlo. Los cambios se aplican al iniciar el juego.",
+		"Click a control, then press a controller button to assign it. Saved changes apply while the game is running.",
+		"Haz clic en un control y pulsa un botón del mando para asignarlo. Los cambios guardados se aplican mientras el juego está abierto.",
 	))
 	instructions.Wrapping = fyne.TextWrapWord
 	feedback := widget.NewLabel("")

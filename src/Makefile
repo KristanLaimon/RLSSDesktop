@@ -954,7 +954,13 @@ endif
 
 $(LUNARIA_BIN): $(LUNARIA_OBJECTS) $(ASTC_OBJECT) $(ASTC_LIB) $(HOST_LINK_ALIASES) $(libs)
 ifneq ($(strip $(SDL_GAMEPAD_ROOT)),)
+ifneq (,$(filter src/lunaria_windows.c,$(LUNA_OS_SRC)))
 $(LUNARIA_BIN): $(SDL_GAMEPAD_ROOT)/lib/libSDL3.dll.a
+else ifeq ($(LUNA_OS_NAME),Darwin)
+$(LUNARIA_BIN): $(SDL_GAMEPAD_ROOT)/lib/libSDL3.dylib
+else
+$(LUNARIA_BIN): $(SDL_GAMEPAD_ROOT)/lib/libSDL3.so
+endif
 endif
 	$(CXX) -std=c++20 $(WINDOWS_CRT_FLAGS) $(WINDOWS_ENTRY_FLAGS) $(OPTFLAGS) $(HOST_EXPORT) \
 	    $(SANITIZE) \

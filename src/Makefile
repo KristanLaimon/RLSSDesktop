@@ -643,6 +643,9 @@ DVM_SRC = src/dvm/calendar.c $(PATH_GEOMETRY_SRC) src/luna_unicode.c src/dvm/dex
           src/dvm/dvm_net.c src/dvm/dvm_media.c src/dvm/regex.c src/dvm/charset.c src/dvm/apk_signers.c src/dvm/dvm_sqlite.c \
           src/webview_cdp.c $(WEBVIEW_CDP_HOST_SRC)
 DVM_SRC += src/luna_process_ipc.c src/luna_certs.c
+ifeq ($(LUNA_OS_NAME),Linux)
+DVM_SRC += src/luna_epic_linux.c
+endif
 # Every header under src/ is an input of the emulator: dvm_runtime.c is a unity
 # build that #includes the dvm_*.h family, so a hand-kept list silently misses new
 # ones (an edited header then did not rebuild libjvm.so).  Track them all.

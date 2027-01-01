@@ -1723,7 +1723,7 @@ int luna_os_fd_path(int fd, char *buf, size_t bufsz);
  * a launcher or Finder is free to choose. */
 int luna_os_executable_path(char *buf, size_t bufsz);
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 /* Use the host's HTTPS association. The caller selects trusted origins. */
 bool luna_os_open_https(const char *url);
 #endif

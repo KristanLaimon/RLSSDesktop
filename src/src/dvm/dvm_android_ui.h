@@ -10820,7 +10820,7 @@ static bool browser_show(struct dvm *vm, dvm_ref caller, dvm_ref intent)
     return false;
   const char *url = dvm_string_utf8(vm, text.l);
   if (!browser_is_web_url(url) || !caller) return false;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
   const char *external = getenv("LUNARIA_EPIC_BROWSER");
   if (external && !strcmp(external, "1") &&
       luna_epic_browser_allowed(getenv("ANDROID_PACKAGE_NAME"), url)) {
@@ -10837,11 +10837,11 @@ static bool browser_show(struct dvm *vm, dvm_ref caller, dvm_ref intent)
     }
     if (system_browser) {
       if (luna_os_open_https(url)) {
-        fprintf(stderr, "[browser] Epic link opened in Windows default browser\n");
+        fprintf(stderr, "[browser] Epic link opened in the default browser\n");
         return true;
       }
       luna_epic_return_end();
-      fprintf(stderr, "[browser] Windows could not open the Epic link, using Android browser\n");
+      fprintf(stderr, "[browser] Could not open the Epic link, using Android browser\n");
     }
   }
 #endif
@@ -10917,7 +10917,7 @@ static bool browser_open(struct dvm *vm, dvm_ref caller, dvm_ref intent)
 }
 static void browser_flush(struct dvm *vm)
 {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
   /* Run on the Java activity thread, as for a redirect in the built-in
    * browser. Only the game's exported EOS activity can receive this URI. */
   char callback[LUNA_EPIC_URI_MAX];

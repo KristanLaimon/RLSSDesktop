@@ -12,7 +12,7 @@ Linux support is under development; a working game build and Epic sign-in are
 not yet verified. Install the tools used for the native build with:
 
 ```sh
-sudo pacman -S --needed glfw-wayland boost clang ninja vulkan-headers
+sudo pacman -S --needed glfw-wayland boost clang ninja vulkan-headers xdg-utils python
 ```
 
 The runtime build also requires Git, Bun, Python, C and C++ build tools,
@@ -39,6 +39,11 @@ APK extraction cache defaults to `.cache/linux/apk-cache/` instead of using
 RAM-backed temporary storage; override it with `LUNARIA_CACHE_DIR`. The first
 build downloads Android and OpenH264 runtime assets and may take
 considerable time and memory.
+
+Epic sign-in opens the system's default browser and uses a temporary XDG
+protocol handler to return to the game. If a handler is already registered,
+or the desktop cannot safely register one, it falls back to the integrated
+browser. The browser return still needs an end-to-end Linux sign-in test.
 
 ## Publishing a release
 

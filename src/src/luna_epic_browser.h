@@ -22,7 +22,7 @@ static inline bool luna_epic_return_valid(const char *scheme, const char *uri)
   return true;
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 bool luna_epic_return_begin(const char *scheme);
 bool luna_epic_return_take(char *uri);
 void luna_epic_return_end(void);

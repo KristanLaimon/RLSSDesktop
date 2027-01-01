@@ -12,11 +12,11 @@ touch "$work/RL_Sideswipe.apk"
 cat > "$work/.cache/linux/lunaria" <<'EOF'
 #!/usr/bin/env bash
 if [[ "${1:-}" == --rlssmap-capabilities ]]; then echo rlssmap-v2; exit; fi
-printf '%s\n' "$LUNARIA_NET" "${LUNARIA_RLSSMAP_DATA-unset}" "$1" "$2" "$3"
+printf '%s\n' "$LUNARIA_NET" "${LUNARIA_RLSSMAP_DATA-unset}" "$1" "$2" "$3" "$LUNARIA_CACHE_DIR"
 EOF
 chmod +x "$work/.cache/linux/lunaria"
 output="$(LUNARIA_RLSSMAP_DATA=stale bash "$work/Run-Training.sh")"
-expected="$(printf '%s\n' 0 unset --data-root "$work/.cache/linux/rlssmap-data" "$work/RL_Sideswipe.apk")"
+expected="$(printf '%s\n' 0 unset --data-root "$work/.cache/linux/rlssmap-data" "$work/RL_Sideswipe.apk" "$work/.cache/linux/apk-cache")"
 [[ "$output" == "$expected" ]]
 config="$work/.cache/linux/rlssmap-data/data/com.Psyonix.RL2D/files/UE4Game/RL2D/RL2D/Saved/Config/Android/Engine.ini"
 grep -q '^GameDefaultMap=/Game/' "$config"

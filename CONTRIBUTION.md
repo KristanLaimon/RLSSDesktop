@@ -35,7 +35,9 @@ The default APK is `RL_Sideswipe.apk` in the repository root. Set `RLSS_APK`
 to use another APK for training. Normal game data defaults to
 `RLSSDesk-data/linux/`; set `LUNARIA_DATA_ROOT` to use another location.
 Training uses isolated offline data under `.cache/linux/rlssmap-data/`. The
-first build downloads Android and OpenH264 runtime assets and may take
+APK extraction cache defaults to `.cache/linux/apk-cache/` instead of using
+RAM-backed temporary storage; override it with `LUNARIA_CACHE_DIR`. The first
+build downloads Android and OpenH264 runtime assets and may take
 considerable time and memory.
 
 ## Publishing a release

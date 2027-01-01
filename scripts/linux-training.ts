@@ -38,6 +38,7 @@ async function RunTraining(): Promise<void> {
 	const env: Record<string, string | undefined> = { ...process.env, LD_LIBRARY_PATH: [resolve(root, ".cache/linux/sdl3/lib"), resolve(root, "src/runtime"), process.env.LD_LIBRARY_PATH].filter(Boolean).join(":"),
 		LUNARIA_FRAMEWORK_RES: resolve(root, "src/runtime/framework-res"), LUNARIA_SYSLIB_DIR: resolve(root, "src/syslib-arm64"),
 		LUNARIA_OPENH264: resolve(root, "src/runtime/libopenh264.so"),
+		LUNARIA_CACHE_DIR: process.env.LUNARIA_CACHE_DIR || resolve(root, ".cache/linux/apk-cache"),
 		LUNARIA_GUEST_LIBC: "0", LUNARIA_GL_BATCH: "1", LUNARIA_A64_FASTMEM: "1", LUNARIA_SIDESWIPE_ASTC: "1",
 		LUNARIA_RESIZE_MODE: "fit", LUNARIA_NET: "0", LUNARIA_RLSSMAP: "1" };
 	delete env.LUNARIA_RLSSMAP_DATA;

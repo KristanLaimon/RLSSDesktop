@@ -1,10 +1,42 @@
-# Building RLSSDesk on Windows
+# Building RLSSDesk
 
 > This is the minimum instructions, but I need to improve the developer docs of this project. Soon I'll rewrite this. - Atte: KL
 
 RLSSDesk has a Go launcher, a modified Lunaria runtime in `src/`, and an ASTC
 decoder. The portable build brings all three together for Windows x64. Start
 at the repository root in PowerShell; the paths below are relative to it.
+
+## Linux (Arch Linux)
+
+Linux support is under development; a working game build and Epic sign-in are
+not yet verified. Install the tools used for the native build with:
+
+```sh
+sudo pacman -S --needed glfw-wayland boost clang ninja
+```
+
+The runtime build also requires Git, Bun, Python, C and C++ build tools,
+CMake, pkgconf, curl, unzip, bzip2, Wayland, OpenGL ES, EGL, ALSA, OpenSSL,
+libbsd and libunwind. Initialize the dependencies with
+`git submodule update --init --recursive`.
+For Android guest libraries, place the Linux Android NDK under
+`requirements/android-ndk/`; see [requirements/README.md](requirements/README.md).
+
+The experimental development scripts are:
+
+```sh
+./build.sh                         # JOBS=2 ./build.sh to allow two build jobs
+./test.sh
+./Run-Sideswipe.sh                 # optional APK path as first argument
+./Run-Training.sh                  # optional .rlssmap path as first argument
+```
+
+The default APK is `RL_Sideswipe.apk` in the repository root. Set `RLSS_APK`
+to use another APK for training. Normal game data defaults to
+`RLSSDesk-data/linux/`; set `LUNARIA_DATA_ROOT` to use another location.
+Training uses isolated offline data under `.cache/linux/rlssmap-data/`. The
+first build downloads Android and OpenH264 runtime assets and may take
+considerable time and memory.
 
 ## Publishing a release
 

@@ -42,6 +42,19 @@ Place the NDK under `requirements/android-ndk/` in either form:
   Windows `tar` tool, verifies `clang.exe` and the sysroot `libz.a`, and then
   deletes the zip to save space.
 
+For Linux x86_64, the runtime Makefile defaults to NDK r27c. Download and
+extract the Linux archive under the same directory:
+
+```sh
+mkdir -p requirements/android-ndk
+curl -fLO --output-dir requirements/android-ndk https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
+unzip -q requirements/android-ndk/android-ndk-r27c-linux.zip -d requirements/android-ndk
+export LUNARIA_ANDROID_NDK="$PWD/requirements/android-ndk/android-ndk-r27c"
+```
+
+The Linux NDK contains `toolchains/llvm/prebuilt/linux-x86_64/bin/clang` and
+the AArch64 Android sysroot. It is separate from the Windows NDK.
+
 The current NDK LTS is r30:
 
 - Downloads: https://developer.android.com/ndk/downloads

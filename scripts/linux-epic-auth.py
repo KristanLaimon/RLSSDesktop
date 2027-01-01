@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 SCHEME = re.compile(r"eos\.[a-z0-9]{32}\Z")
@@ -56,6 +57,7 @@ def remove_association(config, mime, desktop):
 def server(scheme):
     if not SCHEME.fullmatch(scheme):
         return 1
+    parent = os.getppid()
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", tempfile.gettempdir()))
     data = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share")))
     config = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
@@ -105,9 +107,14 @@ def server(scheme):
                 if query.returncode != 0 or query.stdout.strip() != desktop:
                     return 1
                 print("READY", flush=True)
-                ready, _, _ = select.select([listener], [], [], 600)
-                if not ready:
-                    return 1
+                deadline = time.monotonic() + 600
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or os.getppid() != parent:
+                        return 1
+                    ready, _, _ = select.select([listener], [], [], min(2, remaining))
+                    if ready:
+                        break
                 connection, _ = listener.accept()
                 with connection:
                     connection.settimeout(5)

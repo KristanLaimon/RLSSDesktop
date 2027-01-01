@@ -1,6 +1,7 @@
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -141,6 +142,29 @@ class EpicReturnTest(unittest.TestCase):
             if process.poll() is None:
                 process.terminate()
                 process.communicate(timeout=10)
+
+    def test_parent_exit_cleans_up_registration(self):
+        wrapper = (
+            "import subprocess,sys; "
+            "p=subprocess.Popen([sys.executable,sys.argv[1],'server',sys.argv[2]],stdout=subprocess.PIPE,text=True); "
+            "print(p.stdout.readline().strip(),flush=True)"
+        )
+        parent = subprocess.Popen(["python3", "-c", wrapper, str(HELPER), SCHEME], env=self.env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(parent.stdout.readline(), "READY\n")
+            parent.wait(timeout=10)
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and list((self.root / "data/applications").glob("rlssdesk-epic-*.desktop")):
+                time.sleep(0.1)
+            self.assertFalse(list((self.root / "data/applications").glob("rlssdesk-epic-*.desktop")))
+            self.assertNotIn(SCHEME, (self.root / "config/mimeapps.list").read_text())
+        finally:
+            if parent.poll() is None:
+                parent.kill()
+                parent.wait(timeout=10)
+            parent.stdout.close()
+            parent.stderr.close()
 
 
 if __name__ == "__main__":

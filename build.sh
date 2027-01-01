@@ -13,6 +13,10 @@ if [[ ! -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]]; then
   echo "Android NDK not found at $ndk; see requirements/README.md" >&2
   exit 1
 fi
+if ! printf '#include <vulkan/vulkan.h>\n' | "${CC:-cc}" -E -x c - >/dev/null 2>&1; then
+  echo 'Vulkan headers not found; on Arch install vulkan-headers.' >&2
+  exit 1
+fi
 for dependency in sdl3 astc-encoder; do
   if [[ ! -f "$root/src/dependencies/$dependency/CMakeLists.txt" ]]; then
     echo "Missing $dependency: run git submodule update --init --recursive" >&2

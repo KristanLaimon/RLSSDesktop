@@ -12,7 +12,7 @@ Linux support is under development; a working game build and Epic sign-in are
 not yet verified. Install the tools used for the native build with:
 
 ```sh
-sudo pacman -S --needed glfw-wayland boost clang ninja
+sudo pacman -S --needed glfw-wayland boost clang ninja vulkan-headers
 ```
 
 The runtime build also requires Git, Bun, Python, C and C++ build tools,
